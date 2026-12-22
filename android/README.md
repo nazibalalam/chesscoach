@@ -4,7 +4,18 @@ Native Kotlin + Jetpack Compose Android app wrapping the shared C++17 `Chess Coa
 
 The Android project compiles directly against the repository root C++17 headers—no duplicated chess logic lives inside `/android`.
 
-## Current Build Requirements
+## Build Without a PC (GitHub Actions)
+
+You can compile both `libstockfish.so` and a sideloadable APK entirely in the cloud using `.github/workflows/build-android.yml`:
+
+1. Sync this repository to **GitHub**.
+2. Open your repo on GitHub from your phone browser → **Actions** tab → **Build Android APK**.
+3. Tap **Run workflow** (it also runs automatically when you push changes to `android/**` or `*.hpp`).
+4. When it finishes, open the run, download the **`ChessCoach-debug-apk`** artifact (zip), unzip it on your phone, and tap `app-debug.apk` to install.
+
+Note: On a public repo GitHub Actions is free. If it fails on the first try, copy the failing step's error log back here to fix it.
+
+## Current Build Requirements (Local PC)
 
 - **Android Studio** (Meerkat / 2024.3+ recommended)
 - **JDK 17** (bundled with Android Studio)
@@ -35,7 +46,7 @@ You can override `STOCKFISH_TAG`, `STOCKFISH_DIR`, or `ARCH` via environment var
 ## 2. Open & Build in Android Studio
 
 1. Open the `/android` directory in Android Studio.
-2. Let Gradle sync (downloads AGP 8.8.0, Kotlin 2.1.0, Jetpack Compose BOM 2025.01.00, DataStore, Coroutines).
+2. Let Gradle sync (downloads AGP 8.9.1, Kotlin 2.1.0, Jetpack Compose BOM 2025.01.00, DataStore, Coroutines).
 3. Connect an Android 10+ `arm64-v8a` phone with USB debugging enabled and press **Run**, or build a sideloadable APK:
 
 ```bash
