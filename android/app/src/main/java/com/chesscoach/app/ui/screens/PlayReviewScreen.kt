@@ -360,7 +360,7 @@ fun PlayReviewScreen(
                         onAction = vm::handleActionLink,
                     )
                     PlayPanelTab.SUMMARY -> SummaryPanelBody(
-                        summary = summary,
+                        s = summary,
                         vm = vm,
                     )
                 }
