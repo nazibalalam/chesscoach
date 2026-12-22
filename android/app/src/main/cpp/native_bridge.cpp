@@ -81,6 +81,26 @@ Java_com_chesscoach_app_nativebridge_NativeBridge_nativeSnapshot(JNIEnv *env, jo
 }
 
 JNIEXPORT jstring JNICALL
+Java_com_chesscoach_app_nativebridge_NativeBridge_nativeListTabs(JNIEnv *env, jobject) {
+	return safeCall(env, [&] { return core().listTabsJson(); });
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_chesscoach_app_nativebridge_NativeBridge_nativeCreateTab(JNIEnv *env, jobject, jstring id, jboolean playMode, jint humanColor, jint elo) {
+	return safeCall(env, [&] { return core().createTabJson(fromJString(env, id), playMode == JNI_TRUE, humanColor, elo); });
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_chesscoach_app_nativebridge_NativeBridge_nativeSwitchTab(JNIEnv *env, jobject, jstring id) {
+	return safeCall(env, [&] { return core().switchTabJson(fromJString(env, id)); });
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_chesscoach_app_nativebridge_NativeBridge_nativeCloseTab(JNIEnv *env, jobject, jstring id) {
+	return safeCall(env, [&] { return core().closeTabJson(fromJString(env, id)); });
+}
+
+JNIEXPORT jstring JNICALL
 Java_com_chesscoach_app_nativebridge_NativeBridge_nativeNewGame(JNIEnv *env, jobject, jboolean playMode, jint humanColor, jint elo) {
 	return safeCall(env, [&] { return core().newGameJson(playMode == JNI_TRUE, humanColor, elo); });
 }

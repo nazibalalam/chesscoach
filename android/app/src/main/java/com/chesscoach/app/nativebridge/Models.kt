@@ -60,6 +60,11 @@ data class ReviewDto(
 )
 
 data class SessionSnapshot(
+    val tabId: String = "tab-1",
+    val openingName: String = "",
+    val whiteName: String = "",
+    val blackName: String = "",
+    val eventName: String = "",
     val fen: String = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
     val board: String = "RNBQKBNRPPPPPPPP................................pppppppprnbqkbnr",
     val stm: Int = 0,
@@ -300,6 +305,11 @@ object BridgeParser {
             List(arr.length()) { i -> arr.getJSONObject(i).let { PreviewMoveDto(it.optInt("index"), it.optString("label")) } }
         } ?: emptyList()
         return SessionSnapshot(
+            tabId = o.optString("tabId", "tab-1"),
+            openingName = o.optString("openingName", ""),
+            whiteName = o.optString("whiteName", ""),
+            blackName = o.optString("blackName", ""),
+            eventName = o.optString("eventName", ""),
             fen = o.optString("fen"),
             board = o.optString("board"),
             stm = o.optInt("stm"),

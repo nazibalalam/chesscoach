@@ -28,6 +28,14 @@
   }
 }
 
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
 /* Lesson & coach rich text styles */
 .coach-html h2 {
   font-size: 1.25rem;

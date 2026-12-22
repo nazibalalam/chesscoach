@@ -15,6 +15,7 @@ import com.chesscoach.app.nativebridge.LessonDetailDto
 import com.chesscoach.app.nativebridge.LessonSummaryDto
 import com.chesscoach.app.nativebridge.NativeBridge
 import com.chesscoach.app.nativebridge.PosAnalysisDto
+import com.chesscoach.app.nativebridge.PosAnalysisLineDto
 import com.chesscoach.app.nativebridge.ProgressDto
 import com.chesscoach.app.nativebridge.PuzzleDto
 import com.chesscoach.app.nativebridge.PuzzleThemeDto
@@ -35,9 +36,37 @@ enum class AppTab(val label: String) {
     PLAY("Play"),
     LEARN("Learn"),
     TRAIN("Train"),
-    QUIZ("Quiz"),
-    ASK("Ask"),
 }
+
+enum class PlayPanelTab(val label: String) {
+    COACH("Coach"),
+    MOVES("Moves"),
+    ASK("Ask"),
+    SUMMARY("Summary"),
+}
+
+enum class TrainSection(val label: String) {
+    PUZZLES("Puzzles"),
+    QUIZ("Quiz"),
+}
+
+data class GameTabState(
+    val id: String,
+    val label: String,
+    val snapshot: SessionSnapshot = SessionSnapshot(tabId = id),
+    val selectedSq: Int = -1,
+    val legalFromSelected: List<LegalMoveDto> = emptyList(),
+    val pendingPromo: Pair<Int, Int>? = null,
+    val engineThinking: Boolean = false,
+    val reviewProgress: Pair<Int, Int>? = null,
+    val hint: HintDto? = null,
+    val posAnalysis: PosAnalysisDto? = null,
+    val threatsHtml: String? = null,
+    val summary: GameSummaryDto? = null,
+    val askHistory: List<AskChatItem> = emptyList(),
+    val askLoading: Boolean = false,
+    val panelTab: PlayPanelTab = PlayPanelTab.COACH,
+)
 
 class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
     private val settingsStore = SettingsStore(app)
@@ -52,9 +81,21 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
     private val _tab = MutableStateFlow(AppTab.PLAY)
     val tab: StateFlow<AppTab> = _tab.asStateFlow()
 
+    private val _trainSection = MutableStateFlow(TrainSection.PUZZLES)
+    val trainSection: StateFlow<TrainSection> = _trainSection.asStateFlow()
+
     private val _settings = MutableStateFlow(CoachSettings())
     val settings: StateFlow<CoachSettings> = _settings.asStateFlow()
 
+    // Multi-game tab state
+    private var nextTabCounter = 2
+    private val _gameTabs = MutableStateFlow(listOf(GameTabState(id = "tab-1", label = "Game 1")))
+    val gameTabs: StateFlow<List<GameTabState>> = _gameTabs.asStateFlow()
+
+    private val _activeTabId = MutableStateFlow("tab-1")
+    val activeTabId: StateFlow<String> = _activeTabId.asStateFlow()
+
+    // Active tab mirrored flows for simple Compose binding
     private val _snapshot = MutableStateFlow(SessionSnapshot())
     val snapshot: StateFlow<SessionSnapshot> = _snapshot.asStateFlow()
 
@@ -91,6 +132,15 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
     private val _summary = MutableStateFlow<GameSummaryDto?>(null)
     val summary: StateFlow<GameSummaryDto?> = _summary.asStateFlow()
 
+    private val _askHistory = MutableStateFlow<List<AskChatItem>>(emptyList())
+    val askHistory: StateFlow<List<AskChatItem>> = _askHistory.asStateFlow()
+
+    private val _askLoading = MutableStateFlow(false)
+    val askLoading: StateFlow<Boolean> = _askLoading.asStateFlow()
+
+    private val _playPanelTab = MutableStateFlow(PlayPanelTab.COACH)
+    val playPanelTab: StateFlow<PlayPanelTab> = _playPanelTab.asStateFlow()
+
     private val _toast = MutableStateFlow<String?>(null)
     val toast: StateFlow<String?> = _toast.asStateFlow()
 
@@ -119,12 +169,6 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
     private val _quizQuestions = MutableStateFlow<List<QuizQuestionDto>>(emptyList())
     val quizQuestions: StateFlow<List<QuizQuestionDto>> = _quizQuestions.asStateFlow()
 
-    private val _askHistory = MutableStateFlow<List<AskChatItem>>(emptyList())
-    val askHistory: StateFlow<List<AskChatItem>> = _askHistory.asStateFlow()
-
-    private val _askLoading = MutableStateFlow(false)
-    val askLoading: StateFlow<Boolean> = _askLoading.asStateFlow()
-
     private val _progress = MutableStateFlow(ProgressDto())
     val progress: StateFlow<ProgressDto> = _progress.asStateFlow()
 
@@ -138,11 +182,15 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
     val showLicensesDialog: StateFlow<Boolean> = _showLicensesDialog.asStateFlow()
 
     @Volatile
+    private var reviewTabId: String? = null
+
+    @Volatile
     private var reviewInterruptedByPause = false
 
     init {
         NativeBridge.setReviewProgressListener { cur, total ->
-            _reviewProgress.value = cur to total
+            val targetId = reviewTabId ?: _activeTabId.value
+            updateTabState(targetId) { it.copy(reviewProgress = cur to total) }
         }
         viewModelScope.launch {
             val saved = settingsStore.settingsFlow.first()
@@ -155,10 +203,56 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
                 )
                 NativeBridge.nativeSetLevel(saved.level)
                 val snapJson = NativeBridge.nativeNewGame(false, 0, saved.oppElo)
-                BridgeParser.parseSnapshot(snapJson)?.let { _snapshot.value = it }
+                BridgeParser.parseSnapshot(snapJson)?.let { snap ->
+                    applySnapshotForTab(snap.tabId.ifEmpty { "tab-1" }, snap)
+                }
             }
             refreshContentLists()
             startEngines()
+        }
+    }
+
+    private fun deriveTabLabel(snap: SessionSnapshot, fallback: String): String {
+        val w = snap.whiteName.trim().takeIf { it.isNotEmpty() && it != "?" }
+        val b = snap.blackName.trim().takeIf { it.isNotEmpty() && it != "?" }
+        return when {
+            w != null && b != null -> "${w.substringBefore(',').take(10)} vs ${b.substringBefore(',').take(10)}"
+            snap.openingName.isNotBlank() -> snap.openingName.take(22)
+            snap.mode == "play" -> if (snap.human == 0) "White · ${snap.oppElo}" else "Black · ${snap.oppElo}"
+            else -> fallback
+        }
+    }
+
+    private fun updateTabState(tabId: String, transform: (GameTabState) -> GameTabState) {
+        val nextList = _gameTabs.value.map { t ->
+            if (t.id == tabId) transform(t) else t
+        }
+        _gameTabs.value = nextList
+        if (tabId == _activeTabId.value) {
+            nextList.firstOrNull { it.id == tabId }?.let(::mirrorActiveTab)
+        }
+    }
+
+    private fun mirrorActiveTab(state: GameTabState) {
+        _snapshot.value = state.snapshot
+        _selectedSq.value = state.selectedSq
+        _legalFromSelected.value = state.legalFromSelected
+        _pendingPromo.value = state.pendingPromo
+        _engineThinking.value = state.engineThinking
+        _reviewProgress.value = state.reviewProgress
+        _hint.value = state.hint
+        _posAnalysis.value = state.posAnalysis
+        _threatsHtml.value = state.threatsHtml
+        _summary.value = state.summary
+        _askHistory.value = state.askHistory
+        _askLoading.value = state.askLoading
+        _playPanelTab.value = state.panelTab
+    }
+
+    private fun applySnapshotForTab(tabId: String, snap: SessionSnapshot) {
+        updateTabState(tabId) { cur ->
+            val label = deriveTabLabel(snap, cur.label)
+            cur.copy(snapshot = snap, label = label)
         }
     }
 
@@ -167,13 +261,96 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
         if (tab == AppTab.LEARN) refreshLessons()
     }
 
+    fun selectTrainSection(section: TrainSection) {
+        _trainSection.value = section
+    }
+
+    fun selectPlayPanelTab(panelTab: PlayPanelTab) {
+        val tid = _activeTabId.value
+        updateTabState(tid) { it.copy(panelTab = panelTab) }
+    }
+
     fun clearToast() { _toast.value = null }
+
     fun openProgressSheet(open: Boolean) {
         if (open) refreshProgress()
         _showProgressSheet.value = open
     }
+
     fun openSettingsSheet(open: Boolean) { _showSettingsSheet.value = open }
     fun openLicensesDialog(open: Boolean) { _showLicensesDialog.value = open }
+
+    // ---- Multi-game tab operations
+    fun createNewTab(playMode: Boolean, humanColor: Int, switchToPlay: Boolean = true) {
+        if (_gameTabs.value.size >= 6) {
+            _toast.value = "Up to 6 game tabs can be open at once. Close one first."
+            return
+        }
+        val id = "tab-${nextTabCounter++}"
+        val fallbackLabel = when {
+            playMode && humanColor == 0 -> "White · ${_settings.value.oppElo}"
+            playMode && humanColor == 1 -> "Black · ${_settings.value.oppElo}"
+            else -> "Board ${_gameTabs.value.size + 1}"
+        }
+        val newTab = GameTabState(id = id, label = fallbackLabel)
+        _gameTabs.value = _gameTabs.value + newTab
+        _activeTabId.value = id
+        mirrorActiveTab(newTab)
+        if (switchToPlay) _tab.value = AppTab.PLAY
+
+        val elo = _settings.value.oppElo
+        viewModelScope.launch(coachDispatcher) {
+            val json = NativeBridge.nativeCreateTab(id, playMode, humanColor, elo)
+            val o = JSONObject(json)
+            if (o.optBoolean("ok", false)) {
+                BridgeParser.parseSnapshot(json)?.let { applySnapshotForTab(id, it) }
+                if (playMode && humanColor == 1) requestOpponentMove(id)
+            } else {
+                _toast.value = o.optString("error", "Could not create tab")
+            }
+        }
+    }
+
+    fun switchGameTab(tabId: String) {
+        if (tabId == _activeTabId.value) return
+        val target = _gameTabs.value.firstOrNull { it.id == tabId } ?: return
+        _activeTabId.value = tabId
+        mirrorActiveTab(target)
+        viewModelScope.launch(coachDispatcher) {
+            BridgeParser.parseSnapshot(NativeBridge.nativeSwitchTab(tabId))?.let {
+                applySnapshotForTab(tabId, it)
+            }
+        }
+    }
+
+    fun closeGameTab(tabId: String) {
+        val tabs = _gameTabs.value
+        if (tabs.size <= 1) {
+            _toast.value = "Keep at least one game tab open."
+            return
+        }
+        val idx = tabs.indexOfFirst { it.id == tabId }
+        if (idx < 0) return
+        val remaining = tabs.filterNot { it.id == tabId }
+        val nextActive = if (_activeTabId.value == tabId) {
+            remaining[idx.coerceAtMost(remaining.lastIndex)]
+        } else {
+            remaining.firstOrNull { it.id == _activeTabId.value } ?: remaining.first()
+        }
+        _gameTabs.value = remaining
+        _activeTabId.value = nextActive.id
+        mirrorActiveTab(nextActive)
+        if (reviewTabId == tabId) reviewTabId = null
+        viewModelScope.launch(coachDispatcher) {
+            val json = NativeBridge.nativeCloseTab(tabId)
+            val o = JSONObject(json)
+            if (o.optBoolean("ok", false)) {
+                BridgeParser.parseSnapshot(json)?.let { snap ->
+                    applySnapshotForTab(snap.tabId.ifEmpty { nextActive.id }, snap)
+                }
+            }
+        }
+    }
 
     fun startEngines() {
         val st = _settings.value
@@ -186,7 +363,9 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
             val ok = res.optBoolean("ok", false)
             _engineName.value = res.optString("engineName")
             _engineError.value = if (ok) null else res.optString("error", "Failed to start Stockfish")
-            BridgeParser.parseSnapshot(NativeBridge.nativeSnapshot())?.let { _snapshot.value = it }
+            BridgeParser.parseSnapshot(NativeBridge.nativeSnapshot())?.let {
+                applySnapshotForTab(_activeTabId.value, it)
+            }
             if (ok && reviewInterruptedByPause) {
                 reviewInterruptedByPause = false
                 runFullReview()
@@ -195,7 +374,7 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun onAppBackgrounded() {
-        if (_reviewProgress.value != null) {
+        if (_gameTabs.value.any { it.reviewProgress != null }) {
             reviewInterruptedByPause = true
         }
         viewModelScope.launch(coachDispatcher) {
@@ -226,7 +405,9 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
                     next.liveCoaching, next.showArrows, next.explainTerms
                 )
                 NativeBridge.nativeSetLevel(next.level)
-                BridgeParser.parseSnapshot(NativeBridge.nativeSnapshot())?.let { _snapshot.value = it }
+                BridgeParser.parseSnapshot(NativeBridge.nativeSnapshot())?.let {
+                    applySnapshotForTab(_activeTabId.value, it)
+                }
             }
         }
     }
@@ -240,29 +421,33 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun newGame(playMode: Boolean, humanColor: Int) {
-        clearOverlays()
+        val tid = _activeTabId.value
+        clearOverlays(tid)
         val elo = _settings.value.oppElo
         viewModelScope.launch(coachDispatcher) {
             NativeBridge.nativeCancelActiveWork()
-            _reviewProgress.value = null
-            _engineThinking.value = false
+            updateTabState(tid) { it.copy(reviewProgress = null, engineThinking = false, panelTab = PlayPanelTab.COACH) }
             val snap = BridgeParser.parseSnapshot(NativeBridge.nativeNewGame(playMode, humanColor, elo))
-            snap?.let { _snapshot.value = it }
-            if (playMode && humanColor == 1) requestOpponentMove()
+            snap?.let { applySnapshotForTab(tid, it) }
+            if (playMode && humanColor == 1) requestOpponentMove(tid)
         }
     }
 
-    private fun clearOverlays() {
-        _selectedSq.value = -1
-        _legalFromSelected.value = emptyList()
-        _pendingPromo.value = null
-        _hint.value = null
-        _posAnalysis.value = null
-        _threatsHtml.value = null
-        _summary.value = null
+    private fun clearOverlays(tabId: String = _activeTabId.value) {
+        updateTabState(tabId) {
+            it.copy(
+                selectedSq = -1,
+                legalFromSelected = emptyList(),
+                pendingPromo = null,
+                hint = null,
+                posAnalysis = null,
+                threatsHtml = null,
+            )
+        }
     }
 
     fun onSquareTap(sq: Int) {
+        val tid = _activeTabId.value
         val snap = _snapshot.value
         if (snap.previewing) return
         val curSel = _selectedSq.value
@@ -270,17 +455,16 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
             val matching = _legalFromSelected.value.filter { it.to == sq }
             if (matching.isNotEmpty()) {
                 if (matching.size > 1) {
-                    _pendingPromo.value = curSel to sq
+                    updateTabState(tid) { it.copy(pendingPromo = curSel to sq) }
                 } else {
-                    submitUserMove(matching.first().uci)
+                    submitUserMove(tid, matching.first().uci)
                 }
                 return
             }
         }
         val pc = snap.board.getOrNull(sq) ?: '.'
         if (pc == '.') {
-            _selectedSq.value = -1
-            _legalFromSelected.value = emptyList()
+            updateTabState(tid) { it.copy(selectedSq = -1, legalFromSelected = emptyList()) }
             return
         }
         val pieceColor = if (pc.isUpperCase()) 0 else 1
@@ -290,69 +474,72 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
             pieceColor == snap.stm
         }
         if (!canMove) {
-            _selectedSq.value = -1
-            _legalFromSelected.value = emptyList()
+            updateTabState(tid) { it.copy(selectedSq = -1, legalFromSelected = emptyList()) }
             return
         }
-        _selectedSq.value = sq
+        updateTabState(tid) { it.copy(selectedSq = sq) }
         viewModelScope.launch(coachDispatcher) {
-            _legalFromSelected.value = BridgeParser.parseLegalMoves(NativeBridge.nativeLegalMovesFrom(sq))
+            val legal = BridgeParser.parseLegalMoves(NativeBridge.nativeLegalMovesFrom(sq))
+            updateTabState(tid) { it.copy(legalFromSelected = legal) }
         }
     }
 
     fun onDragMove(from: Int, to: Int) {
+        val tid = _activeTabId.value
         viewModelScope.launch(coachDispatcher) {
             val legal = BridgeParser.parseLegalMoves(NativeBridge.nativeLegalMovesFrom(from))
             val matching = legal.filter { it.to == to }
             if (matching.isEmpty()) return@launch
             if (matching.size > 1) {
-                _pendingPromo.value = from to to
+                updateTabState(tid) { it.copy(pendingPromo = from to to) }
             } else {
-                submitUserMove(matching.first().uci)
+                submitUserMove(tid, matching.first().uci)
             }
         }
     }
 
     fun submitPromotion(promoChar: Char) {
+        val tid = _activeTabId.value
         val pair = _pendingPromo.value ?: return
-        _pendingPromo.value = null
+        updateTabState(tid) { it.copy(pendingPromo = null) }
         val uci = com.chesscoach.app.ui.components.sqToUci(pair.first) +
             com.chesscoach.app.ui.components.sqToUci(pair.second) + promoChar
-        submitUserMove(uci)
+        submitUserMove(tid, uci)
     }
 
     fun cancelPromotion() {
-        _pendingPromo.value = null
+        updateTabState(_activeTabId.value) { it.copy(pendingPromo = null) }
     }
 
-    private fun submitUserMove(uci: String) {
-        clearOverlays()
+    private fun submitUserMove(tid: String, uci: String) {
+        clearOverlays(tid)
         viewModelScope.launch(coachDispatcher) {
             val json = NativeBridge.nativeApplyUciMove(uci, true)
             val snap = BridgeParser.parseSnapshot(json) ?: return@launch
-            _snapshot.value = snap
+            applySnapshotForTab(tid, snap)
             val ply = snap.totalPlies - 1
             if (snap.liveCoaching && snap.coachReady && ply >= 0) {
                 val reviewedJson = NativeBridge.nativeReviewPly(ply)
-                BridgeParser.parseSnapshot(reviewedJson)?.let { _snapshot.value = it }
+                BridgeParser.parseSnapshot(reviewedJson)?.let { applySnapshotForTab(tid, it) }
             }
             if (snap.gameOver && snap.totalPlies >= 4 && snap.coachReady) {
                 runFullReview()
             } else if (snap.mode == "play" && !snap.gameOver && snap.stm != snap.human) {
-                requestOpponentMove()
+                requestOpponentMove(tid)
             }
         }
     }
 
-    private fun requestOpponentMove() {
-        if (!_snapshot.value.oppReady) return
-        _engineThinking.value = true
+    private fun requestOpponentMove(tid: String) {
+        val snap = _gameTabs.value.firstOrNull { it.id == tid }?.snapshot ?: return
+        if (!snap.oppReady) return
+        updateTabState(tid) { it.copy(engineThinking = true) }
         viewModelScope.launch(oppDispatcher) {
             val json = NativeBridge.nativeRequestOpponentMove()
-            _engineThinking.value = false
+            updateTabState(tid) { it.copy(engineThinking = false) }
             val o = JSONObject(json)
             if (o.optBoolean("ok", false)) {
-                BridgeParser.parseSnapshot(json)?.let { _snapshot.value = it }
+                BridgeParser.parseSnapshot(json)?.let { applySnapshotForTab(tid, it) }
             } else if (!o.optBoolean("cancelled", false) && !o.optBoolean("skipped", false)) {
                 _toast.value = "Opponent error: ${o.optString("error")}"
             }
@@ -360,23 +547,28 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun runFullReview() {
-        if (_snapshot.value.totalPlies == 0) {
+        val tid = _activeTabId.value
+        val snap = _snapshot.value
+        if (snap.totalPlies == 0) {
             _toast.value = "Play some moves or load a PGN first."
             return
         }
-        if (!_snapshot.value.coachReady) {
+        if (!snap.coachReady) {
             _toast.value = "Stockfish is not running yet."
             return
         }
-        clearOverlays()
-        _reviewProgress.value = 0 to _snapshot.value.totalPlies
+        clearOverlays(tid)
+        reviewTabId = tid
+        updateTabState(tid) { it.copy(reviewProgress = 0 to snap.totalPlies) }
         viewModelScope.launch(coachDispatcher) {
             val json = NativeBridge.nativeRunFullReview()
-            _reviewProgress.value = null
+            updateTabState(tid) { it.copy(reviewProgress = null) }
+            if (reviewTabId == tid) reviewTabId = null
             val o = JSONObject(json)
             if (o.optBoolean("ok", false)) {
-                BridgeParser.parseSnapshot(json)?.let { _snapshot.value = it }
-                showSummary()
+                BridgeParser.parseSnapshot(json)?.let { applySnapshotForTab(tid, it) }
+                val sum = BridgeParser.parseSummary(NativeBridge.nativeGetSummary())
+                updateTabState(tid) { it.copy(summary = sum, panelTab = PlayPanelTab.SUMMARY) }
                 refreshProgress()
             } else if (!o.optBoolean("cancelled", false)) {
                 _toast.value = "Review error: ${o.optString("error")}"
@@ -385,19 +577,18 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun requestHint() {
+        val tid = _activeTabId.value
         if (!_snapshot.value.coachReady) {
             _toast.value = "Stockfish is not running yet."
             return
         }
-        _posAnalysis.value = null
-        _threatsHtml.value = null
-        _summary.value = null
+        updateTabState(tid) { it.copy(posAnalysis = null, threatsHtml = null, panelTab = PlayPanelTab.COACH) }
         viewModelScope.launch(coachDispatcher) {
             val json = NativeBridge.nativeGetHint()
             val o = JSONObject(json)
             if (!o.optBoolean("ok", false)) return@launch
-            o.optJSONObject("snapshot")?.let { BridgeParser.parseSnapshot(it.toString())?.let { s -> _snapshot.value = s } }
-            _hint.value = HintDto(
+            o.optJSONObject("snapshot")?.let { BridgeParser.parseSnapshot(it.toString())?.let { s -> applySnapshotForTab(tid, s) } }
+            val h = HintDto(
                 level = o.optInt("level"),
                 highlightSq = o.optInt("highlightSq", -1),
                 san = o.optString("san"),
@@ -405,27 +596,27 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
                 reason = o.optString("reason"),
                 line = o.optString("line"),
             )
+            updateTabState(tid) { it.copy(hint = h) }
         }
     }
 
     fun analyzePosition() {
+        val tid = _activeTabId.value
         if (!_snapshot.value.coachReady) {
             _toast.value = "Stockfish is not running yet."
             return
         }
-        _hint.value = null
-        _threatsHtml.value = null
-        _summary.value = null
+        updateTabState(tid) { it.copy(hint = null, threatsHtml = null, panelTab = PlayPanelTab.COACH) }
         viewModelScope.launch(coachDispatcher) {
             val json = NativeBridge.nativeAnalyzePosition()
             val o = JSONObject(json)
             if (!o.optBoolean("ok", false)) return@launch
-            o.optJSONObject("snapshot")?.let { BridgeParser.parseSnapshot(it.toString())?.let { s -> _snapshot.value = s } }
+            o.optJSONObject("snapshot")?.let { BridgeParser.parseSnapshot(it.toString())?.let { s -> applySnapshotForTab(tid, s) } }
             val linesArr = o.optJSONArray("lines")
             val lines = if (linesArr != null) {
                 List(linesArr.length()) { i ->
                     linesArr.getJSONObject(i).let {
-                        com.chesscoach.app.nativebridge.PosAnalysisLineDto(
+                        PosAnalysisLineDto(
                             it.optString("san"), it.optString("uci"), it.optString("evalText"),
                             it.optString("pvText"), it.optString("idea")
                         )
@@ -434,115 +625,172 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
             } else emptyList()
             val pw = o.optJSONArray("pressureWhite")?.let { a -> List(a.length()) { a.optString(it) } } ?: emptyList()
             val pb = o.optJSONArray("pressureBlack")?.let { a -> List(a.length()) { a.optString(it) } } ?: emptyList()
-            _posAnalysis.value = PosAnalysisDto(o.optString("evalText"), o.optString("words"), o.optInt("sideToMove"), pw, pb, lines)
+            val pa = PosAnalysisDto(o.optString("evalText"), o.optString("words"), o.optInt("sideToMove"), pw, pb, lines)
+            updateTabState(tid) { it.copy(posAnalysis = pa) }
         }
     }
 
     fun showThreats() {
-        _hint.value = null
-        _posAnalysis.value = null
-        _summary.value = null
+        val tid = _activeTabId.value
+        updateTabState(tid) { it.copy(hint = null, posAnalysis = null, panelTab = PlayPanelTab.COACH) }
         viewModelScope.launch(coachDispatcher) {
             val json = NativeBridge.nativeGetThreats()
             val o = JSONObject(json)
             if (!o.optBoolean("ok", false)) return@launch
-            o.optJSONObject("snapshot")?.let { BridgeParser.parseSnapshot(it.toString())?.let { s -> _snapshot.value = s } }
-            _threatsHtml.value = o.optString("html")
+            o.optJSONObject("snapshot")?.let { BridgeParser.parseSnapshot(it.toString())?.let { s -> applySnapshotForTab(tid, s) } }
+            updateTabState(tid) { it.copy(threatsHtml = o.optString("html")) }
         }
     }
 
     fun showSummary() {
-        _hint.value = null
-        _posAnalysis.value = null
-        _threatsHtml.value = null
+        val tid = _activeTabId.value
+        updateTabState(tid) { it.copy(panelTab = PlayPanelTab.SUMMARY) }
         viewModelScope.launch(coachDispatcher) {
-            _summary.value = BridgeParser.parseSummary(NativeBridge.nativeGetSummary())
+            val sum = BridgeParser.parseSummary(NativeBridge.nativeGetSummary())
+            updateTabState(tid) { it.copy(summary = sum) }
         }
     }
 
+    fun askAboutMove(prompt: String) {
+        val tid = _activeTabId.value
+        updateTabState(tid) { it.copy(panelTab = PlayPanelTab.ASK) }
+        askCoach(prompt)
+    }
+
     fun undo() {
-        clearOverlays()
+        val tid = _activeTabId.value
+        clearOverlays(tid)
         viewModelScope.launch(coachDispatcher) {
-            _reviewProgress.value = null
-            _engineThinking.value = false
-            BridgeParser.parseSnapshot(NativeBridge.nativeUndo())?.let { _snapshot.value = it }
+            updateTabState(tid) { it.copy(reviewProgress = null, engineThinking = false) }
+            BridgeParser.parseSnapshot(NativeBridge.nativeUndo())?.let { applySnapshotForTab(tid, it) }
         }
     }
 
     fun goTo(ply: Int) {
-        clearOverlays()
+        val tid = _activeTabId.value
+        clearOverlays(tid)
         viewModelScope.launch(coachDispatcher) {
-            BridgeParser.parseSnapshot(NativeBridge.nativeGoTo(ply))?.let { _snapshot.value = it }
+            BridgeParser.parseSnapshot(NativeBridge.nativeGoTo(ply))?.let { applySnapshotForTab(tid, it) }
         }
     }
 
     fun stepBack() {
+        val tid = _activeTabId.value
         viewModelScope.launch(coachDispatcher) {
-            BridgeParser.parseSnapshot(NativeBridge.nativeStepBack())?.let { _snapshot.value = it }
+            BridgeParser.parseSnapshot(NativeBridge.nativeStepBack())?.let { applySnapshotForTab(tid, it) }
         }
     }
 
     fun stepFwd() {
+        val tid = _activeTabId.value
         viewModelScope.launch(coachDispatcher) {
-            BridgeParser.parseSnapshot(NativeBridge.nativeStepFwd())?.let { _snapshot.value = it }
+            BridgeParser.parseSnapshot(NativeBridge.nativeStepFwd())?.let { applySnapshotForTab(tid, it) }
         }
     }
 
     fun flipBoard() {
+        val tid = _activeTabId.value
         viewModelScope.launch(coachDispatcher) {
-            BridgeParser.parseSnapshot(NativeBridge.nativeFlip())?.let { _snapshot.value = it }
+            BridgeParser.parseSnapshot(NativeBridge.nativeFlip())?.let { applySnapshotForTab(tid, it) }
         }
     }
 
     fun toggleBestArrow() {
+        val tid = _activeTabId.value
         viewModelScope.launch(coachDispatcher) {
-            BridgeParser.parseSnapshot(NativeBridge.nativeToggleBestArrow())?.let { _snapshot.value = it }
+            BridgeParser.parseSnapshot(NativeBridge.nativeToggleBestArrow())?.let { applySnapshotForTab(tid, it) }
         }
     }
 
     fun startPreview(kind: String, ply: Int, altIndex: Int = 0) {
+        val tid = _activeTabId.value
         viewModelScope.launch(coachDispatcher) {
-            BridgeParser.parseSnapshot(NativeBridge.nativeStartPreview(kind, ply, altIndex))?.let { _snapshot.value = it }
+            BridgeParser.parseSnapshot(NativeBridge.nativeStartPreview(kind, ply, altIndex))?.let { applySnapshotForTab(tid, it) }
         }
     }
 
     fun stepPreview(delta: Int) {
+        val tid = _activeTabId.value
         viewModelScope.launch(coachDispatcher) {
-            BridgeParser.parseSnapshot(NativeBridge.nativeStepPreview(delta))?.let { _snapshot.value = it }
+            BridgeParser.parseSnapshot(NativeBridge.nativeStepPreview(delta))?.let { applySnapshotForTab(tid, it) }
         }
     }
 
     fun endPreview() {
+        val tid = _activeTabId.value
         viewModelScope.launch(coachDispatcher) {
-            BridgeParser.parseSnapshot(NativeBridge.nativeEndPreview())?.let { _snapshot.value = it }
+            BridgeParser.parseSnapshot(NativeBridge.nativeEndPreview())?.let { applySnapshotForTab(tid, it) }
         }
     }
 
-    fun loadPgn(text: String, asSide: Int) {
-        clearOverlays()
-        viewModelScope.launch(coachDispatcher) {
-            val json = NativeBridge.nativeLoadPgn(text, asSide)
-            val o = JSONObject(json)
-            if (o.optBoolean("ok", false)) {
-                BridgeParser.parseSnapshot(json)?.let { _snapshot.value = it }
-                if (_snapshot.value.coachReady) runFullReview()
-            } else {
-                _toast.value = o.optString("error", "Could not read PGN")
+    fun loadPgn(text: String, asSide: Int, openInNewTab: Boolean = false) {
+        if (openInNewTab && _gameTabs.value.size < 6) {
+            val id = "tab-${nextTabCounter++}"
+            val newTab = GameTabState(id = id, label = "PGN Game", panelTab = PlayPanelTab.COACH)
+            _gameTabs.value = _gameTabs.value + newTab
+            _activeTabId.value = id
+            mirrorActiveTab(newTab)
+            _tab.value = AppTab.PLAY
+            val elo = _settings.value.oppElo
+            viewModelScope.launch(coachDispatcher) {
+                NativeBridge.nativeCreateTab(id, false, 0, elo)
+                loadPgnIntoTab(id, text, asSide)
+            }
+        } else {
+            val tid = _activeTabId.value
+            clearOverlays(tid)
+            viewModelScope.launch(coachDispatcher) {
+                loadPgnIntoTab(tid, text, asSide)
             }
         }
     }
 
-    fun loadFen(fen: String) {
-        clearOverlays()
-        viewModelScope.launch(coachDispatcher) {
-            val json = NativeBridge.nativeLoadFen(fen)
-            val o = JSONObject(json)
-            if (o.optBoolean("ok", false)) {
-                BridgeParser.parseSnapshot(json)?.let { _snapshot.value = it }
-                if (_snapshot.value.coachReady) analyzePosition()
-            } else {
-                _toast.value = o.optString("error", "Invalid FEN")
+    private suspend fun loadPgnIntoTab(tid: String, text: String, asSide: Int) {
+        val json = NativeBridge.nativeLoadPgn(text, asSide)
+        val o = JSONObject(json)
+        if (o.optBoolean("ok", false)) {
+            BridgeParser.parseSnapshot(json)?.let { applySnapshotForTab(tid, it) }
+            updateTabState(tid) { it.copy(summary = null, panelTab = PlayPanelTab.COACH) }
+            if (_gameTabs.value.firstOrNull { it.id == tid }?.snapshot?.coachReady == true) {
+                runFullReview()
             }
+        } else {
+            _toast.value = o.optString("error", "Could not read PGN")
+        }
+    }
+
+    fun loadFen(fen: String, openInNewTab: Boolean = false) {
+        if (openInNewTab && _gameTabs.value.size < 6) {
+            val id = "tab-${nextTabCounter++}"
+            val newTab = GameTabState(id = id, label = "Position", panelTab = PlayPanelTab.COACH)
+            _gameTabs.value = _gameTabs.value + newTab
+            _activeTabId.value = id
+            mirrorActiveTab(newTab)
+            _tab.value = AppTab.PLAY
+            val elo = _settings.value.oppElo
+            viewModelScope.launch(coachDispatcher) {
+                NativeBridge.nativeCreateTab(id, false, 0, elo)
+                loadFenIntoTab(id, fen)
+            }
+        } else {
+            val tid = _activeTabId.value
+            clearOverlays(tid)
+            viewModelScope.launch(coachDispatcher) {
+                loadFenIntoTab(tid, fen)
+            }
+        }
+    }
+
+    private suspend fun loadFenIntoTab(tid: String, fen: String) {
+        val json = NativeBridge.nativeLoadFen(fen)
+        val o = JSONObject(json)
+        if (o.optBoolean("ok", false)) {
+            BridgeParser.parseSnapshot(json)?.let { applySnapshotForTab(tid, it) }
+            if (_gameTabs.value.firstOrNull { it.id == tid }?.snapshot?.coachReady == true) {
+                analyzePosition()
+            }
+        } else {
+            _toast.value = o.optString("error", "Invalid FEN")
         }
     }
 
@@ -596,7 +844,10 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
     fun startPuzzleTheme(theme: String, switchToTab: Boolean = true) {
         _selectedPuzzleTheme.value = theme
         _mistakeQueue.value = emptyList()
-        if (switchToTab) _tab.value = AppTab.TRAIN
+        if (switchToTab) {
+            _trainSection.value = TrainSection.PUZZLES
+            _tab.value = AppTab.TRAIN
+        }
         loadNextPuzzle(theme, "")
     }
 
@@ -628,6 +879,7 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
             } else {
                 _activePuzzle.value = list.first()
                 _mistakeQueue.value = list.drop(1)
+                _trainSection.value = TrainSection.PUZZLES
                 _tab.value = AppTab.TRAIN
             }
         }
@@ -641,7 +893,10 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun startQuiz(kind: String, count: Int = 6, switchToTab: Boolean = true) {
-        if (switchToTab) _tab.value = AppTab.QUIZ
+        if (switchToTab) {
+            _trainSection.value = TrainSection.QUIZ
+            _tab.value = AppTab.TRAIN
+        }
         viewModelScope.launch(coachDispatcher) {
             _quizQuestions.value = BridgeParser.parseQuiz(NativeBridge.nativeGenerateQuiz(kind, count))
         }
@@ -655,13 +910,23 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun askCoach(question: String) {
-        if (question.isBlank()) return
-        _askHistory.value = _askHistory.value + AskChatItem(isUser = true, text = question.trim())
-        _askLoading.value = true
+        val trimmed = question.trim()
+        if (trimmed.isEmpty()) return
+        val tid = _activeTabId.value
+        updateTabState(tid) {
+            it.copy(
+                askHistory = it.askHistory + AskChatItem(isUser = true, text = trimmed),
+                askLoading = true
+            )
+        }
         viewModelScope.launch(coachDispatcher) {
-            val ans: AskAnswerDto = BridgeParser.parseAskAnswer(NativeBridge.nativeAskCoach(question.trim()))
-            _askLoading.value = false
-            _askHistory.value = _askHistory.value + AskChatItem(isUser = false, text = ans.html, action = ans.action, arg = ans.arg)
+            val ans: AskAnswerDto = BridgeParser.parseAskAnswer(NativeBridge.nativeAskCoach(trimmed))
+            updateTabState(tid) {
+                it.copy(
+                    askLoading = false,
+                    askHistory = it.askHistory + AskChatItem(isUser = false, text = ans.html, action = ans.action, arg = ans.arg)
+                )
+            }
         }
     }
 
@@ -676,7 +941,11 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
             "lesson" -> if (arg.isNotEmpty()) openLesson(arg) else selectTab(AppTab.LEARN)
             "puzzles" -> startPuzzleTheme(arg.ifEmpty { "any" })
             "quiz" -> startQuiz(arg.ifEmpty { "mixed" })
-            "review" -> { selectTab(AppTab.PLAY); _showProgressSheet.value = false }
+            "review" -> {
+                selectTab(AppTab.PLAY)
+                selectPlayPanelTab(PlayPanelTab.COACH)
+                _showProgressSheet.value = false
+            }
         }
     }
 

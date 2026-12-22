@@ -28,6 +28,10 @@ object NativeBridge {
     external fun nativeEngineStatus(): String
 
     external fun nativeSnapshot(): String
+    external fun nativeListTabs(): String
+    external fun nativeCreateTab(id: String, playMode: Boolean, humanColor: Int, elo: Int): String
+    external fun nativeSwitchTab(id: String): String
+    external fun nativeCloseTab(id: String): String
     external fun nativeNewGame(playMode: Boolean, humanColor: Int, elo: Int): String
     external fun nativeSetSettings(
         depth: Int,

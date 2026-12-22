@@ -1,62 +1,80 @@
 package com.chesscoach.app
 
+import android.graphics.Color as AndroidColor
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.MenuBook
-import androidx.compose.material.icons.filled.QuestionAnswer
-import androidx.compose.material.icons.filled.Quiz
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.chesscoach.app.ui.screens.AskScreen
+import com.chesscoach.app.ui.components.StackedChoiceRow
 import com.chesscoach.app.ui.screens.LearnScreen
 import com.chesscoach.app.ui.screens.LicensesDialog
 import com.chesscoach.app.ui.screens.PlayReviewScreen
 import com.chesscoach.app.ui.screens.ProgressSheet
-import com.chesscoach.app.ui.screens.QuizScreen
 import com.chesscoach.app.ui.screens.SettingsSheet
 import com.chesscoach.app.ui.screens.TrainScreen
+import com.chesscoach.app.ui.theme.AccentOption
+import com.chesscoach.app.ui.theme.BoardPalette
 import com.chesscoach.app.ui.theme.ChessCoachTheme
 import com.chesscoach.app.ui.theme.CoachColors
+import com.chesscoach.app.ui.theme.CoachDimens
+import com.chesscoach.app.ui.theme.ThemePreset
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -64,10 +82,25 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         setContent {
-            ChessCoachTheme {
-                val vm: ChessCoachViewModel = viewModel()
-                activeVm = vm
+            val vm: ChessCoachViewModel = viewModel()
+            activeVm = vm
+            val settings by vm.settings.collectAsState()
+            val preset = ThemePreset.fromId(settings.themePreset)
+            val accent = AccentOption.fromId(settings.accentId)
+            val board = BoardPalette.fromId(settings.boardPaletteId)
+
+            SideEffect {
+                val style = if (preset.isLight) {
+                    SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+                } else {
+                    SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                }
+                enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+            }
+
+            ChessCoachTheme(preset = preset, accent = accent, board = board) {
                 ChessCoachApp(vm = vm, activity = this)
             }
         }
@@ -84,7 +117,6 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ChessCoachApp(vm: ChessCoachViewModel, activity: ComponentActivity) {
     val tab by vm.tab.collectAsState()
@@ -96,9 +128,13 @@ private fun ChessCoachApp(vm: ChessCoachViewModel, activity: ComponentActivity) 
     val scope = rememberCoroutineScope()
 
     var pendingPgnText by remember { mutableStateOf<String?>(null) }
+    var openPgnInNewTab by remember { mutableStateOf(false) }
     var showFenDialog by remember { mutableStateOf(false) }
+    var openFenInNewTab by remember { mutableStateOf(false) }
     var fenInput by remember { mutableStateOf("") }
     var saveAnnotated by remember { mutableStateOf(false) }
+
+    val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
 
     val openPgnLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         uri ?: return@rememberLauncherForActivityResult
@@ -131,68 +167,116 @@ private fun ChessCoachApp(vm: ChessCoachViewModel, activity: ComponentActivity) 
         vm.clearToast()
     }
 
-    Scaffold(
-        containerColor = CoachColors.Background,
-        snackbarHost = { SnackbarHost(snackbar) },
-        topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = CoachColors.Background),
-                title = {
-                    Text("ChessCoach", fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = CoachColors.TextPrimary)
-                },
-                actions = {
-                    IconButton(onClick = { vm.openProgressSheet(true) }) {
-                        Icon(Icons.Default.BarChart, contentDescription = "Progress", tint = CoachColors.TextSecondary)
-                    }
-                    IconButton(onClick = { vm.openSettingsSheet(true) }) {
-                        Icon(Icons.Default.Settings, contentDescription = "Settings", tint = CoachColors.TextSecondary)
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(CoachColors.Background)
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            // Slim 48dp custom top bar with explicit status-bar inset
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(CoachColors.Surface)
+                    .statusBarsPadding()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(CoachDimens.TopBarHeight)
+                        .padding(start = CoachDimens.SpaceLg, end = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        "ChessCoach",
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = CoachColors.TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = { vm.openProgressSheet(true) }, modifier = Modifier.size(40.dp)) {
+                            Icon(Icons.Default.BarChart, contentDescription = "Progress", tint = CoachColors.TextSecondary, modifier = Modifier.size(21.dp))
+                        }
+                        IconButton(onClick = { vm.openSettingsSheet(true) }, modifier = Modifier.size(40.dp)) {
+                            Icon(Icons.Default.Settings, contentDescription = "Settings", tint = CoachColors.TextSecondary, modifier = Modifier.size(20.dp))
+                        }
                     }
                 }
-            )
-        },
-        bottomBar = {
-            NavigationBar(containerColor = CoachColors.Surface) {
-                val items = listOf(
-                    Triple(AppTab.PLAY, "Play", Icons.Default.SportsEsports),
-                    Triple(AppTab.LEARN, "Learn", Icons.Default.MenuBook),
-                    Triple(AppTab.TRAIN, "Train", Icons.Default.Extension),
-                    Triple(AppTab.QUIZ, "Quiz", Icons.Default.Quiz),
-                    Triple(AppTab.ASK, "Ask", Icons.Default.QuestionAnswer),
-                )
-                items.forEach { (itemTab, label, icon) ->
-                    NavigationBarItem(
-                        selected = tab == itemTab,
-                        onClick = { vm.selectTab(itemTab) },
-                        icon = { Icon(icon, contentDescription = label) },
-                        label = { Text(label, fontSize = 11.sp, maxLines = 1) },
-                        colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = CoachColors.Accent,
-                            selectedTextColor = CoachColors.Accent,
-                            indicatorColor = CoachColors.AccentSoft,
-                            unselectedIconColor = CoachColors.TextMuted,
-                            unselectedTextColor = CoachColors.TextMuted,
-                        )
+                HorizontalDivider(color = CoachColors.Border)
+            }
+
+            // Main screen content — reacts smoothly to IME keyboard without double-padding
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .imePadding()
+            ) {
+                when (tab) {
+                    AppTab.PLAY -> PlayReviewScreen(
+                        vm = vm,
+                        onOpenPgn = { newTab ->
+                            openPgnInNewTab = newTab
+                            openPgnLauncher.launch(arrayOf("*/*"))
+                        },
+                        onOpenFen = { newTab ->
+                            openFenInNewTab = newTab
+                            fenInput = ""
+                            showFenDialog = true
+                        },
+                        onSavePgn = { annotated ->
+                            saveAnnotated = annotated
+                            savePgnLauncher.launch(if (annotated) "annotated.pgn" else "game.pgn")
+                        }
                     )
+                    AppTab.LEARN -> LearnScreen(vm)
+                    AppTab.TRAIN -> TrainScreen(vm)
+                }
+            }
+
+            // Minimal 3-tab bottom bar (auto-hidden when keyboard is open to maximize Ask space)
+            if (!imeVisible) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(CoachColors.Surface)
+                        .navigationBarsPadding()
+                ) {
+                    HorizontalDivider(color = CoachColors.Border)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(CoachDimens.BottomBarHeight)
+                            .padding(horizontal = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        BottomNavItem(AppTab.PLAY, "Play", Icons.Default.SportsEsports, tab == AppTab.PLAY, Modifier.weight(1f)) { vm.selectTab(AppTab.PLAY) }
+                        BottomNavItem(AppTab.LEARN, "Learn", Icons.Default.MenuBook, tab == AppTab.LEARN, Modifier.weight(1f)) { vm.selectTab(AppTab.LEARN) }
+                        BottomNavItem(AppTab.TRAIN, "Train", Icons.Default.Extension, tab == AppTab.TRAIN, Modifier.weight(1f)) { vm.selectTab(AppTab.TRAIN) }
+                    }
                 }
             }
         }
-    ) { padding ->
-        Box(modifier = Modifier.fillMaxSize().padding(padding)) {
-            when (tab) {
-                AppTab.PLAY -> PlayReviewScreen(
-                    vm = vm,
-                    onOpenPgn = { openPgnLauncher.launch(arrayOf("*/*")) },
-                    onOpenFen = { showFenDialog = true },
-                    onSavePgn = { annotated ->
-                        saveAnnotated = annotated
-                        savePgnLauncher.launch(if (annotated) "annotated.pgn" else "game.pgn")
-                    }
-                )
-                AppTab.LEARN -> LearnScreen(vm)
-                AppTab.TRAIN -> TrainScreen(vm)
-                AppTab.QUIZ -> QuizScreen(vm)
-                AppTab.ASK -> AskScreen(vm)
-            }
+
+        // Snackbar anchored cleanly above bottom bar / keyboard
+        SnackbarHost(
+            hostState = snackbar,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(bottom = if (imeVisible) 8.dp else CoachDimens.BottomBarHeight + 8.dp, start = 12.dp, end = 12.dp)
+        ) { data ->
+            Snackbar(
+                snackbarData = data,
+                containerColor = CoachColors.SurfaceHigh,
+                contentColor = CoachColors.TextPrimary,
+                shape = RoundedCornerShape(CoachDimens.RadiusMd)
+            )
         }
     }
 
@@ -200,20 +284,32 @@ private fun ChessCoachApp(vm: ChessCoachViewModel, activity: ComponentActivity) 
         AlertDialog(
             onDismissRequest = { pendingPgnText = null },
             containerColor = CoachColors.SurfaceElevated,
-            title = { Text("Which side did you play?", color = CoachColors.TextPrimary) },
+            shape = RoundedCornerShape(CoachDimens.RadiusLg),
+            title = { Text("Which side did you play?", color = CoachColors.TextPrimary, fontWeight = FontWeight.SemiBold) },
             text = {
-                Text(
-                    "Only games where you choose your side count toward your recurring weaknesses and progress.",
-                    fontSize = 13.sp,
-                    color = CoachColors.TextSecondary
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Only games where you choose your side count toward recurring weaknesses and progress.",
+                        fontSize = 13.sp,
+                        color = CoachColors.TextSecondary,
+                        lineHeight = 19.sp
+                    )
+                    StackedChoiceRow("I played White", "Track mistakes as White", highlighted = true) {
+                        pendingPgnText = null
+                        vm.loadPgn(text, 0, openPgnInNewTab)
+                    }
+                    StackedChoiceRow("I played Black", "Track mistakes as Black") {
+                        pendingPgnText = null
+                        vm.loadPgn(text, 1, openPgnInNewTab)
+                    }
+                    StackedChoiceRow("Neither (just analyse)", "Neutral review without affecting stats") {
+                        pendingPgnText = null
+                        vm.loadPgn(text, -1, openPgnInNewTab)
+                    }
+                }
             },
             confirmButton = {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    TextButton(onClick = { pendingPgnText = null; vm.loadPgn(text, 0) }) { Text("I played White", color = CoachColors.Accent) }
-                    TextButton(onClick = { pendingPgnText = null; vm.loadPgn(text, 1) }) { Text("I played Black", color = CoachColors.Accent) }
-                    TextButton(onClick = { pendingPgnText = null; vm.loadPgn(text, -1) }) { Text("Neither (just analyse)", color = CoachColors.TextSecondary) }
-                }
+                TextButton(onClick = { pendingPgnText = null }) { Text("Cancel", color = CoachColors.TextSecondary) }
             }
         )
     }
@@ -222,13 +318,29 @@ private fun ChessCoachApp(vm: ChessCoachViewModel, activity: ComponentActivity) 
         AlertDialog(
             onDismissRequest = { showFenDialog = false },
             containerColor = CoachColors.SurfaceElevated,
-            title = { Text("Load FEN", color = CoachColors.TextPrimary) },
+            shape = RoundedCornerShape(CoachDimens.RadiusLg),
+            title = {
+                Text(
+                    if (openFenInNewTab) "Load FEN in new tab" else "Load FEN",
+                    color = CoachColors.TextPrimary,
+                    fontWeight = FontWeight.SemiBold
+                )
+            },
             text = {
                 OutlinedTextField(
                     value = fenInput,
                     onValueChange = { fenInput = it },
-                    placeholder = { Text("Paste FEN string") },
+                    placeholder = { Text("Paste FEN string", color = CoachColors.TextMuted) },
                     singleLine = true,
+                    shape = RoundedCornerShape(CoachDimens.RadiusMd),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = CoachColors.Accent,
+                        unfocusedBorderColor = CoachColors.Border,
+                        focusedTextColor = CoachColors.TextPrimary,
+                        unfocusedTextColor = CoachColors.TextPrimary,
+                        focusedContainerColor = CoachColors.Background,
+                        unfocusedContainerColor = CoachColors.Background,
+                    ),
                     modifier = Modifier.fillMaxWidth()
                 )
             },
@@ -236,8 +348,8 @@ private fun ChessCoachApp(vm: ChessCoachViewModel, activity: ComponentActivity) 
                 TextButton(onClick = {
                     val f = fenInput.trim()
                     showFenDialog = false
-                    if (f.isNotEmpty()) vm.loadFen(f)
-                }) { Text("Load", color = CoachColors.Accent) }
+                    if (f.isNotEmpty()) vm.loadFen(f, openFenInNewTab)
+                }) { Text("Load", color = CoachColors.Accent, fontWeight = FontWeight.SemiBold) }
             },
             dismissButton = {
                 TextButton(onClick = { showFenDialog = false }) { Text("Cancel", color = CoachColors.TextSecondary) }
@@ -248,4 +360,34 @@ private fun ChessCoachApp(vm: ChessCoachViewModel, activity: ComponentActivity) 
     if (showProgress) ProgressSheet(vm)
     if (showSettings) SettingsSheet(vm)
     if (showLicenses) LicensesDialog { vm.openLicensesDialog(false) }
+}
+
+@Composable
+private fun BottomNavItem(
+    tab: AppTab,
+    label: String,
+    icon: ImageVector,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val fg = if (selected) CoachColors.Accent else CoachColors.TextMuted
+    Column(
+        modifier = modifier
+            .height(48.dp)
+            .clip(RoundedCornerShape(CoachDimens.RadiusMd))
+            .background(if (selected) CoachColors.AccentSoft else CoachColors.Surface)
+            .clickable(onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Icon(icon, contentDescription = label, tint = fg, modifier = Modifier.size(21.dp))
+        Text(
+            label,
+            fontSize = 11.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            color = fg,
+            maxLines = 1
+        )
+    }
 }

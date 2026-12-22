@@ -2,6 +2,7 @@ package com.chesscoach.app.ui.components
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -26,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.chesscoach.app.nativebridge.MoveItemDto
 import com.chesscoach.app.ui.theme.CoachColors
+import com.chesscoach.app.ui.theme.CoachDimens
 import com.chesscoach.app.ui.theme.TabularMono
 import com.chesscoach.app.ui.theme.parseHexColor
 
@@ -35,27 +37,31 @@ fun HorizontalEvalBar(
     evalText: String,
     modifier: Modifier = Modifier,
 ) {
-    val whiteFrac = (winPctWhite.toFloat() / 100f).coerceIn(0.03f, 0.97f)
+    val whiteFrac = (winPctWhite.toFloat() / 100f).coerceIn(0.04f, 0.96f)
+    val whiteSide = Color(0xFFEEEBE4)
+    val blackSide = Color(0xFF282B30)
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(22.dp)
-            .clip(RoundedCornerShape(6.dp))
-            .background(Color(0xFF2E2C28)),
+            .height(20.dp)
+            .clip(RoundedCornerShape(CoachDimens.RadiusSm))
+            .border(0.5.dp, CoachColors.Border, RoundedCornerShape(CoachDimens.RadiusSm))
+            .background(blackSide),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
             modifier = Modifier
                 .fillMaxHeight()
                 .weight(whiteFrac)
-                .background(Color(0xFFEAE6DC)),
+                .background(whiteSide),
             contentAlignment = Alignment.CenterStart
         ) {
-            if (whiteFrac >= 0.45f && evalText.isNotEmpty()) {
+            if (whiteFrac >= 0.48f && evalText.isNotEmpty()) {
                 Text(
                     evalText,
                     style = TabularMono.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
-                    color = Color(0xFF1F1E1A),
+                    color = Color(0xFF1A1C1E),
+                    maxLines = 1,
                     modifier = Modifier.padding(horizontal = 8.dp)
                 )
             }
@@ -64,14 +70,15 @@ fun HorizontalEvalBar(
             modifier = Modifier
                 .fillMaxHeight()
                 .weight(1f - whiteFrac)
-                .background(Color(0xFF2C2B28)),
+                .background(blackSide),
             contentAlignment = Alignment.CenterEnd
         ) {
-            if (whiteFrac < 0.45f && evalText.isNotEmpty()) {
+            if (whiteFrac < 0.48f && evalText.isNotEmpty()) {
                 Text(
                     evalText,
                     style = TabularMono.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
-                    color = Color(0xFFEDEAE2),
+                    color = Color(0xFFEEEBE4),
+                    maxLines = 1,
                     modifier = Modifier.padding(horizontal = 8.dp)
                 )
             }
@@ -87,12 +94,20 @@ fun EvalGraph(
     onPickPly: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val surfaceColor = CoachColors.Surface
+    val borderColor = CoachColors.Border
+    val accentBlue = CoachColors.AccentBlue
+    val isLight = CoachColors.isLight
+    val lineColor = if (isLight) Color(0xFF2D333B) else Color(0xFFE6E8EC)
+    val areaColor = if (isLight) Color(0xFF2D333B).copy(alpha = 0.14f) else Color(0xFFE6E8EC).copy(alpha = 0.16f)
+
     Box(
         modifier = modifier
             .fillMaxWidth()
             .height(68.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .background(CoachColors.Surface)
+            .clip(RoundedCornerShape(CoachDimens.RadiusMd))
+            .background(surfaceColor)
+            .border(1.dp, borderColor, RoundedCornerShape(CoachDimens.RadiusMd))
             .pointerInput(evalGraph.size) {
                 detectTapGestures { offset ->
                     if (evalGraph.size <= 1 || size.width <= 0) return@detectTapGestures
@@ -102,14 +117,13 @@ fun EvalGraph(
                 }
             }
     ) {
-        Canvas(modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 6.dp)) {
+        Canvas(modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 8.dp)) {
             val w = size.width
             val h = size.height
             val midY = h / 2f
 
-            // Midline
             drawLine(
-                color = CoachColors.Border,
+                color = borderColor,
                 start = Offset(0f, midY),
                 end = Offset(w, midY),
                 strokeWidth = 1.5f
@@ -140,19 +154,17 @@ fun EvalGraph(
             areaPath.lineTo(w, h)
             areaPath.close()
 
-            drawPath(areaPath, color = Color(0xFFE6E2D8).copy(alpha = 0.16f))
-            drawPath(linePath, color = Color(0xFFE6E2D8).copy(alpha = 0.85f), style = Stroke(width = 2.5f))
+            drawPath(areaPath, color = areaColor)
+            drawPath(linePath, color = lineColor.copy(alpha = 0.85f), style = Stroke(width = 2.5f))
 
-            // Cursor line
             val cx = (cursor.coerceIn(0, n).toFloat() / n.toFloat()) * w
             drawLine(
-                color = CoachColors.AccentBlue,
+                color = accentBlue,
                 start = Offset(cx, 0f),
                 end = Offset(cx, h),
                 strokeWidth = 2.5f
             )
 
-            // Notable move markers
             for (m in moves) {
                 if (!m.reviewed) continue
                 val notable = m.cls == "Brilliant" || m.cls == "Great" || m.cls == "Inaccuracy" || m.cls == "Mistake" || m.cls == "Blunder"

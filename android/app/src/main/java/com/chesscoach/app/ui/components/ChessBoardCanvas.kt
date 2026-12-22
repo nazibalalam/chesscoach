@@ -3,7 +3,6 @@ package com.chesscoach.app.ui.components
 import android.graphics.Paint
 import android.graphics.Typeface
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -28,6 +27,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -42,7 +42,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.chesscoach.app.nativebridge.ArrowDto
+import com.chesscoach.app.ui.theme.BoardPalette
 import com.chesscoach.app.ui.theme.CoachColors
+import com.chesscoach.app.ui.theme.CoachDimens
 import com.chesscoach.app.ui.theme.parseHexColor
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -92,8 +94,8 @@ private fun pieceGlyph(c: Char): String = when (c.uppercaseChar()) {
 }
 
 /**
- * Interactive Compose Canvas chessboard supporting tap-to-move, drag-and-drop,
- * promotion picker, legal dots, coaching arrows, badges, and teaching square marks.
+ * Interactive Compose Canvas chessboard supporting reactive theme board palettes,
+ * tap-to-move, drag-and-drop, legal dots, arrows, badges, and teaching marks.
  */
 @Composable
 fun ChessBoardCanvas(
@@ -114,6 +116,16 @@ fun ChessBoardCanvas(
     onDragMove: (from: Int, to: Int) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
+    // Capture reactive theme colors in Composable scope before entering Canvas DrawScope
+    val boardLight = CoachColors.BoardLight
+    val boardDark = CoachColors.BoardDark
+    val boardLastLight = CoachColors.BoardLastLight
+    val boardLastDark = CoachColors.BoardLastDark
+    val boardSelect = CoachColors.BoardSelect
+    val boardHint = CoachColors.BoardHint
+    val warningColor = CoachColors.Warning
+    val accentColor = CoachColors.Accent
+
     var draggingFrom by remember { mutableStateOf(-1) }
     var dragOffset by remember { mutableStateOf(Offset.Zero) }
 
@@ -205,44 +217,40 @@ fun ChessBoardCanvas(
             val boardPx = min(size.width, size.height)
             val cs = boardPx / 8f
 
-            // Squares
             for (rank in 0 until 8) {
                 for (file in 0 until 8) {
                     val sq = rank * 8 + file
                     val isLight = ((file + rank) and 1) == 1
                     val tl = rectTopLeft(sq, cs)
-                    val baseCol = if (isLight) CoachColors.BoardLight else CoachColors.BoardDark
+                    val baseCol = if (isLight) boardLight else boardDark
                     val sqCol = when {
-                        sq == lastFrom || sq == lastTo -> if (isLight) CoachColors.BoardLastLight else CoachColors.BoardLastDark
+                        sq == lastFrom || sq == lastTo -> if (isLight) boardLastLight else boardLastDark
                         else -> baseCol
                     }
                     drawRect(color = sqCol, topLeft = tl, size = Size(cs, cs))
 
                     if (sq == selectedSq) {
-                        drawRect(color = CoachColors.BoardSelect.copy(alpha = 0.42f), topLeft = tl, size = Size(cs, cs))
+                        drawRect(color = boardSelect.copy(alpha = 0.42f), topLeft = tl, size = Size(cs, cs))
                     } else if (sq == hintSq) {
-                        drawRect(color = CoachColors.BoardHint.copy(alpha = 0.45f), topLeft = tl, size = Size(cs, cs))
+                        drawRect(color = boardHint.copy(alpha = 0.42f), topLeft = tl, size = Size(cs, cs))
                     } else if (sq in marks) {
-                        drawRect(color = CoachColors.Warning.copy(alpha = 0.35f), topLeft = tl, size = Size(cs, cs))
+                        drawRect(color = warningColor.copy(alpha = 0.36f), topLeft = tl, size = Size(cs, cs))
                     }
                 }
             }
 
-            // Coordinates
-            coordPaint.textSize = cs * 0.19f
+            coordPaint.textSize = cs * 0.18f
             for (i in 0 until 8) {
                 val file = if (flipped) 7 - i else i
                 val rank = if (flipped) i else 7 - i
-                val rColor = if ((i and 1) == 0) CoachColors.BoardDark else CoachColors.BoardLight
-                coordPaint.color = rColor.toArgb()
+                coordPaint.color = (if ((i and 1) == 0) boardDark else boardLight).toArgb()
                 drawContext.canvas.nativeCanvas.drawText(
                     (rank + 1).toString(),
                     cs * 0.08f,
-                    i * cs + cs * 0.24f,
+                    i * cs + cs * 0.23f,
                     coordPaint
                 )
-                val fColor = if ((i and 1) == 0) CoachColors.BoardLight else CoachColors.BoardDark
-                coordPaint.color = fColor.toArgb()
+                coordPaint.color = (if ((i and 1) == 0) boardLight else boardDark).toArgb()
                 drawContext.canvas.nativeCanvas.drawText(
                     ('a' + file).toString(),
                     (i + 1) * cs - cs * 0.20f,
@@ -251,7 +259,6 @@ fun ChessBoardCanvas(
                 )
             }
 
-            // Legal move targets
             for (sq in legalTargets) {
                 val tl = rectTopLeft(sq, cs)
                 val center = Offset(tl.x + cs / 2f, tl.y + cs / 2f)
@@ -265,16 +272,15 @@ fun ChessBoardCanvas(
                     )
                 } else {
                     drawCircle(
-                        color = Color.Black.copy(alpha = 0.26f),
+                        color = Color.Black.copy(alpha = 0.24f),
                         radius = cs * 0.15f,
                         center = center
                     )
                 }
             }
 
-            // Pieces
-            pieceFillPaint.textSize = cs * 0.78f
-            pieceStrokePaint.textSize = cs * 0.78f
+            pieceFillPaint.textSize = cs * 0.80f
+            pieceStrokePaint.textSize = cs * 0.80f
             val fontMetrics = pieceFillPaint.fontMetrics
             val yOffset = -(fontMetrics.ascent + fontMetrics.descent) / 2f
             for (sq in 0 until 64) {
@@ -285,7 +291,6 @@ fun ChessBoardCanvas(
                 drawPieceGlyph(pc, Offset(tl.x + cs / 2f, tl.y + cs / 2f + yOffset), cs, pieceFillPaint, pieceStrokePaint)
             }
 
-            // Arrows
             for (ar in arrows) {
                 if (ar.from in 0..63 && ar.to in 0..63 && ar.from != ar.to) {
                     val fTl = rectTopLeft(ar.from, cs)
@@ -294,33 +299,51 @@ fun ChessBoardCanvas(
                         start = Offset(fTl.x + cs / 2f, fTl.y + cs / 2f),
                         end = Offset(tTl.x + cs / 2f, tTl.y + cs / 2f),
                         cs = cs,
-                        color = parseHexColor(ar.color, CoachColors.Accent).copy(alpha = 0.85f)
+                        color = parseHexColor(ar.color, accentColor).copy(alpha = 0.86f)
                     )
                 }
             }
 
-            // Classification badge on destination square
             if (badgeSq in 0..63 && badgeText.isNotEmpty()) {
                 val tl = rectTopLeft(badgeSq, cs)
                 val cx = tl.x + cs * 0.80f
                 val cy = tl.y + cs * 0.20f
                 val rad = cs * 0.21f
-                drawCircle(color = parseHexColor(badgeColor, CoachColors.Accent), radius = rad, center = Offset(cx, cy))
+                drawCircle(color = parseHexColor(badgeColor, accentColor), radius = rad, center = Offset(cx, cy))
                 drawCircle(color = Color.Black.copy(alpha = 0.35f), radius = rad, center = Offset(cx, cy), style = Stroke(width = cs * 0.025f))
                 badgeTextPaint.textSize = cs * 0.22f
                 val bm = badgeTextPaint.fontMetrics
                 drawContext.canvas.nativeCanvas.drawText(badgeText, cx, cy - (bm.ascent + bm.descent) / 2f, badgeTextPaint)
             }
 
-            // Dragged piece on top
             if (draggingFrom in 0..63 && draggingFrom < board.length && board[draggingFrom] != '.') {
                 drawPieceGlyph(
                     board[draggingFrom],
-                    Offset(dragOffset.x, dragOffset.y + yOffset - cs * 0.12f),
+                    Offset(dragOffset.x, dragOffset.y + yOffset - cs * 0.14f),
                     cs * 1.12f,
                     pieceFillPaint,
                     pieceStrokePaint
                 )
+            }
+        }
+    }
+}
+
+/** Compact 4x4 live board preview used inside the Appearance settings picker. */
+@Composable
+fun MiniBoardPreview(palette: BoardPalette, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier.clip(RoundedCornerShape(CoachDimens.RadiusSm))) {
+        val cs = min(size.width, size.height) / 4f
+        for (r in 0 until 4) {
+            for (c in 0 until 4) {
+                val isLight = ((r + c) and 1) == 0
+                val col = when {
+                    r == 2 && c == 1 -> palette.lastLight
+                    r == 1 && c == 1 -> palette.lastDark
+                    isLight -> palette.light
+                    else -> palette.dark
+                }
+                drawRect(color = col, topLeft = Offset(c * cs, r * cs), size = Size(cs, cs))
             }
         }
     }
@@ -335,11 +358,11 @@ private fun DrawScope.drawPieceGlyph(
 ) {
     val isWhite = pc.isUpperCase()
     val glyph = pieceGlyph(pc)
-    fill.textSize = cs * 0.78f
-    stroke.textSize = cs * 0.78f
-    stroke.strokeWidth = cs * if (isWhite) 0.045f else 0.028f
-    stroke.color = (if (isWhite) Color(0xFF1A1A1A) else Color(0xFFF3F0EA)).toArgb()
-    fill.color = (if (isWhite) Color(0xFFFDFBF7) else Color(0xFF232220)).toArgb()
+    fill.textSize = cs * 0.80f
+    stroke.textSize = cs * 0.80f
+    stroke.strokeWidth = cs * if (isWhite) 0.048f else 0.030f
+    stroke.color = (if (isWhite) Color(0xFF171717) else Color(0xFFF3F0EA)).toArgb()
+    fill.color = (if (isWhite) Color(0xFFFDFBF7) else Color(0xFF222120)).toArgb()
     drawContext.canvas.nativeCanvas.drawText(glyph, center.x, center.y, stroke)
     drawContext.canvas.nativeCanvas.drawText(glyph, center.x, center.y, fill)
 }
@@ -382,35 +405,37 @@ fun PromotionPickerDialog(
     onSelect: (Char) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val options = listOf(
-        'q' to "Queen",
-        'r' to "Rook",
-        'b' to "Bishop",
-        'n' to "Knight"
-    )
+    val options = listOf('q' to "Queen", 'r' to "Rook", 'b' to "Bishop", 'n' to "Knight")
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = CoachColors.SurfaceElevated,
-        title = { Text("Promote pawn to", color = CoachColors.TextPrimary, fontWeight = FontWeight.SemiBold) },
+        shape = RoundedCornerShape(CoachDimens.RadiusLg),
+        title = { Text("Promote pawn", color = CoachColors.TextPrimary, fontWeight = FontWeight.SemiBold) },
         text = {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 options.forEach { (code, name) ->
                     val ch = if (isWhite) code.uppercaseChar() else code
-                    Surface(
-                        color = CoachColors.SurfaceHigh,
-                        shape = RoundedCornerShape(10.dp),
+                    val glyphBg = if (isWhite) Color(0xFF3A414A) else Color(0xFFE6E3DC)
+                    val glyphFg = if (isWhite) Color(0xFFFDFBF7) else Color(0xFF1F1E1C)
+                    Column(
                         modifier = Modifier
-                            .size(64.dp)
+                            .weight(1f)
+                            .clip(RoundedCornerShape(CoachDimens.RadiusMd))
                             .clickable { onSelect(code) }
+                            .padding(vertical = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Column(
-                            modifier = Modifier.fillMaxSize().padding(4.dp),
-                            verticalArrangement = Arrangement.Center,
-                            horizontalAlignment = Alignment.CenterHorizontally
+                        Surface(
+                            color = glyphBg,
+                            shape = RoundedCornerShape(CoachDimens.RadiusMd),
+                            modifier = Modifier.size(48.dp)
                         ) {
-                            Text(pieceGlyph(ch), fontSize = 26.sp, color = if (isWhite) Color.White else Color(0xFF1A1A1A))
-                            Text(name, fontSize = 10.sp, color = CoachColors.TextSecondary)
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                                Text(pieceGlyph(ch), fontSize = 28.sp, color = glyphFg)
+                            }
                         }
+                        Text(name, fontSize = 11.sp, color = CoachColors.TextSecondary, maxLines = 1)
                     }
                 }
             }
