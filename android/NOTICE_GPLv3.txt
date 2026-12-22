@@ -1,0 +1,28 @@
+Chess Coach 2.0 for Android — Open-Source & GPLv3 Notice
+========================================================
+
+This application bundles and launches Stockfish as an external UCI chess engine
+executable (libstockfish.so).
+
+Stockfish
+---------
+Copyright (C) 2004-2025 The Stockfish developers
+Website: https://stockfishchess.org/
+Source:  https://github.com/official-stockfish/Stockfish
+License: GNU General Public License, version 3 (GPL-3.0-or-later)
+
+This program uses Stockfish under the terms of the GNU General Public License
+version 3 as published by the Free Software Foundation. A copy of the GPLv3
+license is available at: https://www.gnu.org/licenses/gpl-3.0.html
+
+Because Stockfish is executed as a separate process via the UCI protocol, the
+corresponding source code for the exact Stockfish build packaged in this app
+(including any build script or modifications in android/scripts/build_stockfish_arm64.sh)
+must be made available alongside any public distribution of the APK or AAB.
+
+WARRANTY DISCLAIMER
+-------------------
+Stockfish and this software are distributed in the hope that they will be
+useful, but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General
+Public License for more details.

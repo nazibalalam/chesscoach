@@ -1,0 +1,81 @@
+ChessCoach Android conversion plan
+
+Dec 23, 2026 · @Nazib
+
+Current code
+
+The chess logic is standard C++17 with no Qt, so most of it can move to Android as is. Only the interface and a few Linux assumptions need replacing.
+
+| Part | Files | On Android |
+| Rules, tactics, coaching, openings | board, tactics, coach, book, knowledge | Reuse |
+| Teaching content | lessons, puzzles, puzzles_data, quiz, ask, progress, report | Reuse, with small path and markup changes |
+| Engine link | uci.hpp (fork and pipes to Stockfish) | Reuse, with new packaging |
+| Qt interface | gui.cpp, widgets.hpp, learn_tabs.hpp | Rewrite |
+| Terminal app and tools | main.cpp, tools/ | Stay on desktop |
+
+Baseline on Linux (23 December 2026): the rules, content, Ask and engine-backed review tests all pass.
+
+Recommended approach
+
+Keep the C++ core, build a new interface in Kotlin with Jetpack Compose, and connect the two through a thin JNI layer (the Android NDK bridge).
+
+| Option | Reuses | Drawback | Verdict |
+| Compose interface + C++ core | Logic and tests | Interface is rewritten | Recommended |
+| Qt for Android | Most code, including the interface | Desktop layout and menus suit a phone poorly | Quick prototype only |
+| Full Kotlin rewrite | Content and ideas | Re-creates tested chess logic, with new bugs | Not advised |
+
+- Bridge: Kotlin sends moves and requests; C++ returns plain data (position, review, explanation). C++ exceptions are caught at the bridge.
+- Stockfish: build it for arm64 and ship it inside the app as libstockfish.so. Android 10+ blocks running programs from the app’s writable folder (Android 10 changes). Run it from the installed native library folder, with native library extraction turned on.
+- Threads: engine calls run off the main thread, with one queue each for the coach and the opponent.
+
+File-by-file conversion
+
+| Current | Android destination | Change |
+| board, tactics, book, knowledge, coach .hpp | Native library | None expected |
+| uci.hpp | Native library | Start the bundled engine by full path; restart it if it dies |
+| progress.hpp | Native library | Take the save folder from the app instead of HOME |
+| ask, quiz, lessons, puzzles .hpp | Native library | Return content the new interface can display |
+| report.hpp and coaching markup | Native library + Compose | Keep the HTML at first; replace link handling |
+| gui.cpp game, review and opponent logic | New C++ session class | Separate from Qt so it can be tested on desktop |
+| gui.cpp Play & Review screen | Compose screen | Board on top; explanation, moves and graph below |
+| widgets.hpp board, eval bar, graph | Compose Canvas | Tap or drag to move; promotion picker |
+| learn_tabs.hpp five tabs | Five Compose screens | Learn, Train, Quiz, Ask, Progress |
+| Qt settings and file dialogs | DataStore and Android file picker | Stockfish path setting is removed |
+
+Phone defaults should be lighter than desktop (now depth 15, 2 threads, 128 MB hash). Start with 64 MB and tune on a real device.
+
+Phases and checks
+
+Each phase ends with something that can be tested before the next starts.
+
+1. Separate the logic from Qt. Move game, review and opponent code into a C++ session class. Done when the desktop tests still pass, plus new session tests.
+2. Android skeleton. Gradle project, NDK build, bundled Stockfish. Done when a phone shows the engine’s best move for a position.
+3. Play and Review. Board, moves against the engine, live coaching, full review. Done when a sample game gets the same labels as desktop at matching engine settings.
+4. Learning screens. Learn, Train, Quiz, Ask and Progress. Done when all 25 lessons and 186 puzzles load and progress survives a restart.
+5. Phone polish. Rotation, backgrounding, PGN open and save, battery and heat. Done when a long review survives switching apps.
+6. Release. Signed build, licence notices, store checks if publishing.
+
+Risks and open decisions
+
+- Licence: Stockfish is GPLv3. If you share the app with it inside, plan to publish the app’s source under a compatible licence.
+- Google Play rules: new apps must target Android 16 (API 36), and native code needs 16 KB page support (deadline summary, third-party). Confirm in the Play Console.
+- Background limits: Android may stop the engine process. The app must restart it and resume a review.
+- App size: Stockfish carries its neural network, so the app will be much larger than the code suggests.
+- Build environment: Claude’s workspace has no Android SDK. Desktop C++ work can be tested there; APK builds need Android Studio on your computer or added network access.
+
+Decisions for you (assumed answers in brackets):
+
+- [ ] Personal sideload or Google Play? (sideload first)
+- [ ] Phone only, or tablets too? (phone first)
+- [ ] Oldest Android version to support? (Android 10)
+
+Progress and resume notes
+
+- [x] Project reviewed (chesscoach-2.0 zip)
+- [x] Desktop baseline: all four test suites pass
+- [x] Conversion plan drafted
+- [ ] Open decisions confirmed
+- [ ] Phase 1: separate the logic from Qt
+- [ ] Phases 2–6
+
+To resume: read this plan, then start Phase 1 in gui.cpp. Move game state, review and opponent logic into a new session class, and keep make test passing. No project code has been changed yet.

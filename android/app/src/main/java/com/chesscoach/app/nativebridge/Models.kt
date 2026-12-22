@@ -1,0 +1,539 @@
+package com.chesscoach.app.nativebridge
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+data class LegalMoveDto(val from: Int, val to: Int, val promo: Int, val uci: String)
+data class ArrowDto(val from: Int, val to: Int, val color: String)
+data class TermDto(val title: String, val text: String)
+data class AltLineDto(val index: Int, val san: String, val eval: String, val idea: String, val line: String)
+data class PreviewMoveDto(val index: Int, val label: String)
+
+data class MoveItemDto(
+    val ply: Int,
+    val fullmove: Int,
+    val stm: Int,
+    val san: String,
+    val uci: String,
+    val reviewed: Boolean,
+    val cls: String,
+    val symbol: String,
+    val color: String,
+)
+
+data class ReviewDto(
+    val ply: Int,
+    val label: String,
+    val san: String,
+    val mover: Int,
+    val cls: String,
+    val symbol: String,
+    val badge: String,
+    val color: String,
+    val isBest: Boolean,
+    val confirmed: Boolean,
+    val drop: Double,
+    val wpBest: Double,
+    val wpPlayed: Double,
+    val bestSan: String,
+    val hasBest: Boolean,
+    val hasAfterPv: Boolean,
+    val hasBestPv: Boolean,
+    val summary: String,
+    val special: String,
+    val what: List<String>,
+    val why: List<String>,
+    val fix: List<String>,
+    val idea: List<String>,
+    val threatsBefore: List<String>,
+    val threatsAfter: List<String>,
+    val lesson: String,
+    val think: String,
+    val evalBeforePlain: String,
+    val evalAfterPlain: String,
+    val openingName: String,
+    val eco: String,
+    val openingIdea: String,
+    val book: Boolean,
+    val terms: List<TermDto>,
+    val alts: List<AltLineDto>,
+)
+
+data class SessionSnapshot(
+    val fen: String = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+    val board: String = "RNBQKBNRPPPPPPPP................................pppppppprnbqkbnr",
+    val stm: Int = 0,
+    val inCheck: Boolean = false,
+    val lastFrom: Int = -1,
+    val lastTo: Int = -1,
+    val mode: String = "free",
+    val human: Int = 0,
+    val analyseAs: Int = -1,
+    val flipped: Boolean = false,
+    val cursor: Int = 0,
+    val totalPlies: Int = 0,
+    val gameOver: Boolean = false,
+    val gameStatus: String = "ongoing",
+    val result: String = "*",
+    val level: Int = 0,
+    val oppElo: Int = 1400,
+    val depth: Int = 12,
+    val threads: Int = 2,
+    val hashMb: Int = 64,
+    val oppMs: Int = 450,
+    val liveCoaching: Boolean = true,
+    val showArrows: Boolean = true,
+    val explainTerms: Boolean = true,
+    val coachReady: Boolean = false,
+    val oppReady: Boolean = false,
+    val evalText: String = "",
+    val evalWinPct: Double = 50.0,
+    val hintSq: Int = -1,
+    val badgeSq: Int = -1,
+    val badgeText: String = "",
+    val badgeColor: String = "",
+    val previewing: Boolean = false,
+    val previewIdx: Int = 0,
+    val previewMoves: List<PreviewMoveDto> = emptyList(),
+    val arrows: List<ArrowDto> = emptyList(),
+    val moves: List<MoveItemDto> = emptyList(),
+    val evalGraph: List<Double?> = emptyList(),
+    val review: ReviewDto? = null,
+    val prevUserReview: ReviewDto? = null,
+    val oppWarnings: List<String> = emptyList(),
+    val oppOpportunity: String = "",
+)
+
+data class HintDto(
+    val level: Int,
+    val highlightSq: Int,
+    val san: String,
+    val evalText: String,
+    val reason: String,
+    val line: String,
+)
+
+data class PosAnalysisLineDto(val san: String, val uci: String, val evalText: String, val pvText: String, val idea: String)
+data class PosAnalysisDto(
+    val evalText: String,
+    val words: String,
+    val sideToMove: Int,
+    val pressureWhite: List<String>,
+    val pressureBlack: List<String>,
+    val lines: List<PosAnalysisLineDto>,
+)
+
+data class StoryMomentDto(val ply: Int, val label: String, val cls: String, val color: String, val colorName: String, val summary: String, val wpBest: Int, val wpPlayed: Int)
+data class MissedChanceDto(val oppPly: Int, val oppLabel: String, val moverName: String, val playedSan: String, val bestSan: String)
+data class SideSummaryDto(
+    val color: Int,
+    val playerName: String,
+    val accuracy: Double,
+    val avgCpLoss: Int,
+    val counts: List<Int>,
+    val openingAcc: Double,
+    val middlegameAcc: Double,
+    val endgameAcc: Double,
+    val critical: List<StoryMomentDto>,
+    val advice: List<Pair<String, Int>>,
+    val drills: List<String>,
+)
+data class RecommendationDto(val title: String, val detail: String, val action: String, val arg: String)
+data class GameSummaryDto(
+    val hasAnyReview: Boolean,
+    val resultText: String = "",
+    val decisivePly: Int = -1,
+    val decisiveLabel: String = "",
+    val decisiveWinner: String = "",
+    val turningPoints: List<StoryMomentDto> = emptyList(),
+    val missedChances: List<MissedChanceDto> = emptyList(),
+    val sides: List<SideSummaryDto> = emptyList(),
+    val recommendations: List<RecommendationDto> = emptyList(),
+)
+
+data class LessonSummaryDto(val id: String, val title: String, val blurb: String, val level: Int, val pageCount: Int, val done: Boolean)
+data class LessonPageDto(
+    val kind: String,
+    val title: String,
+    val body: String,
+    val fen: String,
+    val demo: List<String>,
+    val arrows: List<String>,
+    val marks: List<String>,
+    val theme: String,
+    val count: Int,
+)
+data class LessonDetailDto(val id: String, val title: String, val blurb: String, val level: Int, val done: Boolean, val pages: List<LessonPageDto>)
+
+data class PuzzleThemeDto(val id: String, val label: String)
+data class PuzzleDto(
+    val id: String,
+    val fen: String,
+    val title: String,
+    val note: String,
+    val rating: Int,
+    val fromGame: Boolean,
+    val sol: List<String>,
+    val accepted: List<String>,
+    val themes: List<String>,
+    val themeLabels: List<String>,
+    val explanation: List<String>,
+)
+
+data class QuizQuestionDto(
+    val topic: String,
+    val prompt: String,
+    val fen: String,
+    val options: List<String>,
+    val correct: Int,
+    val explain: String,
+    val lesson: String,
+    val level: Int,
+)
+
+data class AskAnswerDto(val html: String, val action: String, val arg: String, val arrows: List<String>)
+data class AskChatItem(val isUser: Boolean, val text: String, val action: String = "", val arg: String = "")
+
+data class GameRecordDto(val ts: Long, val white: String, val black: String, val result: String, val opening: String, val userColor: Int, val accuracy: Double, val moves: Int)
+data class WeaknessDto(val theme: String, val title: String, val advice: String, val lesson: String, val puzzleTheme: String, val count: Int)
+data class ProgressDto(
+    val puzzleRating: Int = 1000,
+    val streak: Int = 0,
+    val bestStreak: Int = 0,
+    val level: Int = 0,
+    val suggestedLevel: Int = 0,
+    val lessonsDone: Int = 0,
+    val lessonsTotal: Int = 25,
+    val puzzlesSolved: Int = 0,
+    val puzzlesTotal: Int = 186,
+    val playerGames: Int = 0,
+    val avgAccuracy5: Double = -1.0,
+    val weakestPhase: Int = -1,
+    val games: List<GameRecordDto> = emptyList(),
+    val weaknesses: List<WeaknessDto> = emptyList(),
+    val recommendations: List<RecommendationDto> = emptyList(),
+)
+
+object BridgeParser {
+    private fun JSONArray?.toStringList(): List<String> {
+        if (this == null) return emptyList()
+        return List(length()) { optString(it) }
+    }
+
+    private fun JSONArray?.toIntList(): List<Int> {
+        if (this == null) return emptyList()
+        return List(length()) { optInt(it) }
+    }
+
+    fun parseReview(o: JSONObject?): ReviewDto? {
+        if (o == null) return null
+        val terms = o.optJSONArray("terms")?.let { arr ->
+            List(arr.length()) { i -> arr.getJSONObject(i).let { TermDto(it.optString("title"), it.optString("text")) } }
+        } ?: emptyList()
+        val alts = o.optJSONArray("alts")?.let { arr ->
+            List(arr.length()) { i ->
+                arr.getJSONObject(i).let {
+                    AltLineDto(it.optInt("index"), it.optString("san"), it.optString("eval"), it.optString("idea"), it.optString("line"))
+                }
+            }
+        } ?: emptyList()
+        return ReviewDto(
+            ply = o.optInt("ply"),
+            label = o.optString("label"),
+            san = o.optString("san"),
+            mover = o.optInt("mover"),
+            cls = o.optString("cls"),
+            symbol = o.optString("symbol"),
+            badge = o.optString("badge"),
+            color = o.optString("color"),
+            isBest = o.optBoolean("isBest"),
+            confirmed = o.optBoolean("confirmed"),
+            drop = o.optDouble("drop", 0.0),
+            wpBest = o.optDouble("wpBest", 50.0),
+            wpPlayed = o.optDouble("wpPlayed", 50.0),
+            bestSan = o.optString("bestSan"),
+            hasBest = o.optBoolean("hasBest"),
+            hasAfterPv = o.optBoolean("hasAfterPv"),
+            hasBestPv = o.optBoolean("hasBestPv"),
+            summary = o.optString("summary"),
+            special = o.optString("special"),
+            what = o.optJSONArray("what").toStringList(),
+            why = o.optJSONArray("why").toStringList(),
+            fix = o.optJSONArray("fix").toStringList(),
+            idea = o.optJSONArray("idea").toStringList(),
+            threatsBefore = o.optJSONArray("threatsBefore").toStringList(),
+            threatsAfter = o.optJSONArray("threatsAfter").toStringList(),
+            lesson = o.optString("lesson"),
+            think = o.optString("think"),
+            evalBeforePlain = o.optString("evalBeforePlain"),
+            evalAfterPlain = o.optString("evalAfterPlain"),
+            openingName = o.optString("openingName"),
+            eco = o.optString("eco"),
+            openingIdea = o.optString("openingIdea"),
+            book = o.optBoolean("book"),
+            terms = terms,
+            alts = alts,
+        )
+    }
+
+    fun parseSnapshot(json: String): SessionSnapshot? {
+        val o = JSONObject(json)
+        if (!o.optBoolean("ok", false)) return null
+        val arrows = o.optJSONArray("arrows")?.let { arr ->
+            List(arr.length()) { i -> arr.getJSONObject(i).let { ArrowDto(it.optInt("from"), it.optInt("to"), it.optString("color")) } }
+        } ?: emptyList()
+        val moves = o.optJSONArray("moves")?.let { arr ->
+            List(arr.length()) { i ->
+                arr.getJSONObject(i).let {
+                    MoveItemDto(
+                        it.optInt("ply"), it.optInt("fullmove"), it.optInt("stm"),
+                        it.optString("san"), it.optString("uci"), it.optBoolean("reviewed"),
+                        it.optString("cls"), it.optString("symbol"), it.optString("color")
+                    )
+                }
+            }
+        } ?: emptyList()
+        val evalGraph = o.optJSONArray("evalGraph")?.let { arr ->
+            List(arr.length()) { i -> if (arr.isNull(i)) null else arr.optDouble(i) }
+        } ?: emptyList()
+        val previewMoves = o.optJSONArray("previewMoves")?.let { arr ->
+            List(arr.length()) { i -> arr.getJSONObject(i).let { PreviewMoveDto(it.optInt("index"), it.optString("label")) } }
+        } ?: emptyList()
+        return SessionSnapshot(
+            fen = o.optString("fen"),
+            board = o.optString("board"),
+            stm = o.optInt("stm"),
+            inCheck = o.optBoolean("inCheck"),
+            lastFrom = o.optInt("lastFrom", -1),
+            lastTo = o.optInt("lastTo", -1),
+            mode = o.optString("mode", "free"),
+            human = o.optInt("human", 0),
+            analyseAs = o.optInt("analyseAs", -1),
+            flipped = o.optBoolean("flipped"),
+            cursor = o.optInt("cursor"),
+            totalPlies = o.optInt("totalPlies"),
+            gameOver = o.optBoolean("gameOver"),
+            gameStatus = o.optString("gameStatus", "ongoing"),
+            result = o.optString("result", "*"),
+            level = o.optInt("level", 0),
+            oppElo = o.optInt("oppElo", 1400),
+            depth = o.optInt("depth", 12),
+            threads = o.optInt("threads", 2),
+            hashMb = o.optInt("hashMb", 64),
+            oppMs = o.optInt("oppMs", 450),
+            liveCoaching = o.optBoolean("liveCoaching", true),
+            showArrows = o.optBoolean("showArrows", true),
+            explainTerms = o.optBoolean("explainTerms", true),
+            coachReady = o.optBoolean("coachReady"),
+            oppReady = o.optBoolean("oppReady"),
+            evalText = o.optString("evalText"),
+            evalWinPct = o.optDouble("evalWinPct", 50.0),
+            hintSq = o.optInt("hintSq", -1),
+            badgeSq = o.optInt("badgeSq", -1),
+            badgeText = o.optString("badgeText"),
+            badgeColor = o.optString("badgeColor"),
+            previewing = o.optBoolean("previewing"),
+            previewIdx = o.optInt("previewIdx"),
+            previewMoves = previewMoves,
+            arrows = arrows,
+            moves = moves,
+            evalGraph = evalGraph,
+            review = parseReview(o.optJSONObject("review")),
+            prevUserReview = parseReview(o.optJSONObject("prevUserReview")),
+            oppWarnings = o.optJSONArray("oppWarnings").toStringList(),
+            oppOpportunity = o.optString("oppOpportunity"),
+        )
+    }
+
+    fun parseLegalMoves(json: String): List<LegalMoveDto> {
+        val o = JSONObject(json)
+        if (!o.optBoolean("ok", false)) return emptyList()
+        val arr = o.optJSONArray("moves") ?: return emptyList()
+        return List(arr.length()) { i ->
+            arr.getJSONObject(i).let { LegalMoveDto(it.optInt("from"), it.optInt("to"), it.optInt("promo"), it.optString("uci")) }
+        }
+    }
+
+    fun parseSummary(json: String): GameSummaryDto {
+        val o = JSONObject(json)
+        if (!o.optBoolean("ok", false) || !o.optBoolean("hasAnyReview", false)) return GameSummaryDto(false)
+        fun moments(arr: JSONArray?): List<StoryMomentDto> {
+            if (arr == null) return emptyList()
+            return List(arr.length()) { i ->
+                arr.getJSONObject(i).let {
+                    StoryMomentDto(
+                        it.optInt("ply"), it.optString("label"), it.optString("cls"),
+                        it.optString("color"), it.optString("colorName"), it.optString("summary"),
+                        it.optInt("wpBest"), it.optInt("wpPlayed")
+                    )
+                }
+            }
+        }
+        val st = o.optJSONObject("story")
+        val missed = st?.optJSONArray("missedChances")?.let { arr ->
+            List(arr.length()) { i ->
+                arr.getJSONObject(i).let {
+                    MissedChanceDto(it.optInt("oppPly"), it.optString("oppLabel"), it.optString("moverName"), it.optString("playedSan"), it.optString("bestSan"))
+                }
+            }
+        } ?: emptyList()
+        val sides = o.optJSONArray("sides")?.let { arr ->
+            List(arr.length()) { i ->
+                val s = arr.getJSONObject(i)
+                val adv = s.optJSONArray("advice")?.let { aa ->
+                    List(aa.length()) { k -> aa.getJSONObject(k).let { it.optString("text") to it.optInt("count") } }
+                } ?: emptyList()
+                SideSummaryDto(
+                    color = s.optInt("color"),
+                    playerName = s.optString("playerName"),
+                    accuracy = s.optDouble("accuracy"),
+                    avgCpLoss = s.optInt("avgCpLoss"),
+                    counts = s.optJSONArray("counts").toIntList(),
+                    openingAcc = s.optDouble("openingAcc", -1.0),
+                    middlegameAcc = s.optDouble("middlegameAcc", -1.0),
+                    endgameAcc = s.optDouble("endgameAcc", -1.0),
+                    critical = moments(s.optJSONArray("critical")),
+                    advice = adv,
+                    drills = s.optJSONArray("drills").toStringList(),
+                )
+            }
+        } ?: emptyList()
+        val recs = o.optJSONArray("recommendations")?.let { arr ->
+            List(arr.length()) { i ->
+                arr.getJSONObject(i).let { RecommendationDto(it.optString("title"), it.optString("detail"), it.optString("action"), it.optString("arg")) }
+            }
+        } ?: emptyList()
+        return GameSummaryDto(
+            hasAnyReview = true,
+            resultText = st?.optString("resultText") ?: "",
+            decisivePly = st?.optInt("decisivePly", -1) ?: -1,
+            decisiveLabel = st?.optString("decisiveLabel") ?: "",
+            decisiveWinner = st?.optString("decisiveWinner") ?: "",
+            turningPoints = moments(st?.optJSONArray("turningPoints")),
+            missedChances = missed,
+            sides = sides,
+            recommendations = recs,
+        )
+    }
+
+    fun parseLessons(json: String): List<LessonSummaryDto> {
+        val arr = JSONObject(json).optJSONArray("lessons") ?: return emptyList()
+        return List(arr.length()) { i ->
+            arr.getJSONObject(i).let {
+                LessonSummaryDto(it.optString("id"), it.optString("title"), it.optString("blurb"), it.optInt("level"), it.optInt("pageCount"), it.optBoolean("done"))
+            }
+        }
+    }
+
+    fun parseLessonDetail(json: String): LessonDetailDto? {
+        val o = JSONObject(json)
+        if (!o.optBoolean("ok", false)) return null
+        val pages = o.optJSONArray("pages")?.let { arr ->
+            List(arr.length()) { i ->
+                arr.getJSONObject(i).let {
+                    LessonPageDto(
+                        it.optString("kind"), it.optString("title"), it.optString("body"),
+                        it.optString("fen"), it.optJSONArray("demo").toStringList(),
+                        it.optJSONArray("arrows").toStringList(), it.optJSONArray("marks").toStringList(),
+                        it.optString("theme"), it.optInt("count", 3)
+                    )
+                }
+            }
+        } ?: emptyList()
+        return LessonDetailDto(o.optString("id"), o.optString("title"), o.optString("blurb"), o.optInt("level"), o.optBoolean("done"), pages)
+    }
+
+    fun parsePuzzle(o: JSONObject): PuzzleDto {
+        return PuzzleDto(
+            id = o.optString("id"),
+            fen = o.optString("fen"),
+            title = o.optString("title"),
+            note = o.optString("note"),
+            rating = o.optInt("rating", 1000),
+            fromGame = o.optBoolean("fromGame"),
+            sol = o.optJSONArray("sol").toStringList(),
+            accepted = o.optJSONArray("accepted").toStringList(),
+            themes = o.optJSONArray("themes").toStringList(),
+            themeLabels = o.optJSONArray("themeLabels").toStringList(),
+            explanation = o.optJSONArray("explanation").toStringList(),
+        )
+    }
+
+    fun parsePuzzleThemes(json: String): Pair<Int, List<PuzzleThemeDto>> {
+        val o = JSONObject(json)
+        val arr = o.optJSONArray("themes") ?: return 0 to emptyList()
+        val list = List(arr.length()) { i -> arr.getJSONObject(i).let { PuzzleThemeDto(it.optString("id"), it.optString("label")) } }
+        return o.optInt("totalCount", 186) to list
+    }
+
+    fun parseQuiz(json: String): List<QuizQuestionDto> {
+        val arr = JSONObject(json).optJSONArray("questions") ?: return emptyList()
+        return List(arr.length()) { i ->
+            arr.getJSONObject(i).let {
+                QuizQuestionDto(
+                    it.optString("topic"), it.optString("prompt"), it.optString("fen"),
+                    it.optJSONArray("options").toStringList(), it.optInt("correct"),
+                    it.optString("explain"), it.optString("lesson"), it.optInt("level")
+                )
+            }
+        }
+    }
+
+    fun parseAskAnswer(json: String): AskAnswerDto {
+        val o = JSONObject(json)
+        return AskAnswerDto(
+            html = o.optString("html"),
+            action = o.optString("action"),
+            arg = o.optString("arg"),
+            arrows = o.optJSONArray("arrows").toStringList(),
+        )
+    }
+
+    fun parseProgress(json: String): ProgressDto {
+        val o = JSONObject(json)
+        if (!o.optBoolean("ok", false)) return ProgressDto()
+        val games = o.optJSONArray("games")?.let { arr ->
+            List(arr.length()) { i ->
+                arr.getJSONObject(i).let {
+                    GameRecordDto(
+                        it.optLong("ts"), it.optString("white"), it.optString("black"),
+                        it.optString("result"), it.optString("opening"), it.optInt("userColor"),
+                        it.optDouble("accuracy"), it.optInt("moves")
+                    )
+                }
+            }
+        } ?: emptyList()
+        val weaknesses = o.optJSONArray("weaknesses")?.let { arr ->
+            List(arr.length()) { i ->
+                arr.getJSONObject(i).let {
+                    WeaknessDto(
+                        it.optString("theme"), it.optString("title"), it.optString("advice"),
+                        it.optString("lesson"), it.optString("puzzleTheme"), it.optInt("count")
+                    )
+                }
+            }
+        } ?: emptyList()
+        val recs = o.optJSONArray("recommendations")?.let { arr ->
+            List(arr.length()) { i ->
+                arr.getJSONObject(i).let { RecommendationDto(it.optString("title"), it.optString("detail"), it.optString("action"), it.optString("arg")) }
+            }
+        } ?: emptyList()
+        return ProgressDto(
+            puzzleRating = o.optInt("puzzleRating", 1000),
+            streak = o.optInt("streak"),
+            bestStreak = o.optInt("bestStreak"),
+            level = o.optInt("level"),
+            suggestedLevel = o.optInt("suggestedLevel"),
+            lessonsDone = o.optInt("lessonsDone"),
+            lessonsTotal = o.optInt("lessonsTotal", 25),
+            puzzlesSolved = o.optInt("puzzlesSolved"),
+            puzzlesTotal = o.optInt("puzzlesTotal", 186),
+            playerGames = o.optInt("playerGames"),
+            avgAccuracy5 = o.optDouble("avgAccuracy5", -1.0),
+            weakestPhase = o.optInt("weakestPhase", -1),
+            games = games,
+            weaknesses = weaknesses,
+            recommendations = recs,
+        )
+    }
+}

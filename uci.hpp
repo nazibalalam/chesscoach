@@ -55,6 +55,8 @@ class Engine {
 	char *buf_ = nullptr;
 	size_t cap_ = 0;
 	std::string name_;
+	std::string lastPath_;
+	std::vector<std::pair<std::string, std::string>> savedOptions_;
 
   public:
 	Engine() = default;
@@ -63,27 +65,49 @@ class Engine {
 	~Engine() { stop(); }
 
 	const std::string &name() const { return name_; }
+	const std::string &path() const { return lastPath_; }
+
+	bool isRunning() {
+		if (pid_ <= 0 || wfd_ < 0 || !rf_) return false;
+		int st = 0;
+		pid_t r = waitpid(pid_, &st, WNOHANG);
+		if (r == pid_ || r < 0) {
+			if (wfd_ >= 0) { close(wfd_); wfd_ = -1; }
+			if (rf_) { fclose(rf_); rf_ = nullptr; }
+			pid_ = -1;
+			return false;
+		}
+		return true;
+	}
 
 	bool start(const std::string &path, std::string &err) {
+		stop();
+		lastPath_ = path;
 		signal(SIGPIPE, SIG_IGN);
 		int in[2], out[2];
 		if (pipe(in) || pipe(out)) { err = "pipe failed"; return false; }
 		pid_ = fork();
-		if (pid_ < 0) { err = "fork failed"; return false; }
+		if (pid_ < 0) {
+			close(in[0]); close(in[1]); close(out[0]); close(out[1]);
+			err = "fork failed";
+			return false;
+		}
 		if (pid_ == 0) {
 			dup2(in[0], 0);
 			dup2(out[1], 1);
-			int nul = open("/dev/null", 1);
-			if (nul >= 0) dup2(nul, 2);
+			int nul = open("/dev/null", O_WRONLY);
+			if (nul >= 0) { dup2(nul, 2); close(nul); }
 			close(in[0]); close(in[1]); close(out[0]); close(out[1]);
 			char *argv[] = {const_cast<char *>(path.c_str()), nullptr};
-			execvp(path.c_str(), argv);
+			if (path.find('/') != std::string::npos) execv(path.c_str(), argv);
+			else execvp(path.c_str(), argv);
 			_exit(127);
 		}
 		close(in[0]);
 		close(out[1]);
 		wfd_ = in[1];
 		rf_ = fdopen(out[0], "r");
+		if (!rf_) { close(out[0]); err = "fdopen failed"; stop(); return false; }
 		send("uci");
 		std::string l;
 		bool ok = false;
@@ -92,7 +116,16 @@ class Engine {
 			if (l == "uciok") { ok = true; break; }
 		}
 		if (!ok) { err = "'" + path + "' did not answer the UCI handshake"; stop(); return false; }
-		ready();
+		try { ready(); } catch (const std::exception &e) { err = e.what(); stop(); return false; }
+		return true;
+	}
+
+	bool restart(std::string &err) {
+		if (lastPath_.empty()) { err = "no engine path configured"; return false; }
+		auto opts = savedOptions_;
+		if (!start(lastPath_, err)) return false;
+		for (const auto &kv : opts) option(kv.first, kv.second);
+		try { ready(); } catch (const std::exception &e) { err = e.what(); stop(); return false; }
 		return true;
 	}
 
@@ -107,9 +140,13 @@ class Engine {
 			int st;
 			waitpid(pid_, &st, 0);
 			pid_ = -1;
+		} else {
+			if (wfd_ >= 0) { close(wfd_); wfd_ = -1; }
+			if (rf_) { fclose(rf_); rf_ = nullptr; }
 		}
 		free(buf_);
 		buf_ = nullptr;
+		cap_ = 0;
 	}
 
 	void send(const std::string &s) {
@@ -126,7 +163,16 @@ class Engine {
 		line.assign(buf_, n);
 		return true;
 	}
-	void option(const std::string &n, const std::string &v) { send("setoption name " + n + " value " + v); }
+	void option(const std::string &n, const std::string &v) {
+		if (n != "MultiPV") {
+			bool found = false;
+			for (auto &kv : savedOptions_) {
+				if (kv.first == n) { kv.second = v; found = true; break; }
+			}
+			if (!found) savedOptions_.emplace_back(n, v);
+		}
+		send("setoption name " + n + " value " + v);
+	}
 	void ready() {
 		send("isready");
 		std::string l;

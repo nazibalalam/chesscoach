@@ -43,13 +43,24 @@ struct Progress {
 	std::string path;
 	bool dirty = false;
 
-	static std::string defaultPath() {
-		const char *xdg = getenv("XDG_DATA_HOME"), *home = getenv("HOME");
-		std::string dir = xdg && *xdg ? std::string(xdg) : (home ? std::string(home) + "/.local/share" : std::string("."));
+	static std::string ensureDir(const std::string &baseDir) {
+		std::string dir = baseDir;
+		while (dir.size() > 1 && dir.back() == '/') dir.pop_back();
 		mkdir(dir.c_str(), 0755);
 		dir += "/chesscoach";
 		mkdir(dir.c_str(), 0755);
-		return dir + "/progress.txt";
+		return dir;
+	}
+	static std::string pathInDir(const std::string &baseDir) {
+		return ensureDir(baseDir) + "/progress.txt";
+	}
+	bool loadFromDir(const std::string &baseDir) {
+		return load(pathInDir(baseDir));
+	}
+	static std::string defaultPath() {
+		const char *xdg = getenv("XDG_DATA_HOME"), *home = getenv("HOME");
+		std::string dir = xdg && *xdg ? std::string(xdg) : (home ? std::string(home) + "/.local/share" : std::string("."));
+		return pathInDir(dir);
 	}
 	static std::string clean(std::string s) {
 		for (auto &c : s) if (c == '\t' || c == '\n' || c == '\r') c = ' ';

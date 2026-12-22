@@ -1,0 +1,422 @@
+package com.chesscoach.app.ui.components
+
+import android.graphics.Paint
+import android.graphics.Typeface
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.chesscoach.app.nativebridge.ArrowDto
+import com.chesscoach.app.ui.theme.CoachColors
+import com.chesscoach.app.ui.theme.parseHexColor
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.min
+import kotlin.math.sin
+
+fun parseFenBoard(fen: String): String {
+    val placement = fen.substringBefore(' ')
+    val ranks = placement.split('/')
+    if (ranks.size != 8) return ".".repeat(64)
+    val chars = CharArray(64) { '.' }
+    for (rFen in 0 until 8) {
+        val rank = 7 - rFen
+        var file = 0
+        for (c in ranks[rFen]) {
+            if (c.isDigit()) file += (c - '0')
+            else if (file in 0..7) {
+                chars[rank * 8 + file] = c
+                file++
+            }
+        }
+    }
+    return String(chars)
+}
+
+fun sqFromName(name: String): Int {
+    if (name.length < 2) return -1
+    val f = name[0] - 'a'
+    val r = name[1] - '1'
+    return if (f in 0..7 && r in 0..7) r * 8 + f else -1
+}
+
+fun sqToUci(sq: Int): String {
+    val f = 'a' + (sq and 7)
+    val r = '1' + (sq shr 3)
+    return "$f$r"
+}
+
+private fun pieceGlyph(c: Char): String = when (c.uppercaseChar()) {
+    'P' -> "\u265F\uFE0E"
+    'N' -> "\u265E\uFE0E"
+    'B' -> "\u265D\uFE0E"
+    'R' -> "\u265C\uFE0E"
+    'Q' -> "\u265B\uFE0E"
+    'K' -> "\u265A\uFE0E"
+    else -> ""
+}
+
+/**
+ * Interactive Compose Canvas chessboard supporting tap-to-move, drag-and-drop,
+ * promotion picker, legal dots, coaching arrows, badges, and teaching square marks.
+ */
+@Composable
+fun ChessBoardCanvas(
+    board: String,
+    flipped: Boolean,
+    interactive: Boolean,
+    lastFrom: Int = -1,
+    lastTo: Int = -1,
+    selectedSq: Int = -1,
+    legalTargets: Set<Int> = emptySet(),
+    hintSq: Int = -1,
+    marks: Set<Int> = emptySet(),
+    arrows: List<ArrowDto> = emptyList(),
+    badgeSq: Int = -1,
+    badgeText: String = "",
+    badgeColor: String = "",
+    onSquareTap: (Int) -> Unit = {},
+    onDragMove: (from: Int, to: Int) -> Unit = { _, _ -> },
+    modifier: Modifier = Modifier,
+) {
+    var draggingFrom by remember { mutableStateOf(-1) }
+    var dragOffset by remember { mutableStateOf(Offset.Zero) }
+
+    val coordPaint = remember {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = 26f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        }
+    }
+    val pieceFillPaint = remember {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textAlign = Paint.Align.CENTER
+            style = Paint.Style.FILL
+        }
+    }
+    val pieceStrokePaint = remember {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textAlign = Paint.Align.CENTER
+            style = Paint.Style.STROKE
+            strokeJoin = Paint.Join.ROUND
+        }
+    }
+    val badgeTextPaint = remember {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            color = android.graphics.Color.WHITE
+        }
+    }
+
+    fun sqAt(pos: Offset, boardSize: Float): Int {
+        if (boardSize <= 0f) return -1
+        val cs = boardSize / 8f
+        val col = (pos.x / cs).toInt().coerceIn(0, 7)
+        val row = (pos.y / cs).toInt().coerceIn(0, 7)
+        val file = if (flipped) 7 - col else col
+        val rank = if (flipped) row else 7 - row
+        return rank * 8 + file
+    }
+
+    fun rectTopLeft(sq: Int, cs: Float): Offset {
+        val file = sq and 7
+        val rank = sq shr 3
+        val col = if (flipped) 7 - file else file
+        val row = if (flipped) rank else 7 - rank
+        return Offset(col * cs, row * cs)
+    }
+
+    Box(
+        modifier = modifier
+            .aspectRatio(1f)
+            .pointerInput(interactive, flipped, board) {
+                if (!interactive) return@pointerInput
+                detectTapGestures { offset ->
+                    val sq = sqAt(offset, min(size.width, size.height).toFloat())
+                    if (sq >= 0) onSquareTap(sq)
+                }
+            }
+            .pointerInput(interactive, flipped, board) {
+                if (!interactive) return@pointerInput
+                detectDragGestures(
+                    onDragStart = { start ->
+                        val sq = sqAt(start, min(size.width, size.height).toFloat())
+                        if (sq in 0..63 && sq < board.length && board[sq] != '.') {
+                            draggingFrom = sq
+                            dragOffset = start
+                            onSquareTap(sq)
+                        }
+                    },
+                    onDrag = { change, _ ->
+                        if (draggingFrom >= 0) {
+                            change.consume()
+                            dragOffset = change.position
+                        }
+                    },
+                    onDragEnd = {
+                        if (draggingFrom >= 0) {
+                            val to = sqAt(dragOffset, min(size.width, size.height).toFloat())
+                            val from = draggingFrom
+                            draggingFrom = -1
+                            if (to >= 0 && to != from) onDragMove(from, to)
+                        }
+                    },
+                    onDragCancel = { draggingFrom = -1 }
+                )
+            }
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val boardPx = min(size.width, size.height)
+            val cs = boardPx / 8f
+
+            // Squares
+            for (rank in 0 until 8) {
+                for (file in 0 until 8) {
+                    val sq = rank * 8 + file
+                    val isLight = ((file + rank) and 1) == 1
+                    val tl = rectTopLeft(sq, cs)
+                    val baseCol = if (isLight) CoachColors.BoardLight else CoachColors.BoardDark
+                    val sqCol = when {
+                        sq == lastFrom || sq == lastTo -> if (isLight) CoachColors.BoardLastLight else CoachColors.BoardLastDark
+                        else -> baseCol
+                    }
+                    drawRect(color = sqCol, topLeft = tl, size = Size(cs, cs))
+
+                    if (sq == selectedSq) {
+                        drawRect(color = CoachColors.BoardSelect.copy(alpha = 0.42f), topLeft = tl, size = Size(cs, cs))
+                    } else if (sq == hintSq) {
+                        drawRect(color = CoachColors.BoardHint.copy(alpha = 0.45f), topLeft = tl, size = Size(cs, cs))
+                    } else if (sq in marks) {
+                        drawRect(color = CoachColors.Warning.copy(alpha = 0.35f), topLeft = tl, size = Size(cs, cs))
+                    }
+                }
+            }
+
+            // Coordinates
+            coordPaint.textSize = cs * 0.19f
+            for (i in 0 until 8) {
+                val file = if (flipped) 7 - i else i
+                val rank = if (flipped) i else 7 - i
+                val rColor = if ((i and 1) == 0) CoachColors.BoardDark else CoachColors.BoardLight
+                coordPaint.color = rColor.toArgb()
+                drawContext.canvas.nativeCanvas.drawText(
+                    (rank + 1).toString(),
+                    cs * 0.08f,
+                    i * cs + cs * 0.24f,
+                    coordPaint
+                )
+                val fColor = if ((i and 1) == 0) CoachColors.BoardLight else CoachColors.BoardDark
+                coordPaint.color = fColor.toArgb()
+                drawContext.canvas.nativeCanvas.drawText(
+                    ('a' + file).toString(),
+                    (i + 1) * cs - cs * 0.20f,
+                    8 * cs - cs * 0.08f,
+                    coordPaint
+                )
+            }
+
+            // Legal move targets
+            for (sq in legalTargets) {
+                val tl = rectTopLeft(sq, cs)
+                val center = Offset(tl.x + cs / 2f, tl.y + cs / 2f)
+                val occupied = sq in board.indices && board[sq] != '.'
+                if (occupied) {
+                    drawCircle(
+                        color = Color.Black.copy(alpha = 0.28f),
+                        radius = cs * 0.44f,
+                        center = center,
+                        style = Stroke(width = cs * 0.09f)
+                    )
+                } else {
+                    drawCircle(
+                        color = Color.Black.copy(alpha = 0.26f),
+                        radius = cs * 0.15f,
+                        center = center
+                    )
+                }
+            }
+
+            // Pieces
+            pieceFillPaint.textSize = cs * 0.78f
+            pieceStrokePaint.textSize = cs * 0.78f
+            val fontMetrics = pieceFillPaint.fontMetrics
+            val yOffset = -(fontMetrics.ascent + fontMetrics.descent) / 2f
+            for (sq in 0 until 64) {
+                if (sq == draggingFrom || sq >= board.length) continue
+                val pc = board[sq]
+                if (pc == '.') continue
+                val tl = rectTopLeft(sq, cs)
+                drawPieceGlyph(pc, Offset(tl.x + cs / 2f, tl.y + cs / 2f + yOffset), cs, pieceFillPaint, pieceStrokePaint)
+            }
+
+            // Arrows
+            for (ar in arrows) {
+                if (ar.from in 0..63 && ar.to in 0..63 && ar.from != ar.to) {
+                    val fTl = rectTopLeft(ar.from, cs)
+                    val tTl = rectTopLeft(ar.to, cs)
+                    drawBoardArrow(
+                        start = Offset(fTl.x + cs / 2f, fTl.y + cs / 2f),
+                        end = Offset(tTl.x + cs / 2f, tTl.y + cs / 2f),
+                        cs = cs,
+                        color = parseHexColor(ar.color, CoachColors.Accent).copy(alpha = 0.85f)
+                    )
+                }
+            }
+
+            // Classification badge on destination square
+            if (badgeSq in 0..63 && badgeText.isNotEmpty()) {
+                val tl = rectTopLeft(badgeSq, cs)
+                val cx = tl.x + cs * 0.80f
+                val cy = tl.y + cs * 0.20f
+                val rad = cs * 0.21f
+                drawCircle(color = parseHexColor(badgeColor, CoachColors.Accent), radius = rad, center = Offset(cx, cy))
+                drawCircle(color = Color.Black.copy(alpha = 0.35f), radius = rad, center = Offset(cx, cy), style = Stroke(width = cs * 0.025f))
+                badgeTextPaint.textSize = cs * 0.22f
+                val bm = badgeTextPaint.fontMetrics
+                drawContext.canvas.nativeCanvas.drawText(badgeText, cx, cy - (bm.ascent + bm.descent) / 2f, badgeTextPaint)
+            }
+
+            // Dragged piece on top
+            if (draggingFrom in 0..63 && draggingFrom < board.length && board[draggingFrom] != '.') {
+                drawPieceGlyph(
+                    board[draggingFrom],
+                    Offset(dragOffset.x, dragOffset.y + yOffset - cs * 0.12f),
+                    cs * 1.12f,
+                    pieceFillPaint,
+                    pieceStrokePaint
+                )
+            }
+        }
+    }
+}
+
+private fun DrawScope.drawPieceGlyph(
+    pc: Char,
+    center: Offset,
+    cs: Float,
+    fill: Paint,
+    stroke: Paint,
+) {
+    val isWhite = pc.isUpperCase()
+    val glyph = pieceGlyph(pc)
+    fill.textSize = cs * 0.78f
+    stroke.textSize = cs * 0.78f
+    stroke.strokeWidth = cs * if (isWhite) 0.045f else 0.028f
+    stroke.color = (if (isWhite) Color(0xFF1A1A1A) else Color(0xFFF3F0EA)).toArgb()
+    fill.color = (if (isWhite) Color(0xFFFDFBF7) else Color(0xFF232220)).toArgb()
+    drawContext.canvas.nativeCanvas.drawText(glyph, center.x, center.y, stroke)
+    drawContext.canvas.nativeCanvas.drawText(glyph, center.x, center.y, fill)
+}
+
+private fun DrawScope.drawBoardArrow(start: Offset, end: Offset, cs: Float, color: Color) {
+    val angle = atan2((end.y - start.y).toDouble(), (end.x - start.x).toDouble())
+    val headLen = cs * 0.34f
+    val headHalf = cs * 0.20f
+    val shaftEnd = Offset(
+        end.x - (headLen * 0.72f * cos(angle)).toFloat(),
+        end.y - (headLen * 0.72f * sin(angle)).toFloat()
+    )
+    drawLine(
+        color = color,
+        start = start,
+        end = shaftEnd,
+        strokeWidth = cs * 0.13f,
+        cap = StrokeCap.Round
+    )
+    val left = Offset(
+        end.x - (headLen * cos(angle) - headHalf * sin(angle)).toFloat(),
+        end.y - (headLen * sin(angle) + headHalf * cos(angle)).toFloat()
+    )
+    val right = Offset(
+        end.x - (headLen * cos(angle) + headHalf * sin(angle)).toFloat(),
+        end.y - (headLen * sin(angle) - headHalf * cos(angle)).toFloat()
+    )
+    val path = Path().apply {
+        moveTo(end.x, end.y)
+        lineTo(left.x, left.y)
+        lineTo(right.x, right.y)
+        close()
+    }
+    drawPath(path, color = color)
+}
+
+@Composable
+fun PromotionPickerDialog(
+    isWhite: Boolean,
+    onSelect: (Char) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val options = listOf(
+        'q' to "Queen",
+        'r' to "Rook",
+        'b' to "Bishop",
+        'n' to "Knight"
+    )
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = CoachColors.SurfaceElevated,
+        title = { Text("Promote pawn to", color = CoachColors.TextPrimary, fontWeight = FontWeight.SemiBold) },
+        text = {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                options.forEach { (code, name) ->
+                    val ch = if (isWhite) code.uppercaseChar() else code
+                    Surface(
+                        color = CoachColors.SurfaceHigh,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .size(64.dp)
+                            .clickable { onSelect(code) }
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxSize().padding(4.dp),
+                            verticalArrangement = Arrangement.Center,
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(pieceGlyph(ch), fontSize = 26.sp, color = if (isWhite) Color.White else Color(0xFF1A1A1A))
+                            Text(name, fontSize = 10.sp, color = CoachColors.TextSecondary)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel", color = CoachColors.TextSecondary) }
+        }
+    )
+}
