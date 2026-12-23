@@ -5,12 +5,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -23,13 +25,83 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.chesscoach.app.nativebridge.MoveItemDto
 import com.chesscoach.app.ui.theme.CoachColors
 import com.chesscoach.app.ui.theme.CoachDimens
 import com.chesscoach.app.ui.theme.TabularMono
-import com.chesscoach.app.ui.theme.parseHexColor
+import com.chesscoach.app.ui.theme.moveClassColor
+
+/**
+ * Classic vertical evaluation bar docked right beside the chessboard.
+ * Always displays a clear numeric score (defaults to "0.0" before engine evaluation).
+ */
+@Composable
+fun VerticalEvalBar(
+    winPctWhite: Double,
+    evalText: String,
+    flipped: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
+    val label = evalText.ifBlank { "0.0" }
+    val whiteFrac = (winPctWhite.toFloat() / 100f).coerceIn(0.05f, 0.95f)
+    val blackFrac = 1f - whiteFrac
+    val whiteSide = Color(0xFFEEEBE4)
+    val blackSide = Color(0xFF23272C)
+    val whiteWinning = winPctWhite >= 50.0
+
+    val topIsWhite = flipped
+    val topFrac = if (topIsWhite) whiteFrac else blackFrac
+    val bottomFrac = 1f - topFrac
+    val topColor = if (topIsWhite) whiteSide else blackSide
+    val bottomColor = if (topIsWhite) blackSide else whiteSide
+
+    Column(
+        modifier = modifier
+            .width(24.dp)
+            .clip(RoundedCornerShape(CoachDimens.RadiusSm))
+            .border(0.75.dp, CoachColors.Border, RoundedCornerShape(CoachDimens.RadiusSm))
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(topFrac)
+                .background(topColor),
+            contentAlignment = Alignment.TopCenter
+        ) {
+            if ((topIsWhite && whiteWinning) || (!topIsWhite && !whiteWinning)) {
+                Text(
+                    label,
+                    style = TabularMono.copy(fontSize = 8.5.sp, fontWeight = FontWeight.Bold),
+                    color = if (topIsWhite) Color(0xFF1A1C1E) else Color(0xFFEEEBE4),
+                    maxLines = 1,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(top = 4.dp)
+                )
+            }
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(bottomFrac)
+                .background(bottomColor),
+            contentAlignment = Alignment.BottomCenter
+        ) {
+            if ((!topIsWhite && whiteWinning) || (topIsWhite && !whiteWinning)) {
+                Text(
+                    label,
+                    style = TabularMono.copy(fontSize = 8.5.sp, fontWeight = FontWeight.Bold),
+                    color = if (!topIsWhite) Color(0xFF1A1C1E) else Color(0xFFEEEBE4),
+                    maxLines = 1,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(bottom = 4.dp)
+                )
+            }
+        }
+    }
+}
 
 @Composable
 fun HorizontalEvalBar(
@@ -37,15 +109,16 @@ fun HorizontalEvalBar(
     evalText: String,
     modifier: Modifier = Modifier,
 ) {
-    val whiteFrac = (winPctWhite.toFloat() / 100f).coerceIn(0.04f, 0.96f)
+    val label = evalText.ifBlank { "0.0" }
+    val whiteFrac = (winPctWhite.toFloat() / 100f).coerceIn(0.05f, 0.95f)
     val whiteSide = Color(0xFFEEEBE4)
-    val blackSide = Color(0xFF282B30)
+    val blackSide = Color(0xFF23272C)
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(20.dp)
+            .height(22.dp)
             .clip(RoundedCornerShape(CoachDimens.RadiusSm))
-            .border(0.5.dp, CoachColors.Border, RoundedCornerShape(CoachDimens.RadiusSm))
+            .border(0.75.dp, CoachColors.Border, RoundedCornerShape(CoachDimens.RadiusSm))
             .background(blackSide),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -56,10 +129,10 @@ fun HorizontalEvalBar(
                 .background(whiteSide),
             contentAlignment = Alignment.CenterStart
         ) {
-            if (whiteFrac >= 0.48f && evalText.isNotEmpty()) {
+            if (whiteFrac >= 0.48f) {
                 Text(
-                    evalText,
-                    style = TabularMono.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
+                    label,
+                    style = TabularMono.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold),
                     color = Color(0xFF1A1C1E),
                     maxLines = 1,
                     modifier = Modifier.padding(horizontal = 8.dp)
@@ -73,10 +146,10 @@ fun HorizontalEvalBar(
                 .background(blackSide),
             contentAlignment = Alignment.CenterEnd
         ) {
-            if (whiteFrac < 0.48f && evalText.isNotEmpty()) {
+            if (whiteFrac < 0.48f) {
                 Text(
-                    evalText,
-                    style = TabularMono.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
+                    label,
+                    style = TabularMono.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold),
                     color = Color(0xFFEEEBE4),
                     maxLines = 1,
                     modifier = Modifier.padding(horizontal = 8.dp)
@@ -101,10 +174,15 @@ fun EvalGraph(
     val lineColor = if (isLight) Color(0xFF2D333B) else Color(0xFFE6E8EC)
     val areaColor = if (isLight) Color(0xFF2D333B).copy(alpha = 0.14f) else Color(0xFFE6E8EC).copy(alpha = 0.16f)
 
+    // Resolve all move colors in Composable scope before Canvas DrawScope
+    val dotColors: Map<Int, Color> = moves.filter { it.reviewed }.associate { m ->
+        m.ply to moveClassColor(m.cls, m.color)
+    }
+
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(68.dp)
+            .height(72.dp)
             .clip(RoundedCornerShape(CoachDimens.RadiusMd))
             .background(surfaceColor)
             .border(1.dp, borderColor, RoundedCornerShape(CoachDimens.RadiusMd))
@@ -166,14 +244,12 @@ fun EvalGraph(
             )
 
             for (m in moves) {
-                if (!m.reviewed) continue
-                val notable = m.cls == "Brilliant" || m.cls == "Great" || m.cls == "Inaccuracy" || m.cls == "Mistake" || m.cls == "Blunder"
-                if (!notable) continue
+                val dotCol = dotColors[m.ply] ?: continue
                 val idx = (m.ply + 1).coerceIn(0, n)
                 val wp = evalGraph.getOrNull(idx)?.toFloat() ?: 50f
                 val mx = (idx.toFloat() / n.toFloat()) * w
                 val my = h - (wp / 100f) * h
-                drawCircle(color = parseHexColor(m.color), radius = 5f, center = Offset(mx, my))
+                drawCircle(color = dotCol, radius = 4.5f, center = Offset(mx, my))
             }
         }
     }

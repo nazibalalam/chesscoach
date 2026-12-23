@@ -79,14 +79,15 @@ import com.chesscoach.app.nativebridge.ReviewDto
 import com.chesscoach.app.ui.components.ChessBoardCanvas
 import com.chesscoach.app.ui.components.CompactActionButton
 import com.chesscoach.app.ui.components.EvalGraph
-import com.chesscoach.app.ui.components.HorizontalEvalBar
 import com.chesscoach.app.ui.components.PromotionPickerDialog
 import com.chesscoach.app.ui.components.SegmentedControl
 import com.chesscoach.app.ui.components.StackedChoiceRow
+import com.chesscoach.app.ui.components.VerticalEvalBar
 import com.chesscoach.app.ui.components.simpleHtmlToAnnotated
 import com.chesscoach.app.ui.theme.CoachColors
 import com.chesscoach.app.ui.theme.CoachDimens
 import com.chesscoach.app.ui.theme.TabularMono
+import com.chesscoach.app.ui.theme.moveClassColor
 import com.chesscoach.app.ui.theme.parseHexColor
 import kotlin.math.min
 import kotlin.math.round
@@ -95,6 +96,7 @@ import kotlin.math.round
 fun PlayReviewScreen(
     vm: ChessCoachViewModel,
     onOpenPgn: (newTab: Boolean) -> Unit,
+    onPastePgn: (newTab: Boolean) -> Unit,
     onOpenFen: (newTab: Boolean) -> Unit,
     onSavePgn: (annotated: Boolean) -> Unit,
 ) {
@@ -148,8 +150,8 @@ fun PlayReviewScreen(
             .fillMaxSize()
             .background(CoachColors.Background)
     ) {
-        // Keep the board compact enough on short screens so the reading/ask panel stays generous
-        val maxBoardSide = min(maxWidth.value - 24f, maxHeight.value * 0.46f).coerceAtLeast(180f).dp
+        // Reserve room for the 24dp vertical eval bar + 6dp gap beside the board
+        val maxBoardSide = min(maxWidth.value - 54f, maxHeight.value * 0.48f).coerceAtLeast(180f).dp
 
         Column(modifier = Modifier.fillMaxSize()) {
             // 1. Multi-game tab strip
@@ -161,26 +163,27 @@ fun PlayReviewScreen(
                 onAdd = { showNewTabDialog = true },
             )
 
-            // 2. Pinned Board Zone (gracefully collapses when typing in Ask!)
+            // 2. Pinned Vertical Eval Bar + Chessboard (gracefully collapses when typing in Ask!)
             if (collapseBoardForKeyboard) {
                 MiniPositionBar(
-                    evalText = snap.evalText,
+                    evalText = snap.evalText.ifBlank { "0.0" },
                     lastMoveLabel = snap.moves.getOrNull(snap.cursor - 1)?.let { "${it.fullmove}${if (it.stm == 0) ". " else "… "}${it.san}" } ?: "Start",
                     statusText = statusText,
                     onShowBoard = { forceShowBoardOnIme = true }
                 )
             } else {
-                Column(
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = CoachDimens.SpaceMd, vertical = 6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
+                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    HorizontalEvalBar(
+                    VerticalEvalBar(
                         winPctWhite = snap.evalWinPct,
                         evalText = snap.evalText,
-                        modifier = Modifier.widthIn(max = maxBoardSide)
+                        flipped = snap.flipped,
+                        modifier = Modifier.height(maxBoardSide)
                     )
                     ChessBoardCanvas(
                         board = snap.board,
@@ -198,7 +201,7 @@ fun PlayReviewScreen(
                         onSquareTap = vm::onSquareTap,
                         onDragMove = vm::onDragMove,
                         modifier = Modifier
-                            .width(maxBoardSide)
+                            .size(maxBoardSide)
                             .clip(RoundedCornerShape(CoachDimens.RadiusSm))
                             .border(0.5.dp, CoachColors.Border, RoundedCornerShape(CoachDimens.RadiusSm))
                     )
@@ -296,8 +299,9 @@ fun PlayReviewScreen(
                                 DropdownMenuItem(text = { Text("Play Black vs Stockfish", color = CoachColors.TextPrimary) }, onClick = { newGameMenu = false; vm.newGame(true, 1) })
                                 DropdownMenuItem(text = { Text("Analysis board", color = CoachColors.TextPrimary) }, onClick = { newGameMenu = false; vm.newGame(false, 0) })
                                 HorizontalDivider(color = CoachColors.Border)
-                                DropdownMenuItem(text = { Text("Open PGN here", color = CoachColors.TextPrimary) }, onClick = { newGameMenu = false; onOpenPgn(false) })
-                                DropdownMenuItem(text = { Text("Open PGN in new tab", color = CoachColors.TextPrimary) }, onClick = { newGameMenu = false; onOpenPgn(true) })
+                                DropdownMenuItem(text = { Text("Paste PGN here", color = CoachColors.TextPrimary) }, onClick = { newGameMenu = false; onPastePgn(false) })
+                                DropdownMenuItem(text = { Text("Paste PGN in new tab", color = CoachColors.TextPrimary) }, onClick = { newGameMenu = false; onPastePgn(true) })
+                                DropdownMenuItem(text = { Text("Open PGN file", color = CoachColors.TextPrimary) }, onClick = { newGameMenu = false; onOpenPgn(false) })
                                 DropdownMenuItem(text = { Text("Load FEN here", color = CoachColors.TextPrimary) }, onClick = { newGameMenu = false; onOpenFen(false) })
                                 HorizontalDivider(color = CoachColors.Border)
                                 DropdownMenuItem(text = { Text("Save PGN", color = CoachColors.TextPrimary) }, onClick = { newGameMenu = false; onSavePgn(false) })
@@ -375,7 +379,7 @@ fun PlayReviewScreen(
             onPlayWhite = { showNewTabDialog = false; vm.createNewTab(true, 0) },
             onPlayBlack = { showNewTabDialog = false; vm.createNewTab(true, 1) },
             onAnalysis = { showNewTabDialog = false; vm.createNewTab(false, 0) },
-            onOpenPgnNewTab = { showNewTabDialog = false; onOpenPgn(true) },
+            onOpenPgnNewTab = { showNewTabDialog = false; onPastePgn(true) },
             onOpenFenNewTab = { showNewTabDialog = false; onOpenFen(true) },
         )
     }
@@ -849,8 +853,25 @@ private fun MovesPanelBody(
         if (evalGraph.size >= 2) {
             EvalGraph(evalGraph = evalGraph, moves = moves, cursor = cursor, onPickPly = onPickPly)
         }
+        if (moves.any { it.reviewed }) {
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                listOf("Brilliant", "Great", "Best", "Excellent", "Good", "Book", "Inaccuracy", "Mistake", "Blunder").forEach { cls ->
+                    Text(
+                        cls,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = moveClassColor(cls),
+                        maxLines = 1
+                    )
+                }
+            }
+        }
         if (moves.isEmpty()) {
-            Text("No moves played yet. Make a move or load a PGN.", fontSize = 13.sp, color = CoachColors.TextMuted, modifier = Modifier.padding(top = 8.dp))
+            Text("No moves played yet. Make a move or paste a PGN.", fontSize = 13.sp, color = CoachColors.TextMuted, modifier = Modifier.padding(top = 8.dp))
         } else {
             // Classic 2-column chess scoresheet
             val rows = moves.groupBy { it.fullmove }.toSortedMap()
@@ -883,24 +904,31 @@ private fun MoveCell(move: MoveItemDto?, active: Boolean, onClick: () -> Unit, m
         Spacer(modifier)
         return
     }
-    val notable = move.reviewed && (move.cls == "Brilliant" || move.cls == "Great" || move.cls == "Inaccuracy" || move.cls == "Mistake" || move.cls == "Blunder")
-    val fg = when {
-        active -> CoachColors.OnAccent
-        notable -> parseHexColor(move.color, CoachColors.TextPrimary)
-        else -> CoachColors.TextPrimary
+    val clsCol = if (move.reviewed) moveClassColor(move.cls, move.color) else CoachColors.TextPrimary
+    val bg = when {
+        active -> CoachColors.Accent
+        move.reviewed -> clsCol.copy(alpha = 0.14f)
+        else -> CoachColors.Surface
+    }
+    val fg = if (active) CoachColors.OnAccent else clsCol
+    val borderCol = when {
+        active -> CoachColors.Accent
+        move.reviewed -> clsCol.copy(alpha = 0.35f)
+        else -> Color.Transparent
     }
     Box(
         modifier = modifier
             .height(34.dp)
             .clip(RoundedCornerShape(CoachDimens.RadiusSm))
-            .background(if (active) CoachColors.Accent else CoachColors.Surface)
+            .background(bg)
+            .border(0.75.dp, borderCol, RoundedCornerShape(CoachDimens.RadiusSm))
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp),
         contentAlignment = Alignment.CenterStart
     ) {
         Text(
             move.san + move.symbol,
-            style = TabularMono.copy(fontSize = 13.sp, fontWeight = if (active || notable) FontWeight.SemiBold else FontWeight.Normal),
+            style = TabularMono.copy(fontSize = 13.sp, fontWeight = if (active || move.reviewed) FontWeight.SemiBold else FontWeight.Normal),
             color = fg,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis

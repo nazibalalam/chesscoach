@@ -7,11 +7,46 @@ export interface BoardArrow {
   color: string;
 }
 
+export type MoveClass =
+  | 'Brilliant'
+  | 'Great'
+  | 'Best'
+  | 'Excellent'
+  | 'Good'
+  | 'Book'
+  | 'Inaccuracy'
+  | 'Mistake'
+  | 'Blunder';
+
+export const MOVE_CLASS_COLORS: Record<MoveClass, string> = {
+  Brilliant: '#1BC5DE',
+  Great: '#4A90FF',
+  Best: '#43B860',
+  Excellent: '#87CF42',
+  Good: '#4BB8A6',
+  Book: '#D4A862',
+  Inaccuracy: '#F0BE28',
+  Mistake: '#F28320',
+  Blunder: '#EA4B42',
+};
+
+export const MOVE_CLASS_LEGEND: { cls: MoveClass; color: string; symbol: string }[] = [
+  { cls: 'Brilliant', color: MOVE_CLASS_COLORS.Brilliant, symbol: '!!' },
+  { cls: 'Great', color: MOVE_CLASS_COLORS.Great, symbol: '!' },
+  { cls: 'Best', color: MOVE_CLASS_COLORS.Best, symbol: '★' },
+  { cls: 'Excellent', color: MOVE_CLASS_COLORS.Excellent, symbol: '✓' },
+  { cls: 'Good', color: MOVE_CLASS_COLORS.Good, symbol: '' },
+  { cls: 'Book', color: MOVE_CLASS_COLORS.Book, symbol: '≡' },
+  { cls: 'Inaccuracy', color: MOVE_CLASS_COLORS.Inaccuracy, symbol: '?!' },
+  { cls: 'Mistake', color: MOVE_CLASS_COLORS.Mistake, symbol: '?' },
+  { cls: 'Blunder', color: MOVE_CLASS_COLORS.Blunder, symbol: '??' },
+];
+
 export interface MoveReview {
   ply: number;
   label: string;
   san: string;
-  cls: 'Brilliant' | 'Great' | 'Best' | 'Good' | 'Inaccuracy' | 'Mistake' | 'Blunder';
+  cls: MoveClass;
   symbol: string;
   color: string;
   summary: string;
@@ -161,16 +196,23 @@ export function computeBestHint(chess: Chess): {
   };
 }
 
-export function reviewMoveAtPly(history: Move[], plyIdx: number): MoveReview | null {
+export function reviewMoveAtPly(
+  history: Move[],
+  plyIdx: number,
+  initialFen?: string,
+): MoveReview | null {
   if (plyIdx < 0 || plyIdx >= history.length) return null;
-  const replay = new Chess();
+  const replay = initialFen ? new Chess(initialFen) : new Chess();
   for (let i = 0; i < plyIdx; i++) replay.move(history[i]);
   const beforeCp = evaluateWhiteCp(replay);
   const beforeWp = cpToWinPct(beforeCp);
   const hint = computeBestHint(replay);
   const played = history[plyIdx];
   const mover = played.color;
-  const moveNum = Math.floor(plyIdx / 2) + 1;
+  const startMoveNum = initialFen ? Number(initialFen.split(' ')[5] || '1') || 1 : 1;
+  const startWhite = initialFen ? (initialFen.split(' ')[1] || 'w') === 'w' : true;
+  const absOffset = (startMoveNum - 1) * 2 + (startWhite ? 0 : 1) + plyIdx;
+  const moveNum = Math.floor(absOffset / 2) + 1;
   const label = `${moveNum}${mover === 'w' ? '. ' : '… '}${played.san}`;
 
   replay.move(played);
@@ -180,36 +222,48 @@ export function reviewMoveAtPly(history: Move[], plyIdx: number): MoveReview | n
   const moverBefore = mover === 'w' ? beforeWp : 100 - beforeWp;
   const moverAfter = mover === 'w' ? afterWp : 100 - afterWp;
   const drop = Math.max(0, moverBefore - moverAfter);
+  const gain = moverAfter - moverBefore;
   const isBest = hint?.move.san === played.san;
 
-  let cls: MoveReview['cls'] = 'Good';
+  const isEarlyBook =
+    !initialFen &&
+    plyIdx < 6 &&
+    drop < 4.5 &&
+    ['e4', 'e5', 'd4', 'd5', 'c4', 'c5', 'Nf3', 'Nc6', 'Nf6', 'Nc3', 'Bc4', 'Bb5', 'e6', 'c6', 'g6', 'Bg7', 'Be7', 'Bf5'].includes(
+      played.san,
+    );
+
+  let cls: MoveClass = 'Good';
   let symbol = '';
-  let color = '#5FA2F8';
-  if (played.san.includes('#')) {
+  if (played.san.includes('#') || (played.san.includes('+') && gain >= 14 && played.captured)) {
     cls = 'Brilliant';
     symbol = '!!';
-    color = '#26B8CE';
-  } else if (isBest || drop < 1.5) {
+  } else if (isBest && (played.captured || played.san.includes('+')) && gain >= 4) {
+    cls = 'Great';
+    symbol = '!';
+  } else if (isEarlyBook) {
+    cls = 'Book';
+    symbol = '≡';
+  } else if (isBest || drop < 0.8) {
     cls = 'Best';
-    symbol = '';
-    color = '#4FB864';
-  } else if (drop < 5) {
+    symbol = '★';
+  } else if (drop < 2.8) {
+    cls = 'Excellent';
+    symbol = '✓';
+  } else if (drop < 6.0) {
     cls = 'Good';
     symbol = '';
-    color = '#5FA2F8';
-  } else if (drop < 11) {
+  } else if (drop < 12) {
     cls = 'Inaccuracy';
     symbol = '?!';
-    color = '#E5B83B';
-  } else if (drop < 20) {
+  } else if (drop < 21) {
     cls = 'Mistake';
     symbol = '?';
-    color = '#EF8A24';
   } else {
     cls = 'Blunder';
     symbol = '??';
-    color = '#E5534B';
   }
+  const color = MOVE_CLASS_COLORS[cls];
 
   const what: string[] = [];
   const why: string[] = [];
@@ -233,7 +287,11 @@ export function reviewMoveAtPly(history: Move[], plyIdx: number): MoveReview | n
   } else if (cls === 'Inaccuracy') {
     why.push('Playable, though a slightly more active option was available.');
     if (hint && !isBest) fix.push(hint.reason);
-  } else if (isBest) {
+  } else if (cls === 'Book') {
+    why.push('A standard opening move fighting for center space and rapid development.');
+  } else if (cls === 'Great' || cls === 'Brilliant') {
+    why.push('Creates immediate forcing pressure that shifts the balance decisively.');
+  } else if (isBest || cls === 'Excellent') {
     why.push(hint ? hint.reason : 'Keeps solid coordination and initiative.');
   } else {
     why.push('Maintains a healthy balance without weakening key squares.');
@@ -242,8 +300,14 @@ export function reviewMoveAtPly(history: Move[], plyIdx: number): MoveReview | n
   const summary =
     cls === 'Brilliant'
       ? `${played.san} finishes the attack decisively.`
+      : cls === 'Great'
+      ? `${played.san} seizes a critical tactical chance.`
+      : cls === 'Book'
+      ? `${played.san} follows sound opening theory.`
       : cls === 'Best'
       ? `${played.san} is the sharpest continuation here.`
+      : cls === 'Excellent'
+      ? `${played.san} is very strong and keeps the pressure on.`
       : cls === 'Good'
       ? `${played.san} keeps things steady.`
       : cls === 'Inaccuracy'

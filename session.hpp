@@ -110,15 +110,15 @@ struct GameSummary {
 };
 
 inline std::string clsHexColor(const std::string &c) {
-	if (c == "Brilliant") return "#1bb3c9";
-	if (c == "Great") return "#5c9bf5";
-	if (c == "Best") return "#6cbf3c";
-	if (c == "Excellent") return "#8cc152";
-	if (c == "Good") return "#5aa0d8";
-	if (c == "Book") return "#c8a46e";
-	if (c == "Inaccuracy") return "#e6b800";
-	if (c == "Mistake") return "#ef8a17";
-	return "#e0443a";
+	if (c == "Brilliant") return "#1bc5de";
+	if (c == "Great") return "#4a90ff";
+	if (c == "Best") return "#43b860";
+	if (c == "Excellent") return "#87cf42";
+	if (c == "Good") return "#4bb8a6";
+	if (c == "Book") return "#d4a862";
+	if (c == "Inaccuracy") return "#f0be28";
+	if (c == "Mistake") return "#f28320";
+	return "#ea4b42";
 }
 
 inline std::string clsBadgeText(const std::string &c) {

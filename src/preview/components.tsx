@@ -96,6 +96,60 @@ export function CompactActionButton({
   );
 }
 
+export function VerticalEvalBar({
+  winPctWhite,
+  evalText,
+  flipped = false,
+}: {
+  winPctWhite: number;
+  evalText: string;
+  flipped?: boolean;
+}) {
+  const frac = Math.max(4, Math.min(96, winPctWhite));
+  const label = evalText.trim() || '0.0';
+  const whiteAdv = frac >= 50;
+  // Normal (not flipped): Black on top, White on bottom.
+  // Flipped: White on top, Black on bottom.
+  const topPct = flipped ? frac : 100 - frac;
+  const topBg = flipped ? '#EEEBE4' : '#26292E';
+  const bottomBg = flipped ? '#26292E' : '#EEEBE4';
+  const labelAtTop = flipped ? whiteAdv : !whiteAdv;
+  const labelColor = labelAtTop
+    ? flipped
+      ? '#1A1C1E'
+      : '#EEEBE4'
+    : flipped
+    ? '#EEEBE4'
+    : '#1A1C1E';
+
+  return (
+    <div
+      className="relative w-[26px] h-full shrink-0 rounded-[6px] overflow-hidden border border-[var(--border)] select-none flex flex-col"
+      aria-label={`Evaluation ${label}`}
+      title={`Evaluation: ${label}`}
+    >
+      <div
+        className="w-full transition-all duration-200"
+        style={{ height: `${topPct}%`, backgroundColor: topBg }}
+      />
+      <div
+        className="w-full flex-1 transition-all duration-200"
+        style={{ backgroundColor: bottomBg }}
+      />
+      {/* Midpoint equal-score tick */}
+      <div className="absolute left-0 right-0 top-1/2 h-[1px] bg-black/25 pointer-events-none" />
+      <span
+        className={`absolute left-0 right-0 text-center text-[9px] font-bold font-mono tabular-nums leading-none px-[1px] pointer-events-none ${
+          labelAtTop ? 'top-[5px]' : 'bottom-[5px]'
+        }`}
+        style={{ color: labelColor }}
+      >
+        {label}
+      </span>
+    </div>
+  );
+}
+
 export function HorizontalEvalBar({
   winPctWhite,
   evalText,
@@ -104,6 +158,7 @@ export function HorizontalEvalBar({
   evalText: string;
 }) {
   const frac = Math.max(4, Math.min(96, winPctWhite));
+  const label = evalText.trim() || '0.0';
   const whiteShows = frac >= 48;
   return (
     <div className="flex w-full h-[20px] rounded-[6px] overflow-hidden border border-[var(--border)] bg-[#282B30]">
@@ -111,16 +166,16 @@ export function HorizontalEvalBar({
         className="h-full bg-[#EEEBE4] flex items-center justify-start transition-all duration-200"
         style={{ width: `${frac}%` }}
       >
-        {whiteShows && evalText && (
+        {whiteShows && (
           <span className="px-2 text-[11px] font-semibold font-mono tabular-nums text-[#1A1C1E] whitespace-nowrap">
-            {evalText}
+            {label}
           </span>
         )}
       </div>
       <div className="flex-1 h-full flex items-center justify-end">
-        {!whiteShows && evalText && (
+        {!whiteShows && (
           <span className="px-2 text-[11px] font-semibold font-mono tabular-nums text-[#EEEBE4] whitespace-nowrap">
-            {evalText}
+            {label}
           </span>
         )}
       </div>
@@ -132,11 +187,13 @@ export function EvalGraph({
   evalGraph,
   cursor,
   palette,
+  dots = [],
   onPickPly,
 }: {
   evalGraph: number[];
   cursor: number;
   palette: CoachPalette;
+  dots?: { ply: number; color: string }[];
   onPickPly: (ply: number) => void;
 }) {
   const w = 320;
@@ -171,6 +228,22 @@ export function EvalGraph({
             <path d={lineD} fill="none" stroke={lineCol} strokeOpacity={0.85} strokeWidth={1.8} />
           </>
         )}
+        {dots.map((d) => {
+          const idx = Math.max(0, Math.min(evalGraph.length - 1, d.ply + 1));
+          const p = pts[idx];
+          if (!p) return null;
+          return (
+            <circle
+              key={`dot-${d.ply}`}
+              cx={p.x}
+              cy={p.y}
+              r={2.9}
+              fill={d.color}
+              stroke={palette.surface}
+              strokeWidth={0.8}
+            />
+          );
+        })}
         <line x1={cx} y1={0} x2={cx} y2={h} stroke={palette.accentBlue} strokeWidth={2} />
       </svg>
     </div>

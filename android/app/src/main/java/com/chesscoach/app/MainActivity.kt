@@ -129,6 +129,8 @@ private fun ChessCoachApp(vm: ChessCoachViewModel, activity: ComponentActivity) 
 
     var pendingPgnText by remember { mutableStateOf<String?>(null) }
     var openPgnInNewTab by remember { mutableStateOf(false) }
+    var showPastePgnDialog by remember { mutableStateOf(false) }
+    var pgnDraft by remember { mutableStateOf("") }
     var showFenDialog by remember { mutableStateOf(false) }
     var openFenInNewTab by remember { mutableStateOf(false) }
     var fenInput by remember { mutableStateOf("") }
@@ -222,6 +224,11 @@ private fun ChessCoachApp(vm: ChessCoachViewModel, activity: ComponentActivity) 
                             openPgnInNewTab = newTab
                             openPgnLauncher.launch(arrayOf("*/*"))
                         },
+                        onPastePgn = { newTab ->
+                            openPgnInNewTab = newTab
+                            pgnDraft = ""
+                            showPastePgnDialog = true
+                        },
                         onOpenFen = { newTab ->
                             openFenInNewTab = newTab
                             fenInput = ""
@@ -314,6 +321,50 @@ private fun ChessCoachApp(vm: ChessCoachViewModel, activity: ComponentActivity) 
         )
     }
 
+    if (showPastePgnDialog) {
+        AlertDialog(
+            onDismissRequest = { showPastePgnDialog = false },
+            containerColor = CoachColors.SurfaceElevated,
+            shape = RoundedCornerShape(CoachDimens.RadiusLg),
+            title = {
+                Text(
+                    if (openPgnInNewTab) "Paste PGN in new tab" else "Paste PGN",
+                    color = CoachColors.TextPrimary,
+                    fontWeight = FontWeight.SemiBold
+                )
+            },
+            text = {
+                OutlinedTextField(
+                    value = pgnDraft,
+                    onValueChange = { pgnDraft = it },
+                    placeholder = { Text("Paste game moves in PGN format…", color = CoachColors.TextMuted) },
+                    minLines = 5,
+                    maxLines = 10,
+                    shape = RoundedCornerShape(CoachDimens.RadiusMd),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = CoachColors.Accent,
+                        unfocusedBorderColor = CoachColors.Border,
+                        focusedTextColor = CoachColors.TextPrimary,
+                        unfocusedTextColor = CoachColors.TextPrimary,
+                        focusedContainerColor = CoachColors.Background,
+                        unfocusedContainerColor = CoachColors.Background,
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val text = pgnDraft.trim()
+                    showPastePgnDialog = false
+                    if (text.isNotEmpty()) pendingPgnText = text
+                }) { Text("Continue", color = CoachColors.Accent, fontWeight = FontWeight.SemiBold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPastePgnDialog = false }) { Text("Cancel", color = CoachColors.TextSecondary) }
+            }
+        )
+    }
+
     if (showFenDialog) {
         AlertDialog(
             onDismissRequest = { showFenDialog = false },
@@ -346,7 +397,7 @@ private fun ChessCoachApp(vm: ChessCoachViewModel, activity: ComponentActivity) 
             },
             confirmButton = {
                 TextButton(onClick = {
-                    val f = fenInput.trim()
+                    val f = fenInput.trim().replace("\n", " ")
                     showFenDialog = false
                     if (f.isNotEmpty()) vm.loadFen(f, openFenInNewTab)
                 }) { Text("Load", color = CoachColors.Accent, fontWeight = FontWeight.SemiBold) }

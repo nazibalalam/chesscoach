@@ -20,9 +20,9 @@ import { ChessBoard, PromotionModal } from './ChessBoard';
 import {
   CompactActionButton,
   EvalGraph,
-  HorizontalEvalBar,
   SegmentedControl,
   StackedChoiceRow,
+  VerticalEvalBar,
 } from './components';
 import {
   answerCoachQuestion,
@@ -31,6 +31,7 @@ import {
   evaluateWhiteCp,
   findThreats,
   formatEval,
+  MOVE_CLASS_LEGEND,
   pickEngineMove,
   reviewMoveAtPly,
   type BoardArrow,
@@ -51,6 +52,7 @@ export interface GameTab {
   label: string;
   mode: 'play' | 'analysis';
   humanColor: 'w' | 'b';
+  initialFen?: string;
   moves: Move[];
   cursor: number;
   flipped: boolean;
@@ -62,8 +64,8 @@ export interface GameTab {
   reviews: Record<number, MoveReview>;
 }
 
-function replayTo(moves: Move[], cursor: number): Chess {
-  const c = new Chess();
+function replayTo(initialFen: string | undefined, moves: Move[], cursor: number): Chess {
+  const c = initialFen ? new Chess(initialFen) : new Chess();
   const limit = Math.max(0, Math.min(moves.length, cursor));
   for (let i = 0; i < limit; i++) c.move(moves[i]);
   return c;
@@ -141,24 +143,30 @@ export function PlayView({
   const [showFenModal, setShowFenModal] = useState(false);
   const [fenDraft, setFenDraft] = useState('');
   const [fenNewTab, setFenNewTab] = useState(false);
+  const [showPgnModal, setShowPgnModal] = useState(false);
+  const [pgnDraft, setPgnDraft] = useState('');
+  const [pgnNewTab, setPgnNewTab] = useState(false);
   const nextIdRef = useRef(3);
 
   const tab = tabs.find((t) => t.id === activeId) ?? tabs[0];
 
-  const chess = useMemo(() => replayTo(tab.moves, tab.cursor), [tab.moves, tab.cursor]);
+  const chess = useMemo(
+    () => replayTo(tab.initialFen, tab.moves, tab.cursor),
+    [tab.initialFen, tab.moves, tab.cursor],
+  );
   const whiteCp = useMemo(() => evaluateWhiteCp(chess), [chess]);
   const winPct = cpToWinPct(whiteCp);
   const evalText = formatEval(whiteCp);
 
   const evalGraph = useMemo(() => {
-    const c = new Chess();
+    const c = tab.initialFen ? new Chess(tab.initialFen) : new Chess();
     const arr = [cpToWinPct(evaluateWhiteCp(c))];
     for (const m of tab.moves) {
       c.move(m);
       arr.push(cpToWinPct(evaluateWhiteCp(c)));
     }
     return arr;
-  }, [tab.moves]);
+  }, [tab.initialFen, tab.moves]);
 
   const lastMove = tab.cursor > 0 ? tab.moves[tab.cursor - 1] : null;
   const activeReview = tab.cursor > 0 ? tab.reviews[tab.cursor - 1] ?? null : null;
@@ -191,7 +199,7 @@ export function PlayView({
 
   function commitMove(from: string, to: string, promo: 'q' | 'r' | 'b' | 'n' = 'q') {
     const baseMoves = tab.moves.slice(0, tab.cursor);
-    const c = replayTo(baseMoves, baseMoves.length);
+    const c = replayTo(tab.initialFen, baseMoves, baseMoves.length);
     let mv: Move | null = null;
     try {
       mv = c.move({ from, to, promotion: promo });
@@ -200,7 +208,7 @@ export function PlayView({
     }
     if (!mv) return;
     const nextMoves = [...baseMoves, mv];
-    const rev = reviewMoveAtPly(nextMoves, nextMoves.length - 1);
+    const rev = reviewMoveAtPly(nextMoves, nextMoves.length - 1, tab.initialFen);
     const nextReviews = { ...tab.reviews };
     if (rev) nextReviews[rev.ply] = rev;
 
@@ -208,6 +216,7 @@ export function PlayView({
     setPendingPromo(null);
 
     const tabId = tab.id;
+    const initFen = tab.initialFen;
     updateTab(tabId, (t) => ({
       ...clearTransient(t),
       moves: nextMoves,
@@ -220,7 +229,7 @@ export function PlayView({
         const reply = pickEngineMove(c, oppElo);
         if (!reply) return;
         const withReply = [...nextMoves, reply];
-        const r2 = reviewMoveAtPly(withReply, withReply.length - 1);
+        const r2 = reviewMoveAtPly(withReply, withReply.length - 1, initFen);
         updateTab(tabId, (cur) => ({
           ...cur,
           moves: withReply,
@@ -341,12 +350,12 @@ export function PlayView({
 
   function runReviewAll() {
     if (tab.moves.length === 0) {
-      onShowToast('Play a few moves or load a sample game first.');
+      onShowToast('Play a few moves or load a game first.');
       return;
     }
     const reviews: Record<number, MoveReview> = {};
     for (let i = 0; i < tab.moves.length; i++) {
-      const r = reviewMoveAtPly(tab.moves, i);
+      const r = reviewMoveAtPly(tab.moves, i, tab.initialFen);
       if (r) reviews[i] = r;
     }
     updateTab(tab.id, (t) => ({ ...clearTransient(t), reviews, panelTab: 'summary' }));
@@ -392,17 +401,143 @@ export function PlayView({
     setAskInput('');
   }
 
-  function loadFen() {
-    const f = fenDraft.trim();
-    if (!f) return;
+  function loadFen(openInNewTab = fenNewTab) {
+    const f = fenDraft.trim().replace(/\s*\n\s*/g, ' ');
+    if (!f) {
+      onShowToast('Paste a FEN string first.');
+      return;
+    }
+    let normalized = '';
+    let turn: 'w' | 'b' = 'w';
     try {
       const check = new Chess(f);
-      if (!check.fen()) throw new Error('Invalid');
-      onShowToast(fenNewTab ? 'Custom FEN preview ready in new tab' : 'FEN validated');
-      setShowFenModal(false);
+      normalized = check.fen();
+      turn = check.turn();
     } catch {
-      onShowToast('Invalid FEN string');
+      onShowToast('Invalid FEN string — check spacing and ranks.');
+      return;
     }
+
+    if (openInNewTab) {
+      if (tabs.length >= 6) {
+        onShowToast('Up to 6 game tabs can be open at once.');
+        return;
+      }
+      const id = `tab-${nextIdRef.current++}`;
+      const newTab: GameTab = {
+        id,
+        label: 'FEN Position',
+        mode: 'analysis',
+        humanColor: turn,
+        initialFen: normalized,
+        moves: [],
+        cursor: 0,
+        flipped: turn === 'b',
+        panelTab: 'coach',
+        askHistory: [],
+        threatsHtml: null,
+        threatsArrows: [],
+        hintText: null,
+        reviews: {},
+      };
+      setTabs((prev) => [...prev, newTab]);
+      setActiveId(id);
+    } else {
+      updateTab(tab.id, (t) => ({
+        ...clearTransient(t),
+        label: 'FEN Position',
+        mode: 'analysis',
+        humanColor: turn,
+        initialFen: normalized,
+        moves: [],
+        cursor: 0,
+        flipped: turn === 'b',
+        reviews: {},
+        panelTab: 'coach',
+      }));
+    }
+    setSelectedSq('');
+    setPendingPromo(null);
+    setShowFenModal(false);
+    setFenDraft('');
+    onShowToast('Loaded position from FEN');
+  }
+
+  function loadPgn(openInNewTab = pgnNewTab) {
+    const raw = pgnDraft.trim();
+    if (!raw) {
+      onShowToast('Paste a PGN first.');
+      return;
+    }
+    const parser = new Chess();
+    try {
+      parser.loadPgn(raw);
+    } catch {
+      onShowToast('Could not parse PGN — check the move text.');
+      return;
+    }
+    const mvs = parser.history({ verbose: true });
+    const headers = parser.header();
+    const startFen = headers.FEN ? headers.FEN.trim() : undefined;
+    if (mvs.length === 0 && !startFen) {
+      onShowToast('No moves found in that PGN.');
+      return;
+    }
+    const reviews: Record<number, MoveReview> = {};
+    for (let i = 0; i < mvs.length; i++) {
+      const r = reviewMoveAtPly(mvs, i, startFen);
+      if (r) reviews[i] = r;
+    }
+    const wName = headers.White?.trim();
+    const bName = headers.Black?.trim();
+    const label =
+      wName && bName && wName !== '?' && bName !== '?'
+        ? `${wName.split(',')[0]} vs ${bName.split(',')[0]}`
+        : 'Pasted PGN';
+
+    if (openInNewTab) {
+      if (tabs.length >= 6) {
+        onShowToast('Up to 6 game tabs can be open at once.');
+        return;
+      }
+      const id = `tab-${nextIdRef.current++}`;
+      const newTab: GameTab = {
+        id,
+        label: label.slice(0, 22),
+        mode: 'analysis',
+        humanColor: 'w',
+        initialFen: startFen,
+        moves: mvs,
+        cursor: mvs.length,
+        flipped: false,
+        panelTab: 'coach',
+        askHistory: [],
+        threatsHtml: null,
+        threatsArrows: [],
+        hintText: null,
+        reviews,
+      };
+      setTabs((prev) => [...prev, newTab]);
+      setActiveId(id);
+    } else {
+      updateTab(tab.id, (t) => ({
+        ...clearTransient(t),
+        label: label.slice(0, 22),
+        mode: 'analysis',
+        humanColor: 'w',
+        initialFen: startFen,
+        moves: mvs,
+        cursor: mvs.length,
+        flipped: false,
+        reviews,
+        panelTab: 'coach',
+      }));
+    }
+    setSelectedSq('');
+    setPendingPromo(null);
+    setShowPgnModal(false);
+    setPgnDraft('');
+    onShowToast(`Loaded PGN · ${mvs.length} half-moves`);
   }
 
   const levelNames = ['Beginner', 'Intermediate', 'Advanced'];
@@ -478,22 +613,28 @@ export function PlayView({
         </button>
       </div>
 
-      {/* 2. Pinned eval bar + chessboard */}
-      <div className="shrink-0 flex flex-col items-center gap-1.5 px-3 py-1.5">
-        <div className="w-[min(100%,292px)] space-y-1.5">
-          <HorizontalEvalBar winPctWhite={winPct} evalText={evalText} />
-          <ChessBoard
-            fen={chess.fen()}
-            palette={palette}
+      {/* 2. Pinned vertical eval bar + chessboard */}
+      <div className="shrink-0 flex justify-center px-3 py-1.5">
+        <div className="flex items-stretch gap-2 w-full max-w-[322px]">
+          <VerticalEvalBar
+            winPctWhite={winPct}
+            evalText={evalText}
             flipped={tab.flipped}
-            interactive
-            lastFrom={lastMove?.from ?? ''}
-            lastTo={lastMove?.to ?? ''}
-            selectedSq={selectedSq}
-            legalTargets={legalTargets}
-            arrows={arrows}
-            onSquareTap={onSquareTap}
           />
+          <div className="flex-1 min-w-0">
+            <ChessBoard
+              fen={chess.fen()}
+              palette={palette}
+              flipped={tab.flipped}
+              interactive
+              lastFrom={lastMove?.from ?? ''}
+              lastTo={lastMove?.to ?? ''}
+              selectedSq={selectedSq}
+              legalTargets={legalTargets}
+              arrows={arrows}
+              onSquareTap={onSquareTap}
+            />
+          </div>
         </div>
       </div>
 
@@ -572,11 +713,38 @@ export function PlayView({
             <MenuBtn
               onClick={() => {
                 setMenuOpen(false);
+                setPgnNewTab(false);
+                setShowPgnModal(true);
+              }}
+            >
+              Paste PGN here…
+            </MenuBtn>
+            <MenuBtn
+              onClick={() => {
+                setMenuOpen(false);
+                setPgnNewTab(true);
+                setShowPgnModal(true);
+              }}
+            >
+              Paste PGN in new tab…
+            </MenuBtn>
+            <MenuBtn
+              onClick={() => {
+                setMenuOpen(false);
                 setFenNewTab(false);
                 setShowFenModal(true);
               }}
             >
-              Load FEN…
+              Load FEN here…
+            </MenuBtn>
+            <MenuBtn
+              onClick={() => {
+                setMenuOpen(false);
+                setFenNewTab(true);
+                setShowFenModal(true);
+              }}
+            >
+              Load FEN in new tab…
             </MenuBtn>
           </div>
         )}
@@ -709,12 +877,34 @@ export function PlayView({
                 evalGraph={evalGraph}
                 cursor={tab.cursor}
                 palette={palette}
+                dots={Object.values(tab.reviews).map((r) => ({ ply: r.ply, color: r.color }))}
                 onPickPly={(ply) => updateTab(tab.id, (t) => ({ ...clearTransient(t), cursor: ply }))}
               />
             )}
+            {Object.keys(tab.reviews).length > 0 && (
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
+                {MOVE_CLASS_LEGEND.map((item) => (
+                  <span
+                    key={item.cls}
+                    className="shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[5px] text-[10px] font-semibold"
+                    style={{
+                      color: item.color,
+                      backgroundColor: `${item.color}1E`,
+                      border: `1px solid ${item.color}55`,
+                    }}
+                  >
+                    <span
+                      className="w-1.5 h-1.5 rounded-full"
+                      style={{ backgroundColor: item.color }}
+                    />
+                    {item.cls}
+                  </span>
+                ))}
+              </div>
+            )}
             {movePairs.length === 0 ? (
               <div className="text-[13px] text-[var(--text-3)] pt-2">
-                No moves played yet. Make a move or load a sample game.
+                No moves played yet. Make a move, paste PGN, or load a sample game.
               </div>
             ) : (
               <div className="space-y-1">
@@ -727,12 +917,14 @@ export function PlayView({
                       label={row.w ? `${row.w.mv.san}${tab.reviews[row.w.ply]?.symbol ?? ''}` : ''}
                       active={row.w != null && tab.cursor === row.w.ply + 1}
                       color={row.w ? tab.reviews[row.w.ply]?.color : undefined}
+                      cls={row.w ? tab.reviews[row.w.ply]?.cls : undefined}
                       onClick={() => row.w && updateTab(tab.id, (t) => ({ ...clearTransient(t), cursor: row.w!.ply + 1 }))}
                     />
                     <MoveCell
                       label={row.b ? `${row.b.mv.san}${tab.reviews[row.b.ply]?.symbol ?? ''}` : ''}
                       active={row.b != null && tab.cursor === row.b.ply + 1}
                       color={row.b ? tab.reviews[row.b.ply]?.color : undefined}
+                      cls={row.b ? tab.reviews[row.b.ply]?.cls : undefined}
                       onClick={() => row.b && updateTab(tab.id, (t) => ({ ...clearTransient(t), cursor: row.b!.ply + 1 }))}
                     />
                   </div>
@@ -863,6 +1055,15 @@ export function PlayView({
               onClick={() => addTab('analysis')}
             />
             <StackedChoiceRow
+              title="Paste PGN in new tab"
+              subtitle="Copy from Chess.com or Lichess"
+              onClick={() => {
+                setNewTabOpen(false);
+                setPgnNewTab(true);
+                setShowPgnModal(true);
+              }}
+            />
+            <StackedChoiceRow
               title="Open The Opera Game (1858)"
               subtitle="Morphy vs Duke of Brunswick"
               onClick={() => addTab('opera')}
@@ -885,13 +1086,60 @@ export function PlayView({
         </div>
       )}
 
+      {showPgnModal && (
+        <div
+          className="absolute inset-0 z-40 bg-black/55 flex items-center justify-center p-4"
+          onClick={() => setShowPgnModal(false)}
+        >
+          <div
+            className="w-full max-w-[344px] rounded-[14px] bg-[var(--surface-el)] border border-[var(--border)] p-4 space-y-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="text-[16px] font-semibold text-[var(--text-1)]">Paste PGN</div>
+            <p className="text-[12px] text-[var(--text-2)] leading-snug">
+              Paste full game PGN or moves (e.g. 1. e4 e5 2. Nf3 Nc6 …).
+            </p>
+            <textarea
+              value={pgnDraft}
+              onChange={(e) => setPgnDraft(e.target.value)}
+              rows={6}
+              placeholder={'[White "Player 1"]\n[Black "Player 2"]\n\n1. e4 e5 2. Nf3 Nc6 3. Bb5 a6'}
+              className="w-full px-3 py-2 rounded-[10px] border border-[var(--border)] bg-[var(--bg)] text-[12px] font-mono text-[var(--text-1)] placeholder:text-[var(--text-3)] focus:outline-none focus:border-[var(--accent)] resize-none"
+            />
+            <div className="flex items-center justify-end gap-2 flex-wrap">
+              <button
+                type="button"
+                onClick={() => setShowPgnModal(false)}
+                className="text-[13px] text-[var(--text-2)] px-2.5 py-1.5 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => loadPgn(!pgnNewTab)}
+                className="text-[12px] font-medium text-[var(--text-1)] px-2.5 py-1.5 rounded-[8px] border border-[var(--border)] bg-[var(--surface)] cursor-pointer"
+              >
+                {pgnNewTab ? 'Load here' : 'New tab'}
+              </button>
+              <button
+                type="button"
+                onClick={() => loadPgn(pgnNewTab)}
+                className="text-[12px] font-semibold text-[var(--on-accent)] bg-[var(--accent)] px-3 py-1.5 rounded-[8px] cursor-pointer"
+              >
+                {pgnNewTab ? 'Open in new tab' : 'Load PGN'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {showFenModal && (
         <div
           className="absolute inset-0 z-40 bg-black/55 flex items-center justify-center p-4"
           onClick={() => setShowFenModal(false)}
         >
           <div
-            className="w-full max-w-[330px] rounded-[14px] bg-[var(--surface-el)] border border-[var(--border)] p-4 space-y-3"
+            className="w-full max-w-[344px] rounded-[14px] bg-[var(--surface-el)] border border-[var(--border)] p-4 space-y-3"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="text-[16px] font-semibold text-[var(--text-1)]">Load FEN</div>
@@ -900,22 +1148,29 @@ export function PlayView({
               value={fenDraft}
               onChange={(e) => setFenDraft(e.target.value)}
               placeholder="Paste FEN string"
-              className="w-full h-10 px-3 rounded-[10px] border border-[var(--border)] bg-[var(--bg)] text-[13px] text-[var(--text-1)] placeholder:text-[var(--text-3)] focus:outline-none focus:border-[var(--accent)]"
+              className="w-full h-10 px-3 rounded-[10px] border border-[var(--border)] bg-[var(--bg)] text-[12px] font-mono text-[var(--text-1)] placeholder:text-[var(--text-3)] focus:outline-none focus:border-[var(--accent)]"
             />
-            <div className="flex justify-end gap-2">
+            <div className="flex items-center justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setShowFenModal(false)}
-                className="text-[13px] text-[var(--text-2)] px-3 py-1.5 cursor-pointer"
+                className="text-[13px] text-[var(--text-2)] px-2.5 py-1.5 cursor-pointer"
               >
                 Cancel
               </button>
               <button
                 type="button"
-                onClick={loadFen}
-                className="text-[13px] font-semibold text-[var(--accent)] px-3 py-1.5 cursor-pointer"
+                onClick={() => loadFen(!fenNewTab)}
+                className="text-[12px] font-medium text-[var(--text-1)] px-2.5 py-1.5 rounded-[8px] border border-[var(--border)] bg-[var(--surface)] cursor-pointer"
               >
-                Validate
+                {fenNewTab ? 'Load here' : 'New tab'}
+              </button>
+              <button
+                type="button"
+                onClick={() => loadFen(fenNewTab)}
+                className="text-[12px] font-semibold text-[var(--on-accent)] bg-[var(--accent)] px-3 py-1.5 rounded-[8px] cursor-pointer"
+              >
+                {fenNewTab ? 'Open in new tab' : 'Load FEN'}
               </button>
             </div>
           </div>
@@ -1038,21 +1293,39 @@ function MoveCell({
   label,
   active,
   color,
+  cls,
   onClick,
 }: {
   label: string;
   active: boolean;
   color?: string;
+  cls?: string;
   onClick: () => void;
 }) {
   if (!label) return <div className="flex-1" />;
+  const hasReview = Boolean(color);
   return (
     <button
       type="button"
       onClick={onClick}
-      style={{ color: active ? 'var(--on-accent)' : color || 'var(--text-1)' }}
-      className={`flex-1 h-[32px] px-2.5 rounded-[6px] text-left font-mono tabular-nums text-[13px] truncate cursor-pointer ${
-        active ? 'bg-[var(--accent)] font-semibold' : 'bg-[var(--surface)] hover:bg-[var(--surface-el)]'
+      title={cls ? `${label} · ${cls}` : label}
+      style={
+        active
+          ? { color: 'var(--on-accent)', borderColor: color || 'var(--accent)' }
+          : hasReview
+          ? {
+              color,
+              backgroundColor: `${color}22`,
+              borderColor: `${color}59`,
+            }
+          : undefined
+      }
+      className={`flex-1 h-[32px] px-2.5 rounded-[6px] text-left font-mono tabular-nums text-[13px] truncate cursor-pointer border transition-colors ${
+        active
+          ? 'bg-[var(--accent)] font-semibold'
+          : hasReview
+          ? 'font-semibold hover:opacity-90'
+          : 'bg-[var(--surface)] border-transparent text-[var(--text-1)] hover:bg-[var(--surface-el)]'
       }`}
     >
       {label}

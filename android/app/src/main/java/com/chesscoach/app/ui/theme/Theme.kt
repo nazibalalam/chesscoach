@@ -271,6 +271,24 @@ fun parseHexColor(hex: String, fallback: Color = Color(0xFFB3BCC7)): Color {
     }
 }
 
+/** High-contrast classification colors adjusted for light and dark themes. */
+@Composable
+fun moveClassColor(cls: String, fallbackHex: String = ""): Color {
+    val light = CoachColors.isLight
+    return when (cls) {
+        "Brilliant" -> if (light) Color(0xFF0A8599) else Color(0xFF1BC5DE)
+        "Great" -> if (light) Color(0xFF1D63C9) else Color(0xFF4A90FF)
+        "Best" -> if (light) Color(0xFF288A3E) else Color(0xFF43B860)
+        "Excellent" -> if (light) Color(0xFF4E8C22) else Color(0xFF87CF42)
+        "Good" -> if (light) Color(0xFF237A6B) else Color(0xFF4BB8A6)
+        "Book" -> if (light) Color(0xFF966D2E) else Color(0xFFD4A862)
+        "Inaccuracy" -> if (light) Color(0xFFA67C00) else Color(0xFFF0BE28)
+        "Mistake" -> if (light) Color(0xFFC76200) else Color(0xFFF28320)
+        "Blunder" -> if (light) Color(0xFFC22E27) else Color(0xFFEA4B42)
+        else -> if (fallbackHex.isNotEmpty()) parseHexColor(fallbackHex, CoachColors.TextPrimary) else CoachColors.TextPrimary
+    }
+}
+
 val TabularMono = TextStyle(
     fontFamily = FontFamily.Monospace,
     fontFeatureSettings = "tnum",

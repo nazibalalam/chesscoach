@@ -3,6 +3,7 @@ package com.chesscoach.app.ui.components
 import android.graphics.Paint
 import android.graphics.Typeface
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -35,12 +36,16 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.chesscoach.app.R
 import com.chesscoach.app.nativebridge.ArrowDto
 import com.chesscoach.app.ui.theme.BoardPalette
 import com.chesscoach.app.ui.theme.CoachColors
@@ -83,19 +88,25 @@ fun sqToUci(sq: Int): String {
     return "$f$r"
 }
 
-private fun pieceGlyph(c: Char): String = when (c.uppercaseChar()) {
-    'P' -> "\u265F\uFE0E"
-    'N' -> "\u265E\uFE0E"
-    'B' -> "\u265D\uFE0E"
-    'R' -> "\u265C\uFE0E"
-    'Q' -> "\u265B\uFE0E"
-    'K' -> "\u265A\uFE0E"
-    else -> ""
+private fun pieceDrawableRes(c: Char): Int = when (c) {
+    'P' -> R.drawable.piece_wp
+    'N' -> R.drawable.piece_wn
+    'B' -> R.drawable.piece_wb
+    'R' -> R.drawable.piece_wr
+    'Q' -> R.drawable.piece_wq
+    'K' -> R.drawable.piece_wk
+    'p' -> R.drawable.piece_bp
+    'n' -> R.drawable.piece_bn
+    'b' -> R.drawable.piece_bb
+    'r' -> R.drawable.piece_br
+    'q' -> R.drawable.piece_bq
+    'k' -> R.drawable.piece_bk
+    else -> 0
 }
 
 /**
- * Interactive Compose Canvas chessboard supporting reactive theme board palettes,
- * tap-to-move, drag-and-drop, legal dots, arrows, badges, and teaching marks.
+ * Interactive Compose Canvas chessboard rendered with bundled open-source cburnett
+ * VectorDrawable textures (100% offline, infinitely crisp at any phone DPI).
  */
 @Composable
 fun ChessBoardCanvas(
@@ -116,7 +127,6 @@ fun ChessBoardCanvas(
     onDragMove: (from: Int, to: Int) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
-    // Capture reactive theme colors in Composable scope before entering Canvas DrawScope
     val boardLight = CoachColors.BoardLight
     val boardDark = CoachColors.BoardDark
     val boardLastLight = CoachColors.BoardLastLight
@@ -126,6 +136,26 @@ fun ChessBoardCanvas(
     val warningColor = CoachColors.Warning
     val accentColor = CoachColors.Accent
 
+    // Bundled open-source cburnett vector painters
+    val pWP = painterResource(R.drawable.piece_wp)
+    val pWN = painterResource(R.drawable.piece_wn)
+    val pWB = painterResource(R.drawable.piece_wb)
+    val pWR = painterResource(R.drawable.piece_wr)
+    val pWQ = painterResource(R.drawable.piece_wq)
+    val pWK = painterResource(R.drawable.piece_wk)
+    val pBP = painterResource(R.drawable.piece_bp)
+    val pBN = painterResource(R.drawable.piece_bn)
+    val pBB = painterResource(R.drawable.piece_bb)
+    val pBR = painterResource(R.drawable.piece_br)
+    val pBQ = painterResource(R.drawable.piece_bq)
+    val pBK = painterResource(R.drawable.piece_bk)
+
+    fun painterFor(c: Char): Painter? = when (c) {
+        'P' -> pWP; 'N' -> pWN; 'B' -> pWB; 'R' -> pWR; 'Q' -> pWQ; 'K' -> pWK
+        'p' -> pBP; 'n' -> pBN; 'b' -> pBB; 'r' -> pBR; 'q' -> pBQ; 'k' -> pBK
+        else -> null
+    }
+
     var draggingFrom by remember { mutableStateOf(-1) }
     var dragOffset by remember { mutableStateOf(Offset.Zero) }
 
@@ -133,19 +163,6 @@ fun ChessBoardCanvas(
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             textSize = 26f
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-        }
-    }
-    val pieceFillPaint = remember {
-        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            textAlign = Paint.Align.CENTER
-            style = Paint.Style.FILL
-        }
-    }
-    val pieceStrokePaint = remember {
-        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            textAlign = Paint.Align.CENTER
-            style = Paint.Style.STROKE
-            strokeJoin = Paint.Join.ROUND
         }
     }
     val badgeTextPaint = remember {
@@ -279,16 +296,17 @@ fun ChessBoardCanvas(
                 }
             }
 
-            pieceFillPaint.textSize = cs * 0.80f
-            pieceStrokePaint.textSize = cs * 0.80f
-            val fontMetrics = pieceFillPaint.fontMetrics
-            val yOffset = -(fontMetrics.ascent + fontMetrics.descent) / 2f
+            // Draw stationary cburnett vector pieces
+            val piecePad = cs * 0.04f
+            val pieceSize = cs - piecePad * 2f
             for (sq in 0 until 64) {
                 if (sq == draggingFrom || sq >= board.length) continue
                 val pc = board[sq]
-                if (pc == '.') continue
+                val painter = painterFor(pc) ?: continue
                 val tl = rectTopLeft(sq, cs)
-                drawPieceGlyph(pc, Offset(tl.x + cs / 2f, tl.y + cs / 2f + yOffset), cs, pieceFillPaint, pieceStrokePaint)
+                translate(left = tl.x + piecePad, top = tl.y + piecePad) {
+                    with(painter) { draw(size = Size(pieceSize, pieceSize)) }
+                }
             }
 
             for (ar in arrows) {
@@ -316,14 +334,18 @@ fun ChessBoardCanvas(
                 drawContext.canvas.nativeCanvas.drawText(badgeText, cx, cy - (bm.ascent + bm.descent) / 2f, badgeTextPaint)
             }
 
+            // Draw dragged piece slightly enlarged above pointer
             if (draggingFrom in 0..63 && draggingFrom < board.length && board[draggingFrom] != '.') {
-                drawPieceGlyph(
-                    board[draggingFrom],
-                    Offset(dragOffset.x, dragOffset.y + yOffset - cs * 0.14f),
-                    cs * 1.12f,
-                    pieceFillPaint,
-                    pieceStrokePaint
-                )
+                val painter = painterFor(board[draggingFrom])
+                if (painter != null) {
+                    val dragSize = cs * 1.12f
+                    translate(
+                        left = dragOffset.x - dragSize / 2f,
+                        top = dragOffset.y - dragSize / 2f - cs * 0.16f
+                    ) {
+                        with(painter) { draw(size = Size(dragSize, dragSize)) }
+                    }
+                }
             }
         }
     }
@@ -347,24 +369,6 @@ fun MiniBoardPreview(palette: BoardPalette, modifier: Modifier = Modifier) {
             }
         }
     }
-}
-
-private fun DrawScope.drawPieceGlyph(
-    pc: Char,
-    center: Offset,
-    cs: Float,
-    fill: Paint,
-    stroke: Paint,
-) {
-    val isWhite = pc.isUpperCase()
-    val glyph = pieceGlyph(pc)
-    fill.textSize = cs * 0.80f
-    stroke.textSize = cs * 0.80f
-    stroke.strokeWidth = cs * if (isWhite) 0.048f else 0.030f
-    stroke.color = (if (isWhite) Color(0xFF171717) else Color(0xFFF3F0EA)).toArgb()
-    fill.color = (if (isWhite) Color(0xFFFDFBF7) else Color(0xFF222120)).toArgb()
-    drawContext.canvas.nativeCanvas.drawText(glyph, center.x, center.y, stroke)
-    drawContext.canvas.nativeCanvas.drawText(glyph, center.x, center.y, fill)
 }
 
 private fun DrawScope.drawBoardArrow(start: Offset, end: Offset, cs: Float, color: Color) {
@@ -415,8 +419,8 @@ fun PromotionPickerDialog(
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 options.forEach { (code, name) ->
                     val ch = if (isWhite) code.uppercaseChar() else code
-                    val glyphBg = if (isWhite) Color(0xFF3A414A) else Color(0xFFE6E3DC)
-                    val glyphFg = if (isWhite) Color(0xFFFDFBF7) else Color(0xFF1F1E1C)
+                    val resId = pieceDrawableRes(ch)
+                    val tileBg = if (isWhite) Color(0xFF47505A) else Color(0xFFE6E3DC)
                     Column(
                         modifier = Modifier
                             .weight(1f)
@@ -427,12 +431,18 @@ fun PromotionPickerDialog(
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Surface(
-                            color = glyphBg,
+                            color = tileBg,
                             shape = RoundedCornerShape(CoachDimens.RadiusMd),
                             modifier = Modifier.size(48.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                                Text(pieceGlyph(ch), fontSize = 28.sp, color = glyphFg)
+                                if (resId != 0) {
+                                    Image(
+                                        painter = painterResource(resId),
+                                        contentDescription = name,
+                                        modifier = Modifier.size(40.dp)
+                                    )
+                                }
                             }
                         }
                         Text(name, fontSize = 11.sp, color = CoachColors.TextSecondary, maxLines = 1)
