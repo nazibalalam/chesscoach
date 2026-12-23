@@ -10,7 +10,7 @@ import {
 } from './preview/themes';
 import { PlayView } from './preview/PlayView';
 import { LearnView } from './preview/LearnView';
-import { TrainView } from './preview/TrainView';
+import { TrainView, type QuizKind } from './preview/TrainView';
 import {
   LicensesDialog,
   ProgressSheet,
@@ -32,6 +32,8 @@ const DEFAULT_PROGRESS: PreviewProgress = {
   completedLessons: ['b1-board'],
   lessonsTotal: ALL_LESSONS.length,
   accuracyHistory: [64, 71, 69, 78, 82],
+  quizzesTaken: 0,
+  quizBestPct: 0,
 };
 
 function loadJson<T>(key: string, fallback: T): T {
@@ -53,6 +55,10 @@ export function App() {
   const [tab, setTab] = useState<AppTab>('play');
   const [trainSection, setTrainSection] = useState<'puzzles' | 'quiz'>('puzzles');
   const [puzzleTheme, setPuzzleTheme] = useState('any');
+  const [practiceGoal, setPracticeGoal] = useState<{ count: number; fromLessonId?: string } | null>(
+    null,
+  );
+  const [quizKind, setQuizKind] = useState<QuizKind>('mixed');
   const [activeLessonId, setActiveLessonId] = useState<string | null>(null);
   const [showProgress, setShowProgress] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
@@ -91,15 +97,25 @@ export function App() {
     setSettings((s) => ({ ...s, ...patch }));
   }
 
-  function handleActionLink(action: 'lesson' | 'puzzles' | 'quiz', arg: string) {
+  function handleActionLink(
+    action: 'lesson' | 'puzzles' | 'quiz',
+    arg: string,
+    opts?: { count?: number; fromLessonId?: string },
+  ) {
     if (action === 'lesson') {
       setActiveLessonId(arg || null);
       setTab('learn');
     } else if (action === 'puzzles') {
       setPuzzleTheme(arg || 'any');
+      setPracticeGoal(
+        opts?.count ? { count: opts.count, fromLessonId: opts.fromLessonId } : null,
+      );
       setTrainSection('puzzles');
       setTab('train');
     } else {
+      const normalized: QuizKind =
+        arg === 'concepts' || arg === 'positions' || arg === 'mixed' ? arg : 'mixed';
+      setQuizKind(normalized);
       setTrainSection('quiz');
       setTab('train');
     }
@@ -118,12 +134,44 @@ export function App() {
     });
   }
 
+  function handleQuizComplete(score: number, total: number) {
+    const pct = total > 0 ? Math.round((score / total) * 100) : 0;
+    setProgress((p) => ({
+      ...p,
+      quizzesTaken: (p.quizzesTaken ?? 0) + 1,
+      quizBestPct: Math.max(p.quizBestPct ?? 0, pct),
+    }));
+    setToast(`Quiz complete · ${score}/${total} (${pct}%)`);
+  }
+
+  function handleRecordAccuracy(accPct: number) {
+    setProgress((p) => ({
+      ...p,
+      accuracyHistory: [...p.accuracyHistory.slice(-11), accPct],
+    }));
+  }
+
   function handleCompleteLesson(id: string) {
     setProgress((p) => {
       if (p.completedLessons.includes(id)) return p;
       return { ...p, completedLessons: [...p.completedLessons, id] };
     });
     setToast('Lesson marked complete');
+  }
+
+  function handleResetProgress() {
+    setProgress({
+      ...DEFAULT_PROGRESS,
+      puzzleRating: 1200,
+      streak: 0,
+      bestStreak: 0,
+      puzzlesSolved: 0,
+      completedLessons: [],
+      accuracyHistory: [],
+      quizzesTaken: 0,
+      quizBestPct: 0,
+    });
+    setToast('Progress reset');
   }
 
   return (
@@ -133,7 +181,7 @@ export function App() {
         backgroundColor: palette.isLight ? '#E7E4DC' : '#0E1012',
       }}
     >
-      {/* Phone-sized interactive preview frame on desktop; edge-to-edge on mobile */}
+      {/* Phone-sized frame on desktop; edge-to-edge on mobile */}
       <div
         style={cssVars}
         className="relative w-full h-[100dvh] sm:w-[392px] sm:h-[min(820px,calc(100dvh-4rem))] sm:rounded-[28px] sm:border sm:border-[var(--border)] sm:shadow-2xl overflow-hidden flex flex-col bg-[var(--bg)] text-[var(--text-1)]"
@@ -170,12 +218,17 @@ export function App() {
               palette={palette}
               level={settings.level}
               oppElo={settings.oppElo}
+              depth={settings.depth}
+              oppMs={settings.oppMs}
+              liveCoaching={settings.liveCoaching}
               showArrows={settings.showArrows}
+              explainTerms={settings.explainTerms}
               onCycleLevel={() =>
                 updateSettings({ level: ((settings.level + 1) % 3) as 0 | 1 | 2 })
               }
               onActionLink={handleActionLink}
               onShowToast={setToast}
+              onRecordAccuracy={handleRecordAccuracy}
             />
           )}
           {tab === 'learn' && (
@@ -186,20 +239,31 @@ export function App() {
               onOpenLesson={setActiveLessonId}
               onCloseLesson={() => setActiveLessonId(null)}
               onCompleteLesson={handleCompleteLesson}
-              onStartPractice={(theme) => handleActionLink('puzzles', theme)}
+              onStartPractice={(theme, count, fromLessonId) =>
+                handleActionLink('puzzles', theme, { count, fromLessonId })
+              }
               onStartQuiz={(kind) => handleActionLink('quiz', kind)}
             />
           )}
           {tab === 'train' && (
             <TrainView
               palette={palette}
+              level={settings.level}
               section={trainSection}
               onChangeSection={setTrainSection}
               selectedTheme={puzzleTheme}
-              onSelectTheme={setPuzzleTheme}
+              onSelectTheme={(t) => {
+                setPuzzleTheme(t);
+                setPracticeGoal(null);
+              }}
+              practiceGoal={practiceGoal}
+              onClearPracticeGoal={() => setPracticeGoal(null)}
+              quizKind={quizKind}
+              onChangeQuizKind={setQuizKind}
               puzzleRating={progress.puzzleRating}
               streak={progress.streak}
               onPuzzleResult={handlePuzzleResult}
+              onQuizComplete={handleQuizComplete}
               onOpenLesson={(id) => handleActionLink('lesson', id)}
             />
           )}
@@ -248,6 +312,7 @@ export function App() {
             onUpdate={updateSettings}
             onClose={() => setShowSettings(false)}
             onOpenLicenses={() => setShowLicenses(true)}
+            onResetProgress={handleResetProgress}
           />
         )}
         {showLicenses && <LicensesDialog onClose={() => setShowLicenses(false)} />}
@@ -258,7 +323,7 @@ export function App() {
         className="hidden sm:block mt-2.5 text-[11px]"
         style={{ color: palette.isLight ? '#615F58' : '#7F8A96' }}
       >
-        Interactive preview of the rebuilt Android UI · try themes in Settings or tap + for multi-game tabs
+        ChessCoach 2.0 · Play &amp; Review, Lessons, Puzzles &amp; Quizzes
       </p>
     </div>
   );

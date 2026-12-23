@@ -1,42 +1,76 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Chess } from 'chess.js';
 import { PUZZLE_ROWS, type PuzzleRow } from '../data/puzzlesData';
 import { CONCEPT_BANK } from '../data/quizData';
 import type { CoachPalette } from './themes';
 import { ChessBoard } from './ChessBoard';
+import { lessonForTheme } from './coachHelper';
 import { CompactActionButton, SegmentedControl } from './components';
+
+export type QuizKind = 'mixed' | 'concepts' | 'positions';
 
 const THEME_LABELS: { id: string; label: string }[] = [
   { id: 'any', label: 'All' },
   { id: 'mateIn1', label: 'Mate in 1' },
+  { id: 'mateIn2', label: 'Mate in 2' },
+  { id: 'mateIn3', label: 'Mate in 3' },
+  { id: 'mate', label: 'Mate' },
   { id: 'fork', label: 'Fork' },
   { id: 'pin', label: 'Pin' },
+  { id: 'skewer', label: 'Skewer' },
   { id: 'hangingPiece', label: 'Hanging' },
   { id: 'backRank', label: 'Back rank' },
-  { id: 'endgame', label: 'Endgame' },
   { id: 'discovered', label: 'Discovered' },
+  { id: 'doubleCheck', label: 'Double check' },
+  { id: 'smothered', label: 'Smothered' },
+  { id: 'sacrifice', label: 'Sacrifice' },
+  { id: 'tactic', label: 'Tactic' },
+  { id: 'endgame', label: 'Endgame' },
   { id: 'promotion', label: 'Promotion' },
 ];
 
+function deterministicShuffle<T>(arr: T[], seed: number): T[] {
+  const out = [...arr];
+  let s = Math.abs(seed * 2654435761) >>> 0;
+  for (let i = out.length - 1; i > 0; i--) {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    const j = s % (i + 1);
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}
+
 export function TrainView({
   palette,
+  level,
   section,
   onChangeSection,
   selectedTheme,
   onSelectTheme,
+  practiceGoal,
+  onClearPracticeGoal,
+  quizKind,
+  onChangeQuizKind,
   puzzleRating,
   streak,
   onPuzzleResult,
+  onQuizComplete,
   onOpenLesson,
 }: {
   palette: CoachPalette;
+  level: 0 | 1 | 2;
   section: 'puzzles' | 'quiz';
   onChangeSection: (s: 'puzzles' | 'quiz') => void;
   selectedTheme: string;
   onSelectTheme: (theme: string) => void;
+  practiceGoal?: { count: number; fromLessonId?: string } | null;
+  onClearPracticeGoal?: () => void;
+  quizKind: QuizKind;
+  onChangeQuizKind: (k: QuizKind) => void;
   puzzleRating: number;
   streak: number;
   onPuzzleResult: (solved: boolean, delta: number) => void;
+  onQuizComplete?: (score: number, total: number) => void;
   onOpenLesson: (id: string) => void;
 }) {
   return (
@@ -57,12 +91,22 @@ export function TrainView({
             palette={palette}
             selectedTheme={selectedTheme}
             onSelectTheme={onSelectTheme}
+            practiceGoal={practiceGoal}
+            onClearPracticeGoal={onClearPracticeGoal}
             puzzleRating={puzzleRating}
             streak={streak}
             onPuzzleResult={onPuzzleResult}
+            onOpenLesson={onOpenLesson}
           />
         ) : (
-          <QuizSection palette={palette} onOpenLesson={onOpenLesson} />
+          <QuizSection
+            palette={palette}
+            level={level}
+            kind={quizKind}
+            onChangeKind={onChangeQuizKind}
+            onQuizComplete={onQuizComplete}
+            onOpenLesson={onOpenLesson}
+          />
         )}
       </div>
     </div>
@@ -73,16 +117,22 @@ function PuzzlesSection({
   palette,
   selectedTheme,
   onSelectTheme,
+  practiceGoal,
+  onClearPracticeGoal,
   puzzleRating,
   streak,
   onPuzzleResult,
+  onOpenLesson,
 }: {
   palette: CoachPalette;
   selectedTheme: string;
   onSelectTheme: (theme: string) => void;
+  practiceGoal?: { count: number; fromLessonId?: string } | null;
+  onClearPracticeGoal?: () => void;
   puzzleRating: number;
   streak: number;
   onPuzzleResult: (solved: boolean, delta: number) => void;
+  onOpenLesson: (id: string) => void;
 }) {
   const pool = useMemo(() => {
     if (selectedTheme === 'any') return PUZZLE_ROWS;
@@ -91,6 +141,14 @@ function PuzzlesSection({
   }, [selectedTheme]);
 
   const [puzzleIdx, setPuzzleIdx] = useState(0);
+  const [goalSolved, setGoalSolved] = useState(0);
+
+  // Reset puzzle index whenever theme changes externally (e.g., from Progress or a Lesson)
+  useEffect(() => {
+    setPuzzleIdx(0);
+    setGoalSolved(0);
+  }, [selectedTheme, practiceGoal?.count]);
+
   const pz: PuzzleRow = pool[puzzleIdx % pool.length];
 
   const [boardFen, setBoardFen] = useState(pz.fen);
@@ -105,7 +163,7 @@ function PuzzlesSection({
   const [hintSq, setHintSq] = useState('');
   const [hintArrows, setHintArrows] = useState<{ from: string; to: string; color: string }[]>([]);
 
-  React.useEffect(() => {
+  useEffect(() => {
     setBoardFen(pz.fen);
     setStep(0);
     setHints(0);
@@ -168,6 +226,9 @@ function PuzzlesSection({
             setStep(nextStep);
             if (nextStep >= pz.solution.length) {
               setSolved(true);
+              if (practiceGoal) {
+                setGoalSolved((g) => g + 1);
+              }
               const gain = hints === 0 ? 15 : 8;
               setFeedback(`Solved! +${gain} rating`);
               onPuzzleResult(true, gain);
@@ -214,22 +275,57 @@ function PuzzlesSection({
   }
 
   function reveal() {
+    const exp = pz.solution[step];
+    if (exp && exp.length >= 4) {
+      setHintArrows([{ from: exp.slice(0, 2), to: exp.slice(2, 4), color: palette.accent }]);
+    }
     setRevealed(true);
     setFeedback(`Solution: ${pz.solution.join(' → ')}`);
     onPuzzleResult(false, -12);
   }
+
+  const goalDone = Boolean(practiceGoal && goalSolved >= practiceGoal.count);
 
   return (
     <div className="h-full flex flex-col">
       {/* Metadata + theme strip */}
       <div className="shrink-0 px-3 py-2 space-y-1.5">
         <div className="flex items-center justify-between text-[12px]">
-          <span className="text-[var(--text-3)]">{PUZZLE_ROWS.length} verified puzzles</span>
+          <span className="text-[var(--text-3)]">
+            {pool.length} {selectedTheme === 'any' ? 'verified' : 'matching'} puzzles
+          </span>
           <span className="font-mono tabular-nums font-semibold text-[var(--accent)]">
             Rating {puzzleRating} · Streak {streak}
           </span>
         </div>
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+        {practiceGoal && (
+          <div className="flex items-center justify-between rounded-[8px] bg-[var(--accent-soft)] border border-[var(--accent)]/40 px-2.5 py-1.5 text-[11px]">
+            <span className="font-semibold text-[var(--accent)]">
+              Lesson drill: {Math.min(goalSolved, practiceGoal.count)}/{practiceGoal.count} solved
+            </span>
+            <div className="flex items-center gap-2">
+              {goalDone && practiceGoal.fromLessonId && (
+                <button
+                  type="button"
+                  onClick={() => onOpenLesson(practiceGoal.fromLessonId!)}
+                  className="font-semibold text-[var(--accent-blue)] cursor-pointer"
+                >
+                  Back to lesson
+                </button>
+              )}
+              {onClearPracticeGoal && (
+                <button
+                  type="button"
+                  onClick={onClearPracticeGoal}
+                  className="text-[var(--text-2)] cursor-pointer"
+                >
+                  Dismiss
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
           {THEME_LABELS.map((t) => {
             const active = selectedTheme === t.id;
             return (
@@ -297,17 +393,28 @@ function PuzzlesSection({
 
       {/* Pinned bottom controls */}
       <div className="shrink-0 flex items-center gap-2 px-3 py-2 border-t border-[var(--border)] bg-[var(--surface)]">
-        {!solved && !revealed && (
+        {!solved && !revealed ? (
           <>
             <CompactActionButton label={`Hint (${hints}/3)`} onClick={showHint} />
             <CompactActionButton label="Reveal" onClick={reveal} />
           </>
+        ) : (
+          <CompactActionButton
+            label="Matching lesson"
+            onClick={() => onOpenLesson(lessonForTheme(pz.themes[0]))}
+          />
         )}
         <div className="flex-1" />
         <CompactActionButton
-          label="Next puzzle"
+          label={goalDone && practiceGoal?.fromLessonId ? 'Back to lesson' : 'Next puzzle'}
           primary
-          onClick={() => setPuzzleIdx((i) => i + 1)}
+          onClick={() => {
+            if (goalDone && practiceGoal?.fromLessonId) {
+              onOpenLesson(practiceGoal.fromLessonId);
+            } else {
+              setPuzzleIdx((i) => i + 1);
+            }
+          }}
         />
       </div>
     </div>
@@ -316,25 +423,38 @@ function PuzzlesSection({
 
 function QuizSection({
   palette,
+  level,
+  kind,
+  onChangeKind,
+  onQuizComplete,
   onOpenLesson,
 }: {
   palette: CoachPalette;
+  level: 0 | 1 | 2;
+  kind: QuizKind;
+  onChangeKind: (k: QuizKind) => void;
+  onQuizComplete?: (score: number, total: number) => void;
   onOpenLesson: (id: string) => void;
 }) {
-  const [kind, setKind] = useState<'mixed' | 'concepts' | 'positions'>('mixed');
   const [roundKey, setRoundKey] = useState(0);
 
   const questions = useMemo(() => {
-    const concepts = CONCEPT_BANK.slice(roundKey % 6, (roundKey % 6) + 6).map((c) => ({
+    const levelPool = CONCEPT_BANK.filter((c) => c.level === level);
+    const otherPool = CONCEPT_BANK.filter((c) => c.level !== level);
+    const orderedConcepts = [...deterministicShuffle(levelPool, roundKey + 1), ...deterministicShuffle(otherPool, roundKey + 7)];
+    const concepts = orderedConcepts.slice(0, 6).map((c) => ({
       topic: c.topic,
       prompt: c.prompt,
       fen: '',
+      answerUci: '',
       options: c.options,
       correct: c.correct,
       explain: c.explain,
       lesson: c.lesson,
     }));
-    const positions = PUZZLE_ROWS.slice((roundKey * 3) % 40, ((roundKey * 3) % 40) + 6).map((p) => {
+
+    const shuffledPuzzles = deterministicShuffle(PUZZLE_ROWS, roundKey + 13);
+    const positions = shuffledPuzzles.slice(0, 6).map((p, i) => {
       const turn = p.fen.split(' ')[1] === 'b' ? 'Black' : 'White';
       const right = p.solution[0] ?? 'e2e4';
       const c = new Chess(p.fen);
@@ -345,38 +465,55 @@ function QuizSection({
       } catch {
         // ignore
       }
-      const distractors = new Chess(p.fen)
-        .moves()
-        .filter((m) => m !== rightSan)
+      const legalMoves = new Chess(p.fen).moves({ verbose: true });
+      const distractors = deterministicShuffle(
+        legalMoves.filter((m) => m.san !== rightSan && !m.san.includes('#')),
+        roundKey + i + 31,
+      )
+        .map((m) => m.san)
         .slice(0, 3);
       const opts = [rightSan, ...distractors].slice(0, 4);
       while (opts.length < 4) opts.push('Pass');
-      const sorted = [...opts].sort();
+      const mixed = deterministicShuffle(opts, roundKey + i + 59);
       return {
         topic: `Position · ${p.themes[0] ?? 'tactic'}`,
         prompt: `${turn} to move — which move wins immediately?`,
         fen: p.fen,
-        options: sorted,
-        correct: sorted.indexOf(rightSan),
+        answerUci: right,
+        options: mixed,
+        correct: mixed.indexOf(rightSan),
         explain: `${rightSan} is the sharpest tactical move in this position.`,
-        lesson: 'b7-safety',
+        lesson: lessonForTheme(p.themes[0]),
       };
     });
 
     if (kind === 'concepts') return concepts;
     if (kind === 'positions') return positions;
     return [concepts[0], positions[0], concepts[1], positions[1], concepts[2], positions[2]];
-  }, [kind, roundKey]);
+  }, [kind, level, roundKey]);
 
   const [idx, setIdx] = useState(0);
   const [chosen, setChosen] = useState(-1);
   const [score, setScore] = useState(0);
   const [done, setDone] = useState(false);
 
-  const q = questions[idx];
+  // Reset quiz progress when kind changes externally (e.g., from a lesson)
+  useEffect(() => {
+    setIdx(0);
+    setChosen(-1);
+    setScore(0);
+    setDone(false);
+  }, [kind]);
 
-  function reset(nextKind = kind) {
-    setKind(nextKind);
+  const q = questions[idx];
+  const isBlackToMove = Boolean(q.fen && q.fen.split(' ')[1] === 'b');
+  const answerArrows =
+    chosen >= 0 && q.answerUci.length >= 4
+      ? [{ from: q.answerUci.slice(0, 2), to: q.answerUci.slice(2, 4), color: palette.accent }]
+      : [];
+
+  function reset(nextKind: QuizKind = kind) {
+    onChangeKind(nextKind);
     setRoundKey((k) => k + 1);
     setIdx(0);
     setChosen(-1);
@@ -419,7 +556,13 @@ function QuizSection({
           {q.fen && (
             <div className="shrink-0 flex justify-center px-3 pb-2">
               <div className="w-[min(100%,220px)]">
-                <ChessBoard fen={q.fen} palette={palette} interactive={false} />
+                <ChessBoard
+                  fen={q.fen}
+                  palette={palette}
+                  flipped={isBlackToMove}
+                  interactive={false}
+                  arrows={answerArrows}
+                />
               </div>
             </div>
           )}
@@ -494,6 +637,7 @@ function QuizSection({
                     setChosen(-1);
                   } else {
                     setDone(true);
+                    onQuizComplete?.(score, questions.length);
                   }
                 }}
               />

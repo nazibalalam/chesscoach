@@ -539,9 +539,9 @@ export function pvLine(fen: string, pv: string[], maxPlies = 6): string {
   const chess = new Chess(fen);
   const parts: string[] = [];
   for (let i = 0; i < pv.length && i < maxPlies; i++) {
+    const moveNum = chess.moveNumber();
     const mv = parseUciMove(chess, pv[i]);
     if (!mv) break;
-    const moveNum = chess.moveNumber() - (mv.color === 'b' ? 0 : 0);
     if (mv.color === 'w') {
       parts.push(`${moveNum}. ${mv.san}`);
     } else if (i === 0) {

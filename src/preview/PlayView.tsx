@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Chess, type Move } from 'chess.js';
 import {
   ArrowUpDown,
@@ -31,10 +31,12 @@ import {
   evaluateWhiteCp,
   findThreats,
   formatEval,
+  MOVE_CLASS_COLORS,
   MOVE_CLASS_LEGEND,
   pickEngineMove,
   reviewMoveAtPly,
   type BoardArrow,
+  type MoveClass,
   type MoveReview,
 } from './coachHelper';
 
@@ -64,11 +66,57 @@ export interface GameTab {
   reviews: Record<number, MoveReview>;
 }
 
+const TABS_STORAGE_KEY = 'cc_preview_tabs_v1';
+
+interface PersistedTab {
+  id: string;
+  label: string;
+  mode: 'play' | 'analysis';
+  humanColor: 'w' | 'b';
+  initialFen?: string;
+  sans: string[];
+  cursor: number;
+  flipped: boolean;
+  panelTab: PlayPanelTab;
+  askHistory: AskItem[];
+}
+
 function replayTo(initialFen: string | undefined, moves: Move[], cursor: number): Chess {
   const c = initialFen ? new Chess(initialFen) : new Chess();
   const limit = Math.max(0, Math.min(moves.length, cursor));
   for (let i = 0; i < limit; i++) c.move(moves[i]);
   return c;
+}
+
+function pruneReviews(reviews: Record<number, MoveReview>, maxLen: number): Record<number, MoveReview> {
+  const next: Record<number, MoveReview> = {};
+  for (const [k, v] of Object.entries(reviews)) {
+    const ply = Number(k);
+    if (ply < maxLen) next[ply] = v;
+  }
+  return next;
+}
+
+function copyText(text: string): Promise<boolean> {
+  if (navigator.clipboard?.writeText) {
+    return navigator.clipboard
+      .writeText(text)
+      .then(() => true)
+      .catch(() => false);
+  }
+  try {
+    const el = document.createElement('textarea');
+    el.value = text;
+    el.style.position = 'fixed';
+    el.style.opacity = '0';
+    document.body.appendChild(el);
+    el.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(el);
+    return Promise.resolve(ok);
+  } catch {
+    return Promise.resolve(false);
+  }
 }
 
 export function createInitialTabs(): GameTab[] {
@@ -115,40 +163,178 @@ export function createInitialTabs(): GameTab[] {
   ];
 }
 
+function loadSavedTabs(): { tabs: GameTab[]; activeId: string; nextNum: number } | null {
+  try {
+    const raw = localStorage.getItem(TABS_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { activeId?: string; tabs?: PersistedTab[] };
+    if (!Array.isArray(parsed.tabs) || parsed.tabs.length === 0) return null;
+    const restored: GameTab[] = [];
+    let maxNum = 2;
+    for (const pt of parsed.tabs.slice(0, 6)) {
+      const mNum = /^tab-(\d+)$/.exec(pt.id);
+      if (mNum) maxNum = Math.max(maxNum, Number(mNum[1]));
+      const c = pt.initialFen ? new Chess(pt.initialFen) : new Chess();
+      let valid = true;
+      for (const san of pt.sans || []) {
+        try {
+          c.move(san);
+        } catch {
+          valid = false;
+          break;
+        }
+      }
+      if (!valid) continue;
+      const moves = c.history({ verbose: true });
+      const reviews: Record<number, MoveReview> = {};
+      // Rebuild reviews only for the active Opera-like analysis tab quickly when needed
+      if (pt.id === (parsed.activeId || parsed.tabs[0].id) && moves.length > 0 && moves.length <= 40) {
+        const cur = Math.max(0, Math.min(moves.length, pt.cursor ?? moves.length));
+        if (cur > 0) {
+          const r = reviewMoveAtPly(moves, cur - 1, pt.initialFen);
+          if (r) reviews[cur - 1] = r;
+        }
+      }
+      restored.push({
+        id: pt.id,
+        label: pt.label || 'Game',
+        mode: pt.mode === 'play' ? 'play' : 'analysis',
+        humanColor: pt.humanColor === 'b' ? 'b' : 'w',
+        initialFen: pt.initialFen,
+        moves,
+        cursor: Math.max(0, Math.min(moves.length, pt.cursor ?? moves.length)),
+        flipped: Boolean(pt.flipped),
+        panelTab: pt.panelTab || 'coach',
+        askHistory: Array.isArray(pt.askHistory) ? pt.askHistory.slice(-24) : [],
+        threatsHtml: null,
+        threatsArrows: [],
+        hintText: null,
+        reviews,
+      });
+    }
+    if (restored.length === 0) return null;
+    const activeId = restored.some((t) => t.id === parsed.activeId)
+      ? parsed.activeId!
+      : restored[0].id;
+    return { tabs: restored, activeId, nextNum: maxNum + 1 };
+  } catch {
+    return null;
+  }
+}
+
 export function PlayView({
   palette,
   level,
   oppElo,
+  depth,
+  oppMs,
+  liveCoaching,
   showArrows,
+  explainTerms,
   onCycleLevel,
   onActionLink,
   onShowToast,
+  onRecordAccuracy,
 }: {
   palette: CoachPalette;
   level: 0 | 1 | 2;
   oppElo: number;
+  depth: number;
+  oppMs: number;
+  liveCoaching: boolean;
   showArrows: boolean;
+  explainTerms: boolean;
   onCycleLevel: () => void;
   onActionLink: (action: 'lesson' | 'puzzles' | 'quiz', arg: string) => void;
   onShowToast: (msg: string) => void;
+  onRecordAccuracy?: (accPct: number) => void;
 }) {
-  const [tabs, setTabs] = useState<GameTab[]>(createInitialTabs);
-  const [activeId, setActiveId] = useState<string>('tab-1');
+  const initialRef = useRef<{ tabs: GameTab[]; activeId: string; nextNum: number } | null>(null);
+  if (!initialRef.current) {
+    const saved = loadSavedTabs();
+    initialRef.current = saved ?? { tabs: createInitialTabs(), activeId: 'tab-1', nextNum: 3 };
+  }
+
+  const [tabs, setTabs] = useState<GameTab[]>(initialRef.current.tabs);
+  const [activeId, setActiveId] = useState<string>(initialRef.current.activeId);
   const [selectedSq, setSelectedSq] = useState('');
   const [pendingPromo, setPendingPromo] = useState<{ from: string; to: string } | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [newTabOpen, setNewTabOpen] = useState(false);
   const [showDetails, setShowDetails] = useState(false);
+  const [previewArrow, setPreviewArrow] = useState<BoardArrow | null>(null);
   const [askInput, setAskInput] = useState('');
+  const [thinkingTabIds, setThinkingTabIds] = useState<Record<string, boolean>>({});
   const [showFenModal, setShowFenModal] = useState(false);
   const [fenDraft, setFenDraft] = useState('');
   const [fenNewTab, setFenNewTab] = useState(false);
   const [showPgnModal, setShowPgnModal] = useState(false);
   const [pgnDraft, setPgnDraft] = useState('');
   const [pgnNewTab, setPgnNewTab] = useState(false);
-  const nextIdRef = useRef(3);
+  const nextIdRef = useRef(initialRef.current.nextNum);
+  const timersRef = useRef<Record<string, number>>({});
+  const askEndRef = useRef<HTMLDivElement | null>(null);
 
   const tab = tabs.find((t) => t.id === activeId) ?? tabs[0];
+  const isThinking = Boolean(thinkingTabIds[tab.id]);
+
+  // Persist lightweight tab snapshots across reloads
+  useEffect(() => {
+    try {
+      const payload = {
+        activeId,
+        tabs: tabs.map((t): PersistedTab => ({
+          id: t.id,
+          label: t.label,
+          mode: t.mode,
+          humanColor: t.humanColor,
+          initialFen: t.initialFen,
+          sans: t.moves.map((m) => m.san),
+          cursor: t.cursor,
+          flipped: t.flipped,
+          panelTab: t.panelTab,
+          askHistory: t.askHistory.slice(-24),
+        })),
+      };
+      localStorage.setItem(TABS_STORAGE_KEY, JSON.stringify(payload));
+    } catch {
+      // ignore storage errors
+    }
+  }, [tabs, activeId]);
+
+  // Cancel any pending engine timeouts when unmounting
+  useEffect(() => {
+    const timers = timersRef.current;
+    return () => {
+      Object.values(timers).forEach((id) => window.clearTimeout(id));
+    };
+  }, []);
+
+  // Scroll Ask feed to newest message
+  useEffect(() => {
+    if (tab.panelTab === 'ask' && tab.askHistory.length > 0) {
+      askEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    }
+  }, [tab.panelTab, tab.askHistory.length]);
+
+  // Clear preview arrow when changing cursor or active tab
+  useEffect(() => {
+    setPreviewArrow(null);
+  }, [tab.id, tab.cursor]);
+
+  function cancelTabTimer(id: string) {
+    const tid = timersRef.current[id];
+    if (tid != null) {
+      window.clearTimeout(tid);
+      delete timersRef.current[id];
+    }
+    setThinkingTabIds((prev) => {
+      if (!prev[id]) return prev;
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+  }
 
   const chess = useMemo(
     () => replayTo(tab.initialFen, tab.moves, tab.cursor),
@@ -170,6 +356,7 @@ export function PlayView({
 
   const lastMove = tab.cursor > 0 ? tab.moves[tab.cursor - 1] : null;
   const activeReview = tab.cursor > 0 ? tab.reviews[tab.cursor - 1] ?? null : null;
+  const isViewingHistoryInPlay = tab.mode === 'play' && tab.cursor < tab.moves.length;
 
   const legalTargets = useMemo(() => {
     if (!selectedSq) return [];
@@ -177,6 +364,7 @@ export function PlayView({
   }, [chess, selectedSq]);
 
   const arrows: BoardArrow[] = useMemo(() => {
+    if (previewArrow) return [previewArrow];
     if (!showArrows) return [];
     if (tab.hintText) return tab.hintText.arrows;
     if (tab.threatsHtml) return tab.threatsArrows;
@@ -187,7 +375,7 @@ export function PlayView({
       return [{ from: activeReview.bestFrom, to: activeReview.bestTo, color: palette.accent }];
     }
     return [];
-  }, [showArrows, tab.hintText, tab.threatsHtml, tab.threatsArrows, activeReview, palette.accent]);
+  }, [previewArrow, showArrows, tab.hintText, tab.threatsHtml, tab.threatsArrows, activeReview, palette.accent]);
 
   function updateTab(id: string, fn: (t: GameTab) => GameTab) {
     setTabs((prev) => prev.map((t) => (t.id === id ? fn(t) : t)));
@@ -195,6 +383,38 @@ export function PlayView({
 
   function clearTransient(t: GameTab): GameTab {
     return { ...t, hintText: null, threatsHtml: null, threatsArrows: [] };
+  }
+
+  function scheduleEngineReply(
+    tabId: string,
+    fenAfterHuman: string,
+    baseMoves: Move[],
+    initFen: string | undefined,
+  ) {
+    cancelTabTimer(tabId);
+    setThinkingTabIds((prev) => ({ ...prev, [tabId]: true }));
+    const delay = Math.max(80, Math.min(2000, oppMs));
+    timersRef.current[tabId] = window.setTimeout(() => {
+      delete timersRef.current[tabId];
+      const engineChess = new Chess(fenAfterHuman);
+      const reply = pickEngineMove(engineChess, oppElo, depth);
+      setThinkingTabIds((prev) => {
+        const next = { ...prev };
+        delete next[tabId];
+        return next;
+      });
+      if (!reply) return;
+      const withReply = [...baseMoves, reply];
+      const r2 = liveCoaching
+        ? reviewMoveAtPly(withReply, withReply.length - 1, initFen, { depth, level })
+        : null;
+      updateTab(tabId, (cur) => ({
+        ...cur,
+        moves: withReply,
+        cursor: withReply.length,
+        reviews: r2 ? { ...pruneReviews(cur.reviews, withReply.length), [r2.ply]: r2 } : pruneReviews(cur.reviews, withReply.length),
+      }));
+    }, delay);
   }
 
   function commitMove(from: string, to: string, promo: 'q' | 'r' | 'b' | 'n' = 'q') {
@@ -208,15 +428,19 @@ export function PlayView({
     }
     if (!mv) return;
     const nextMoves = [...baseMoves, mv];
-    const rev = reviewMoveAtPly(nextMoves, nextMoves.length - 1, tab.initialFen);
-    const nextReviews = { ...tab.reviews };
-    if (rev) nextReviews[rev.ply] = rev;
+    const nextReviews = pruneReviews(tab.reviews, nextMoves.length);
+    if (liveCoaching) {
+      const rev = reviewMoveAtPly(nextMoves, nextMoves.length - 1, tab.initialFen, { depth, level });
+      if (rev) nextReviews[rev.ply] = rev;
+    }
 
     setSelectedSq('');
     setPendingPromo(null);
+    setPreviewArrow(null);
 
     const tabId = tab.id;
     const initFen = tab.initialFen;
+    cancelTabTimer(tabId);
     updateTab(tabId, (t) => ({
       ...clearTransient(t),
       moves: nextMoves,
@@ -225,22 +449,16 @@ export function PlayView({
     }));
 
     if (tab.mode === 'play' && !c.isGameOver() && c.turn() !== tab.humanColor) {
-      window.setTimeout(() => {
-        const reply = pickEngineMove(c, oppElo);
-        if (!reply) return;
-        const withReply = [...nextMoves, reply];
-        const r2 = reviewMoveAtPly(withReply, withReply.length - 1, initFen);
-        updateTab(tabId, (cur) => ({
-          ...cur,
-          moves: withReply,
-          cursor: withReply.length,
-          reviews: r2 ? { ...cur.reviews, [r2.ply]: r2 } : cur.reviews,
-        }));
-      }, 260);
+      scheduleEngineReply(tabId, c.fen(), nextMoves, initFen);
     }
   }
 
   function onSquareTap(sq: string) {
+    if (isThinking) return;
+    if (isViewingHistoryInPlay) {
+      onShowToast('Viewing earlier move — tap Live to keep playing.');
+      return;
+    }
     if (selectedSq && sq !== selectedSq) {
       const matching = chess
         .moves({ square: selectedSq as never, verbose: true })
@@ -259,11 +477,32 @@ export function PlayView({
       setSelectedSq('');
       return;
     }
-    if (tab.mode === 'play' && (pc.color !== tab.humanColor || tab.cursor !== tab.moves.length)) {
+    if (tab.mode === 'play' && pc.color !== tab.humanColor) {
       setSelectedSq('');
       return;
     }
     setSelectedSq(sq);
+  }
+
+  function handleUndo() {
+    cancelTabTimer(tab.id);
+    if (tab.moves.length === 0) return;
+    let len = tab.moves.length - 1;
+    // In Play mode, undo back to the human's turn so the player isn't stuck on the opponent's move
+    if (tab.mode === 'play') {
+      const c = replayTo(tab.initialFen, tab.moves, len);
+      if (len > 0 && c.turn() !== tab.humanColor) {
+        len -= 1;
+      }
+    }
+    updateTab(tab.id, (t) => ({
+      ...clearTransient(t),
+      moves: t.moves.slice(0, len),
+      cursor: len,
+      reviews: pruneReviews(t.reviews, len),
+    }));
+    setSelectedSq('');
+    setPendingPromo(null);
   }
 
   function addTab(kind: 'white' | 'black' | 'analysis' | 'opera' | 'immortal') {
@@ -280,7 +519,7 @@ export function PlayView({
       const mvs = c.history({ verbose: true });
       const reviews: Record<number, MoveReview> = {};
       mvs.forEach((_, i) => {
-        const r = reviewMoveAtPly(mvs, i);
+        const r = reviewMoveAtPly(mvs, i, undefined, { depth: 12, level });
         if (r) reviews[i] = r;
       });
       newTab = {
@@ -327,12 +566,8 @@ export function PlayView({
     setMenuOpen(false);
 
     if (kind === 'black') {
-      window.setTimeout(() => {
-        const c = new Chess();
-        const reply = pickEngineMove(c, oppElo);
-        if (!reply) return;
-        updateTab(id, (cur) => ({ ...cur, moves: [reply], cursor: 1 }));
-      }, 260);
+      const c = new Chess();
+      scheduleEngineReply(id, c.fen(), [], undefined);
     }
   }
 
@@ -341,11 +576,26 @@ export function PlayView({
       onShowToast('Keep at least one game tab open.');
       return;
     }
+    cancelTabTimer(id);
     const idx = tabs.findIndex((t) => t.id === id);
     const next = tabs.filter((t) => t.id !== id);
     setTabs(next);
     if (activeId === id) setActiveId(next[Math.min(idx, next.length - 1)].id);
     setSelectedSq('');
+  }
+
+  function runReviewMove() {
+    if (tab.cursor === 0) {
+      onShowToast('Play or step to a move to review it.');
+      return;
+    }
+    const r = reviewMoveAtPly(tab.moves, tab.cursor - 1, tab.initialFen, { depth, level });
+    if (!r) return;
+    updateTab(tab.id, (t) => ({
+      ...clearTransient(t),
+      reviews: { ...t.reviews, [r.ply]: r },
+      panelTab: 'coach',
+    }));
   }
 
   function runReviewAll() {
@@ -355,16 +605,26 @@ export function PlayView({
     }
     const reviews: Record<number, MoveReview> = {};
     for (let i = 0; i < tab.moves.length; i++) {
-      const r = reviewMoveAtPly(tab.moves, i, tab.initialFen);
+      const r = reviewMoveAtPly(tab.moves, i, tab.initialFen, { depth, level });
       if (r) reviews[i] = r;
     }
     updateTab(tab.id, (t) => ({ ...clearTransient(t), reviews, panelTab: 'summary' }));
+    // Record player's own accuracy in progress trend when reviewing a played game
+    if (tab.mode === 'play' && onRecordAccuracy) {
+      const sideItems = Object.values(reviews).filter((r) => r.mover === tab.humanColor);
+      if (sideItems.length >= 2) {
+        const avgDrop = sideItems.reduce((s, r) => s + r.dropPct, 0) / sideItems.length;
+        const acc = Math.round(Math.max(0, Math.min(100, 100 - avgDrop * 2.2)));
+        onRecordAccuracy(acc);
+      }
+    }
     onShowToast(`Reviewed ${tab.moves.length} half-moves`);
   }
 
   function handleHint() {
-    const h = computeBestHint(chess);
+    const h = computeBestHint(chess, depth);
     if (!h) return;
+    setPreviewArrow(null);
     updateTab(tab.id, (t) => ({
       ...t,
       threatsHtml: null,
@@ -375,6 +635,7 @@ export function PlayView({
   }
 
   function handleThreats() {
+    setPreviewArrow(null);
     const th = findThreats(chess);
     updateTab(tab.id, (t) => ({
       ...t,
@@ -388,7 +649,7 @@ export function PlayView({
   function submitAsk(question: string) {
     const q = question.trim();
     if (!q) return;
-    const ans = answerCoachQuestion(q, chess, activeReview);
+    const ans = answerCoachQuestion(q, chess, activeReview, { depth, level });
     updateTab(tab.id, (t) => ({
       ...t,
       panelTab: 'ask',
@@ -399,6 +660,21 @@ export function PlayView({
       ],
     }));
     setAskInput('');
+  }
+
+  async function handleCopyPgn() {
+    setMenuOpen(false);
+    const c = tab.initialFen ? new Chess(tab.initialFen) : new Chess();
+    for (const m of tab.moves) c.move(m);
+    const pgn = c.pgn() || '(No moves played yet)';
+    const ok = await copyText(pgn);
+    onShowToast(ok ? 'PGN copied to clipboard' : 'Could not copy PGN');
+  }
+
+  async function handleCopyFen() {
+    setMenuOpen(false);
+    const ok = await copyText(chess.fen());
+    onShowToast(ok ? 'FEN copied to clipboard' : 'Could not copy FEN');
   }
 
   function loadFen(openInNewTab = fenNewTab) {
@@ -443,6 +719,7 @@ export function PlayView({
       setTabs((prev) => [...prev, newTab]);
       setActiveId(id);
     } else {
+      cancelTabTimer(tab.id);
       updateTab(tab.id, (t) => ({
         ...clearTransient(t),
         label: 'FEN Position',
@@ -485,7 +762,7 @@ export function PlayView({
     }
     const reviews: Record<number, MoveReview> = {};
     for (let i = 0; i < mvs.length; i++) {
-      const r = reviewMoveAtPly(mvs, i, startFen);
+      const r = reviewMoveAtPly(mvs, i, startFen, { depth: 12, level });
       if (r) reviews[i] = r;
     }
     const wName = headers.White?.trim();
@@ -520,6 +797,7 @@ export function PlayView({
       setTabs((prev) => [...prev, newTab]);
       setActiveId(id);
     } else {
+      cancelTabTimer(tab.id);
       updateTab(tab.id, (t) => ({
         ...clearTransient(t),
         label: label.slice(0, 22),
@@ -545,6 +823,10 @@ export function PlayView({
     ? `Checkmate · ${chess.turn() === 'w' ? 'Black' : 'White'} wins`
     : chess.isDraw()
     ? 'Draw'
+    : isThinking
+    ? 'Opponent thinking…'
+    : isViewingHistoryInPlay
+    ? `Viewing move ${tab.cursor}/${tab.moves.length}`
     : tab.mode === 'play'
     ? chess.turn() === tab.humanColor
       ? 'Your turn'
@@ -616,11 +898,7 @@ export function PlayView({
       {/* 2. Pinned vertical eval bar + chessboard */}
       <div className="shrink-0 flex justify-center px-3 py-1.5">
         <div className="flex items-stretch gap-2 w-full max-w-[322px]">
-          <VerticalEvalBar
-            winPctWhite={winPct}
-            evalText={evalText}
-            flipped={tab.flipped}
-          />
+          <VerticalEvalBar winPctWhite={winPct} evalText={evalText} flipped={tab.flipped} />
           <div className="flex-1 min-w-0">
             <ChessBoard
               fen={chess.fen()}
@@ -640,47 +918,64 @@ export function PlayView({
 
       {/* 3. Status + balanced single-row transport bar */}
       <div className="shrink-0 bg-[var(--surface)] border-y border-[var(--border)] relative">
-        <div className="flex items-center justify-between px-3 py-1 text-[12px]">
-          <span className="text-[var(--text-2)] truncate">{statusText}</span>
+        <div className="flex items-center justify-between px-3 py-1 text-[12px] gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="text-[var(--text-2)] truncate">{statusText}</span>
+            {isViewingHistoryInPlay && (
+              <button
+                type="button"
+                onClick={() =>
+                  updateTab(tab.id, (t) => ({ ...clearTransient(t), cursor: t.moves.length }))
+                }
+                className="text-[11px] font-semibold text-[var(--accent-blue)] px-1.5 py-0.5 rounded bg-[var(--surface-el)] cursor-pointer shrink-0"
+              >
+                Live
+              </button>
+            )}
+          </div>
           <button
             type="button"
             onClick={onCycleLevel}
-            className="text-[var(--accent)] font-medium px-2 py-0.5 rounded hover:bg-[var(--surface-el)] cursor-pointer whitespace-nowrap"
+            className="text-[var(--accent)] font-medium px-2 py-0.5 rounded hover:bg-[var(--surface-el)] cursor-pointer whitespace-nowrap shrink-0"
           >
             {levelNames[level]}
           </button>
         </div>
         <div className="flex items-center justify-between px-1 h-[40px]">
-          <TransportIcon aria="First move" onClick={() => updateTab(tab.id, (t) => ({ ...clearTransient(t), cursor: 0 }))}>
+          <TransportIcon
+            aria="First move"
+            onClick={() => updateTab(tab.id, (t) => ({ ...clearTransient(t), cursor: 0 }))}
+          >
             <ChevronsLeft className="w-4 h-4" />
           </TransportIcon>
           <TransportIcon
             aria="Previous move"
-            onClick={() => updateTab(tab.id, (t) => ({ ...clearTransient(t), cursor: Math.max(0, t.cursor - 1) }))}
+            onClick={() =>
+              updateTab(tab.id, (t) => ({ ...clearTransient(t), cursor: Math.max(0, t.cursor - 1) }))
+            }
           >
             <ChevronLeft className="w-5 h-5" />
           </TransportIcon>
           <TransportIcon
             aria="Next move"
-            onClick={() => updateTab(tab.id, (t) => ({ ...clearTransient(t), cursor: Math.min(t.moves.length, t.cursor + 1) }))}
+            onClick={() =>
+              updateTab(tab.id, (t) => ({
+                ...clearTransient(t),
+                cursor: Math.min(t.moves.length, t.cursor + 1),
+              }))
+            }
           >
             <ChevronRight className="w-5 h-5" />
           </TransportIcon>
           <TransportIcon
             aria="Last move"
-            onClick={() => updateTab(tab.id, (t) => ({ ...clearTransient(t), cursor: t.moves.length }))}
+            onClick={() =>
+              updateTab(tab.id, (t) => ({ ...clearTransient(t), cursor: t.moves.length }))
+            }
           >
             <ChevronsRight className="w-4 h-4" />
           </TransportIcon>
-          <TransportIcon
-            aria="Undo"
-            onClick={() =>
-              updateTab(tab.id, (t) => {
-                const len = Math.max(0, t.moves.length - 1);
-                return { ...clearTransient(t), moves: t.moves.slice(0, len), cursor: len };
-              })
-            }
-          >
+          <TransportIcon aria="Undo" onClick={handleUndo}>
             <Undo2 className="w-4 h-4" />
           </TransportIcon>
           <TransportIcon
@@ -710,6 +1005,7 @@ export function PlayView({
             <div className="my-1 border-t border-[var(--border)]" />
             <MenuBtn onClick={() => addTab('opera')}>Load Opera Game (1858)</MenuBtn>
             <MenuBtn onClick={() => addTab('immortal')}>Load Immortal Game (1851)</MenuBtn>
+            <div className="my-1 border-t border-[var(--border)]" />
             <MenuBtn
               onClick={() => {
                 setMenuOpen(false);
@@ -746,6 +1042,9 @@ export function PlayView({
             >
               Load FEN in new tab…
             </MenuBtn>
+            <div className="my-1 border-t border-[var(--border)]" />
+            <MenuBtn onClick={handleCopyPgn}>Copy PGN</MenuBtn>
+            <MenuBtn onClick={handleCopyFen}>Copy FEN</MenuBtn>
           </div>
         )}
       </div>
@@ -768,14 +1067,16 @@ export function PlayView({
       <div className="flex-1 min-h-0 flex flex-col">
         {tab.panelTab === 'coach' && (
           <div className="flex-1 overflow-y-auto px-3 pb-3 space-y-2.5">
-            <div className="flex items-center gap-2 overflow-x-auto pb-0.5">
+            <div className="flex items-center gap-2 overflow-x-auto pb-0.5 no-scrollbar">
               <CompactActionButton label="Review game" primary onClick={runReviewAll} />
               <CompactActionButton label="Hint" onClick={handleHint} />
               <CompactActionButton label="Threats" onClick={handleThreats} />
               <CompactActionButton
                 label="Ask move"
                 onClick={() =>
-                  submitAsk(lastMove ? `Why was ${lastMove.san} good or bad?` : 'What should I play here?')
+                  submitAsk(
+                    lastMove ? `Why was ${lastMove.san} good or bad?` : 'What should I play here?',
+                  )
                 }
               />
             </div>
@@ -802,7 +1103,10 @@ export function PlayView({
                       {activeReview.label}
                       {activeReview.symbol}
                     </span>
-                    <span className="text-[13px] font-semibold" style={{ color: activeReview.color }}>
+                    <span
+                      className="text-[13px] font-semibold"
+                      style={{ color: activeReview.color }}
+                    >
                       · {activeReview.cls}
                     </span>
                   </div>
@@ -827,7 +1131,9 @@ export function PlayView({
                   <div className="flex items-center gap-2 pt-1">
                     <CompactActionButton
                       label="Ask why"
-                      onClick={() => submitAsk(`Why was ${activeReview.san} ${activeReview.cls.toLowerCase()}?`)}
+                      onClick={() =>
+                        submitAsk(`Why was ${activeReview.san} ${activeReview.cls.toLowerCase()}?`)
+                      }
                     />
                     {activeReview.lesson && (
                       <CompactActionButton
@@ -842,20 +1148,97 @@ export function PlayView({
                       onClick={() => setShowDetails((d) => !d)}
                       className="w-full flex items-center justify-between text-[12px] font-semibold text-[var(--text-2)] py-1 cursor-pointer"
                     >
-                      <span>{showDetails ? 'Hide details & alternatives' : 'Details, alternatives & terms'}</span>
-                      {showDetails ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                      <span>
+                        {showDetails
+                          ? 'Hide details & alternatives'
+                          : 'Details, alternatives & terms'}
+                      </span>
+                      {showDetails ? (
+                        <ChevronUp className="w-4 h-4" />
+                      ) : (
+                        <ChevronDown className="w-4 h-4" />
+                      )}
                     </button>
                     {showDetails && (
-                      <div className="text-[12px] text-[var(--text-2)] space-y-1 pt-1 font-mono tabular-nums">
-                        <div>
-                          Before: {activeReview.evalBefore} · After: {activeReview.evalAfter}
-                          {activeReview.dropPct >= 1 ? ` (${Math.round(activeReview.dropPct)}% drop)` : ''}
+                      <div className="text-[12px] text-[var(--text-2)] space-y-2 pt-1">
+                        <div className="font-mono tabular-nums space-y-0.5">
+                          <div>
+                            Before: {activeReview.evalBefore} · After: {activeReview.evalAfter}
+                            {activeReview.dropPct >= 1
+                              ? ` (${Math.round(activeReview.dropPct)}% drop)`
+                              : ''}
+                          </div>
+                          <div>Best engine choice: {activeReview.bestSan}</div>
                         </div>
-                        <div>Best engine choice: {activeReview.bestSan}</div>
+
+                        {activeReview.alternatives.length > 0 && (
+                          <div className="space-y-1">
+                            <div className="text-[11px] font-semibold text-[var(--text-3)]">
+                              Candidate alternatives (tap to preview)
+                            </div>
+                            <div className="space-y-1">
+                              {activeReview.alternatives.map((alt) => (
+                                <button
+                                  key={alt.san}
+                                  type="button"
+                                  onClick={() =>
+                                    setPreviewArrow((prev) =>
+                                      prev && prev.from === alt.from && prev.to === alt.to
+                                        ? null
+                                        : { from: alt.from, to: alt.to, color: palette.accentBlue },
+                                    )
+                                  }
+                                  className="w-full text-left rounded-[8px] border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 hover:bg-[var(--surface-el)] cursor-pointer"
+                                >
+                                  <div className="flex items-center justify-between">
+                                    <span className="font-mono font-semibold text-[var(--text-1)]">
+                                      {alt.san}
+                                    </span>
+                                    <span className="font-mono text-[11px] text-[var(--accent-blue)]">
+                                      {alt.evalText}
+                                    </span>
+                                  </div>
+                                  <div className="text-[11px] text-[var(--text-2)] truncate">
+                                    {alt.reason}
+                                  </div>
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        {explainTerms && activeReview.terms.length > 0 && (
+                          <div className="space-y-1">
+                            <div className="text-[11px] font-semibold text-[var(--text-3)]">
+                              Chess terms
+                            </div>
+                            {activeReview.terms.map((t) => (
+                              <div
+                                key={t.term}
+                                className="rounded-[8px] bg-[var(--surface)] border border-[var(--border)] px-2.5 py-1.5"
+                              >
+                                <span className="font-semibold text-[var(--text-1)]">
+                                  {t.term}:{' '}
+                                </span>
+                                <span className="text-[var(--text-2)]">{t.explain}</span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
                 </>
+              ) : lastMove && !liveCoaching ? (
+                <div className="space-y-2">
+                  <div className="text-[14px] font-semibold text-[var(--text-1)]">
+                    Move played: {lastMove.san}
+                  </div>
+                  <p className="text-[13px] text-[var(--text-2)] leading-relaxed">
+                    Live coaching is paused in Settings. Review this move anytime or review the full game.
+                  </p>
+                  <CompactActionButton label="Review this move" primary onClick={runReviewMove} />
+                </div>
               ) : (
                 <div className="space-y-1">
                   <div className="text-[14px] font-semibold text-[var(--text-1)]">
@@ -878,7 +1261,9 @@ export function PlayView({
                 cursor={tab.cursor}
                 palette={palette}
                 dots={Object.values(tab.reviews).map((r) => ({ ply: r.ply, color: r.color }))}
-                onPickPly={(ply) => updateTab(tab.id, (t) => ({ ...clearTransient(t), cursor: ply }))}
+                onPickPly={(ply) =>
+                  updateTab(tab.id, (t) => ({ ...clearTransient(t), cursor: ply }))
+                }
               />
             )}
             {Object.keys(tab.reviews).length > 0 && (
@@ -918,14 +1303,20 @@ export function PlayView({
                       active={row.w != null && tab.cursor === row.w.ply + 1}
                       color={row.w ? tab.reviews[row.w.ply]?.color : undefined}
                       cls={row.w ? tab.reviews[row.w.ply]?.cls : undefined}
-                      onClick={() => row.w && updateTab(tab.id, (t) => ({ ...clearTransient(t), cursor: row.w!.ply + 1 }))}
+                      onClick={() =>
+                        row.w &&
+                        updateTab(tab.id, (t) => ({ ...clearTransient(t), cursor: row.w!.ply + 1 }))
+                      }
                     />
                     <MoveCell
                       label={row.b ? `${row.b.mv.san}${tab.reviews[row.b.ply]?.symbol ?? ''}` : ''}
                       active={row.b != null && tab.cursor === row.b.ply + 1}
                       color={row.b ? tab.reviews[row.b.ply]?.color : undefined}
                       cls={row.b ? tab.reviews[row.b.ply]?.cls : undefined}
-                      onClick={() => row.b && updateTab(tab.id, (t) => ({ ...clearTransient(t), cursor: row.b!.ply + 1 }))}
+                      onClick={() =>
+                        row.b &&
+                        updateTab(tab.id, (t) => ({ ...clearTransient(t), cursor: row.b!.ply + 1 }))
+                      }
                     />
                   </div>
                 ))}
@@ -936,17 +1327,23 @@ export function PlayView({
 
         {tab.panelTab === 'ask' && (
           <div className="flex-1 min-h-0 flex flex-col">
-            <div className="shrink-0 flex items-center gap-1.5 overflow-x-auto px-3 pb-2">
-              {['Best move here?', 'Opponent threats?', 'Why was last move bad?', "What's the plan?", 'What is a fork?'].map(
-                (prompt) => (
-                  <CompactActionButton key={prompt} label={prompt} onClick={() => submitAsk(prompt)} />
-                ),
-              )}
+            <div className="shrink-0 flex items-center gap-1.5 overflow-x-auto px-3 pb-2 no-scrollbar">
+              {[
+                'Best move here?',
+                'Opponent threats?',
+                'Who is better?',
+                'Why was last move bad?',
+                "What's the plan?",
+                'Any pins?',
+                'What is a fork?',
+              ].map((prompt) => (
+                <CompactActionButton key={prompt} label={prompt} onClick={() => submitAsk(prompt)} />
+              ))}
             </div>
             <div className="flex-1 overflow-y-auto px-3 pb-2 space-y-2">
               {tab.askHistory.length === 0 ? (
                 <p className="text-[13px] text-[var(--text-2)] leading-relaxed">
-                  Ask directly about the board above — candidate moves, threats, openings, or chess concepts.
+                  Ask directly about the board above — candidate moves, threats, openings, pins, forks, or chess concepts.
                 </p>
               ) : (
                 tab.askHistory.map((item, i) => (
@@ -989,6 +1386,7 @@ export function PlayView({
                   </div>
                 ))
               )}
+              <div ref={askEndRef} />
             </div>
             <form
               onSubmit={(e) => {
@@ -1034,7 +1432,7 @@ export function PlayView({
           onClick={() => setNewTabOpen(false)}
         >
           <div
-            className="w-full max-w-[330px] rounded-[14px] bg-[var(--surface-el)] border border-[var(--border)] p-4 space-y-2.5"
+            className="w-full max-w-[330px] max-h-[90%] overflow-y-auto rounded-[14px] bg-[var(--surface-el)] border border-[var(--border)] p-4 space-y-2"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="text-[16px] font-semibold text-[var(--text-1)]">Open new game tab</div>
@@ -1061,6 +1459,15 @@ export function PlayView({
                 setNewTabOpen(false);
                 setPgnNewTab(true);
                 setShowPgnModal(true);
+              }}
+            />
+            <StackedChoiceRow
+              title="Load FEN in new tab"
+              subtitle="Analyze a specific position"
+              onClick={() => {
+                setNewTabOpen(false);
+                setFenNewTab(true);
+                setShowFenModal(true);
               }}
             />
             <StackedChoiceRow
@@ -1188,6 +1595,15 @@ export function PlayView({
   );
 }
 
+const SUMMARY_CLASSES: MoveClass[] = [
+  'Brilliant',
+  'Great',
+  'Best',
+  'Inaccuracy',
+  'Mistake',
+  'Blunder',
+];
+
 function SummaryBody({
   tab,
   onJump,
@@ -1211,11 +1627,25 @@ function SummaryBody({
   }
 
   const countBySide = (color: 'w' | 'b') => {
-    const items = list.filter((r) => (r.ply % 2 === 0 ? 'w' : 'b') === color);
-    const bad = items.filter((r) => r.cls === 'Inaccuracy' || r.cls === 'Mistake' || r.cls === 'Blunder');
+    const items = list.filter((r) => r.mover === color);
+    const bad = items.filter(
+      (r) => r.cls === 'Inaccuracy' || r.cls === 'Mistake' || r.cls === 'Blunder',
+    );
+    const counts: Record<MoveClass, number> = {
+      Brilliant: 0,
+      Great: 0,
+      Best: 0,
+      Excellent: 0,
+      Good: 0,
+      Book: 0,
+      Inaccuracy: 0,
+      Mistake: 0,
+      Blunder: 0,
+    };
+    for (const r of items) counts[r.cls] += 1;
     const avgDrop = items.length ? items.reduce((s, r) => s + r.dropPct, 0) / items.length : 0;
     const acc = Math.max(0, Math.min(100, 100 - avgDrop * 2.2));
-    return { items, bad, acc };
+    return { items, bad, counts, acc };
   };
 
   const w = countBySide('w');
@@ -1223,7 +1653,16 @@ function SummaryBody({
 
   return (
     <div className="flex-1 overflow-y-auto px-3 pb-3 space-y-3">
-      <div className="text-[15px] font-semibold text-[var(--text-1)]">{tab.label}</div>
+      <div className="flex items-center justify-between">
+        <div className="text-[15px] font-semibold text-[var(--text-1)] truncate">{tab.label}</div>
+        <button
+          type="button"
+          onClick={onRunReview}
+          className="text-[11px] font-semibold text-[var(--accent)] cursor-pointer shrink-0"
+        >
+          Re-analyse
+        </button>
+      </div>
       {[
         { label: 'White', data: w },
         { label: 'Black', data: b },
@@ -1235,8 +1674,24 @@ function SummaryBody({
               {data.acc.toFixed(1)}% · {data.items.length} moves
             </span>
           </div>
+          {data.items.length > 0 && (
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {SUMMARY_CLASSES.filter((cls) => data.counts[cls] > 0).map((cls) => (
+                <span
+                  key={cls}
+                  className="text-[10px] font-semibold px-1.5 py-0.5 rounded-[5px] font-mono tabular-nums"
+                  style={{
+                    color: MOVE_CLASS_COLORS[cls],
+                    backgroundColor: `${MOVE_CLASS_COLORS[cls]}1E`,
+                  }}
+                >
+                  {cls} {data.counts[cls]}
+                </span>
+              ))}
+            </div>
+          )}
           {data.bad.length > 0 && (
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
               {data.bad.map((m) => (
                 <button
                   key={m.ply}

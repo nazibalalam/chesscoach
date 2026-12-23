@@ -22,7 +22,7 @@ export function LearnView({
   onOpenLesson: (id: string) => void;
   onCloseLesson: () => void;
   onCompleteLesson: (id: string) => void;
-  onStartPractice: (theme: string) => void;
+  onStartPractice: (theme: string, count?: number, fromLessonId?: string) => void;
   onStartQuiz: (kind: string) => void;
 }) {
   const activeLesson = activeLessonId
@@ -39,7 +39,7 @@ export function LearnView({
           onCompleteLesson(activeLesson.id);
           onCloseLesson();
         }}
-        onStartPractice={onStartPractice}
+        onStartPractice={(theme, count) => onStartPractice(theme, count, activeLesson.id)}
         onStartQuiz={onStartQuiz}
       />
     );
@@ -115,7 +115,7 @@ function LessonReader({
   palette: CoachPalette;
   onBack: () => void;
   onFinish: () => void;
-  onStartPractice: (theme: string) => void;
+  onStartPractice: (theme: string, count?: number) => void;
   onStartQuiz: (kind: string) => void;
 }) {
   const [pageIdx, setPageIdx] = useState(0);
@@ -249,7 +249,7 @@ function LessonReader({
           <CompactActionButton
             label={`Start ${page.count || 5} practice puzzles`}
             primary
-            onClick={() => onStartPractice(page.theme || 'any')}
+            onClick={() => onStartPractice(page.theme || 'any', page.count || 5)}
           />
         )}
         {page.kind === 'quiz' && (

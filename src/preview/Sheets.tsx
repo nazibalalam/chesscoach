@@ -11,6 +11,8 @@ import {
 import { MiniBoardPreview } from './ChessBoard';
 import { CompactActionButton, StackedChoiceRow } from './components';
 
+import { ALL_LESSONS } from '../data/lessonsData';
+
 export interface PreviewProgress {
   puzzleRating: number;
   streak: number;
@@ -20,6 +22,8 @@ export interface PreviewProgress {
   completedLessons: string[];
   lessonsTotal: number;
   accuracyHistory: number[];
+  quizzesTaken?: number;
+  quizBestPct?: number;
 }
 
 export function ProgressSheet({
@@ -41,6 +45,14 @@ export function ProgressSheet({
     y: h - (Math.max(0, Math.min(100, a)) / 100) * h,
   }));
   const d = pts.map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+
+  const doneSet = new Set(progress.completedLessons);
+  const nextLesson = ALL_LESSONS.find((l) => !doneSet.has(l.id)) ?? ALL_LESSONS[0];
+  const avgAcc = hist.length
+    ? Math.round(hist.reduce((sum, val) => sum + val, 0) / hist.length)
+    : null;
+  const quizzesTaken = progress.quizzesTaken ?? 0;
+  const quizBest = progress.quizBestPct ?? 0;
 
   return (
     <div className="absolute inset-0 z-40 flex flex-col justify-end bg-black/55" onClick={onClose}>
@@ -70,6 +82,8 @@ export function ProgressSheet({
               { label: 'Best streak', value: `${progress.bestStreak}` },
               { label: 'Lessons done', value: `${progress.completedLessons.length}/${progress.lessonsTotal}` },
               { label: 'Puzzles solved', value: `${progress.puzzlesSolved}/${progress.puzzlesTotal}` },
+              { label: 'Quizzes taken', value: `${quizzesTaken}` },
+              { label: 'Best quiz score', value: quizzesTaken > 0 ? `${quizBest}%` : '—' },
             ].map((s) => (
               <div
                 key={s.label}
@@ -85,8 +99,15 @@ export function ProgressSheet({
 
           {hist.length >= 2 && (
             <div className="space-y-1.5">
-              <div className="text-[12px] font-semibold text-[var(--text-2)]">
-                Accuracy trend (your own games)
+              <div className="flex items-center justify-between text-[12px]">
+                <span className="font-semibold text-[var(--text-2)]">
+                  Accuracy trend (your own games)
+                </span>
+                {avgAcc != null && (
+                  <span className="font-mono tabular-nums text-[var(--accent)]">
+                    Avg {avgAcc}%
+                  </span>
+                )}
               </div>
               <div className="rounded-[10px] bg-[var(--surface-el)] border border-[var(--border)] px-3 py-2.5">
                 <svg viewBox={`0 0 ${w} ${h}`} className="w-full h-[64px]">
@@ -105,28 +126,40 @@ export function ProgressSheet({
               Recommended next steps
             </div>
             <StackedChoiceRow
-              title="Practice hanging piece tactics"
-              subtitle="Spot undefended pieces before moving"
+              title={
+                doneSet.size >= ALL_LESSONS.length
+                  ? `Review: ${nextLesson.title}`
+                  : `Next lesson: ${nextLesson.title}`
+              }
+              subtitle={nextLesson.blurb}
               highlighted
               onClick={() => {
                 onClose();
-                onAction('puzzles', 'hangingPiece');
+                onAction('lesson', nextLesson.id);
               }}
             />
             <StackedChoiceRow
-              title="Review opening principles"
-              subtitle="Control the center, develop pieces, castle early"
+              title={
+                progress.puzzleRating < 1250
+                  ? 'Practice hanging piece tactics'
+                  : 'Practice fork & pin tactics'
+              }
+              subtitle={
+                progress.puzzleRating < 1250
+                  ? 'Spot undefended pieces before moving'
+                  : 'Sharpen double attacks and tactical patterns'
+              }
               onClick={() => {
                 onClose();
-                onAction('lesson', 'b5-opening');
+                onAction('puzzles', progress.puzzleRating < 1250 ? 'hangingPiece' : 'fork');
               }}
             />
             <StackedChoiceRow
-              title="Take a mixed concepts quiz"
-              subtitle="6 quick questions across tactics & fundamentals"
+              title={quizzesTaken === 0 ? 'Take your first concepts quiz' : 'Take a mixed quiz'}
+              subtitle="6 quick questions weighted to your level"
               onClick={() => {
                 onClose();
-                onAction('quiz', 'mixed');
+                onAction('quiz', quizzesTaken === 0 ? 'concepts' : 'mixed');
               }}
             />
           </div>
@@ -141,12 +174,16 @@ export function SettingsSheet({
   onUpdate,
   onClose,
   onOpenLicenses,
+  onResetProgress,
 }: {
   settings: PreviewSettings;
   onUpdate: (patch: Partial<PreviewSettings>) => void;
   onClose: () => void;
   onOpenLicenses: () => void;
+  onResetProgress?: () => void;
 }) {
+  const [confirmReset, setConfirmReset] = React.useState(false);
+
   return (
     <div className="absolute inset-0 z-40 flex flex-col justify-end bg-black/55" onClick={onClose}>
       <div
@@ -156,7 +193,7 @@ export function SettingsSheet({
         <div className="flex items-center justify-between px-4 py-3 border-b border-[var(--border)] shrink-0">
           <div>
             <div className="text-[17px] font-semibold text-[var(--text-1)]">Settings</div>
-            <div className="text-[11px] text-[var(--text-3)]">Live theme & board preview</div>
+            <div className="text-[11px] text-[var(--text-3)]">Appearance, engine &amp; coaching</div>
           </div>
           <button
             type="button"
@@ -316,6 +353,25 @@ export function SettingsSheet({
 
           {/* Stacked footer controls */}
           <div className="border-t border-[var(--border)] pt-3 space-y-2">
+            {onResetProgress && (
+              <StackedChoiceRow
+                title={confirmReset ? 'Tap again to reset progress' : 'Reset learning progress'}
+                subtitle={
+                  confirmReset
+                    ? 'Clears puzzle rating, streak, lessons, quizzes & trend'
+                    : 'Start fresh with clean stats'
+                }
+                onClick={() => {
+                  if (!confirmReset) {
+                    setConfirmReset(true);
+                  } else {
+                    setConfirmReset(false);
+                    onResetProgress();
+                    onClose();
+                  }
+                }}
+              />
+            )}
             <StackedChoiceRow
               title="Open-source licenses (GPLv3)"
               subtitle="Stockfish & ChessCoach 2.0 attribution"
