@@ -4,20 +4,20 @@ A chess coach that **teaches** instead of just printing engine numbers. It uses 
 rules engine for explanations, and every claim it makes (a piece "hangs", a move "sacrifices", a threat exists) is
 verified by static exchange evaluation or by replaying the engine's line - nothing is guessed.
 
-* `chesscoach-gui` - Qt6 app: Play & Review, Learn, Train, Quiz, Ask the Coach, Progress
-* `chesscoach` - terminal version of the same coach (`analyze`, `play`, `pos`, `ask`, `puzzle`, `lessons`, `progress`)
+* `android/` - Native Kotlin + Jetpack Compose Android app wrapping the shared C++17 core (`*.hpp`) via CMake/NDK/JNI and bundled `libstockfish.so`
+* `*.hpp` (repo root) - Shared C++17 chess rules, tactics, opening book, coaching explanations, lessons, puzzles, quizzes, and session engine
 
-## Build (Arch Linux)
+The desktop Qt6 GUI, CLI, and separate React web preview (`src/`) have been removed. `android/` remains a separate Gradle subproject referencing the root C++17 headers directly so Android builds and shared core tests stay cleanly isolated.
+
+## Build & Verify
+
+See [`android/README.md`](android/README.md) for Android Studio, local NDK/Stockfish build instructions, and GitHub Actions APK builds (`.github/workflows/build-android.yml`).
+
+To run the shared C++17 core test suite without an Android SDK:
 
 ```sh
-sudo pacman -S gcc make qt6-base pkgconf
-git clone https://github.com/official-stockfish/Stockfish && cd Stockfish/src && make -j profile-build ARCH=x86-64-modern && cd ../..
-make                      # builds chesscoach-gui and chesscoach
-make test                 # rules/perft, content, parser and engine-backed accuracy tests
-sudo make install
+make test                 # rules/perft, content, parser, session (+ review tests if Stockfish is installed)
 ```
-Tell the coach where Stockfish is with `--engine /path/to/stockfish`, `$STOCKFISH`, or Engine -> Settings in the GUI
-(it also finds `stockfish` in `$PATH` and `~/Stockfish/src/stockfish`). No Qt `moc` step is needed.
 
 ## Move classifications
 
@@ -48,26 +48,16 @@ Computed from the drop in your win probability against the engine's best line (s
 * **Train**: 186 puzzles *mined and verified with Stockfish* (unique solutions), adaptive rating, 3-level hints, solution explanations. **My mistakes** turns the errors from your reviewed game into puzzles.
 * **Quiz**: concept questions and questions generated from positions (best move, which tactic, free piece, material count).
 * **Ask the Coach**: ask in plain English - *Why was my last move bad? What should I play? What is my opponent threatening? Is Nf3 good? What's the plan? Who is better? What is a fork? Teach me about pins. What should I work on?* Answers come from the actual position, the engine and your history.
-* **Progress**: accuracy trend, puzzle rating, recurring weaknesses (from *your own* games only) and a personalised training plan with one-click links to the matching lessons and puzzles. Stored in `~/.local/share/chesscoach/progress.txt`.
+* **Progress**: accuracy trend, puzzle rating, recurring weaknesses (from *your own* games only) and a personalised training plan with one-click links to the matching lessons and puzzles. Stored in app storage on Android (with JSON export/backup).
 
 When you open a PGN, the app asks which side you played; games you only analyse are never counted as your weaknesses.
-
-## CLI examples
-
-```sh
-chesscoach analyze mygame.pgn --side white --level beginner --out annotated.pgn
-chesscoach ask "what is my opponent threatening" --fen "r1bqkbnr/pppp1ppp/2n5/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR b KQkq - 3 3"
-chesscoach puzzle fork
-chesscoach lessons b8-forks
-chesscoach progress
-```
 
 ## Files
 
 `board.hpp` rules, SAN/PGN, SEE - `uci.hpp` engine - `tactics.hpp` threats, motifs, sacrifice detection - `book.hpp` openings -
 `knowledge.hpp` glossary & themes - `coach.hpp` classification & explanations - `puzzles*.hpp`, `quiz.hpp`, `lessons.hpp`,
-`progress.hpp`, `ask.hpp` teaching content - `widgets.hpp`, `learn_tabs.hpp`, `gui.cpp` the Qt app - `main.cpp` the CLI -
-`tools/` puzzle mining and verification - `tests/` test suite.
+`progress.hpp`, `ask.hpp`, `report.hpp`, `session.hpp` teaching content & session logic - `android/` native Android app & JNI bridge -
+`tools/` puzzle mining and verification - `tests/` core C++ test suite.
 
 ## Honest limits
 

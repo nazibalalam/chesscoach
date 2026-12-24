@@ -2,11 +2,14 @@ package com.chesscoach.app.ui.components
 
 import android.graphics.Paint
 import android.graphics.Typeface
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.VectorConverter
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,10 +25,18 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -107,6 +118,7 @@ private fun pieceDrawableRes(c: Char): Int = when (c) {
 /**
  * Interactive Compose Canvas chessboard rendered with bundled open-source cburnett
  * VectorDrawable textures (100% offline, infinitely crisp at any phone DPI).
+ * Uses one unified pointer gesture handler for tap and drag (Task 6).
  */
 @Composable
 fun ChessBoardCanvas(
@@ -118,13 +130,20 @@ fun ChessBoardCanvas(
     selectedSq: Int = -1,
     legalTargets: Set<Int> = emptySet(),
     hintSq: Int = -1,
+    inCheckSq: Int = -1,
     marks: Set<Int> = emptySet(),
     arrows: List<ArrowDto> = emptyList(),
     badgeSq: Int = -1,
     badgeText: String = "",
     badgeColor: String = "",
+    pendingMove: Pair<Int, Int>? = null,     // Task 20 confirm-move visual overlay
+    pendingPromoChar: Char? = null,
+    wrongMoveFlashSq: Int = -1,
     onSquareTap: (Int) -> Unit = {},
     onDragMove: (from: Int, to: Int) -> Unit = { _, _ -> },
+    canStartDrag: (sq: Int) -> Boolean = { true },
+    onIllegalAttempt: (from: Int, to: Int) -> Unit = { _, _ -> },
+    isMoveAllowed: ((from: Int, to: Int) -> Boolean)? = null,
     modifier: Modifier = Modifier,
 ) {
     val boardLight = CoachColors.BoardLight
@@ -134,7 +153,11 @@ fun ChessBoardCanvas(
     val boardSelect = CoachColors.BoardSelect
     val boardHint = CoachColors.BoardHint
     val warningColor = CoachColors.Warning
+    val dangerColor = CoachColors.Danger
     val accentColor = CoachColors.Accent
+
+    val haptics = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
 
     // Bundled open-source cburnett vector painters
     val pWP = painterResource(R.drawable.piece_wp)
@@ -156,8 +179,50 @@ fun ChessBoardCanvas(
         else -> null
     }
 
-    var draggingFrom by remember { mutableStateOf(-1) }
+    var draggingFrom by remember { mutableIntStateOf(-1) }
     var dragOffset by remember { mutableStateOf(Offset.Zero) }
+
+    // Illegal slide-back animation state
+    var snapBackFrom by remember { mutableIntStateOf(-1) }
+    var snapBackPiece by remember { mutableStateOf('.') }
+    val snapBackPos = remember { Animatable(Offset.Zero, Offset.VectorConverter) }
+
+    // Red flash state for illegal move feedback (300 ms)
+    var flashSq by remember { mutableIntStateOf(-1) }
+    var flashToken by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(flashToken) {
+        if (flashSq >= 0) {
+            delay(300)
+            flashSq = -1
+        }
+    }
+
+    // Cancel any active drag immediately if board changes underneath the user
+    LaunchedEffect(board) {
+        draggingFrom = -1
+    }
+
+    // Trigger external illegal/wrong flash if requested
+    LaunchedEffect(wrongMoveFlashSq) {
+        if (wrongMoveFlashSq >= 0) {
+            flashSq = wrongMoveFlashSq
+            flashToken++
+            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        }
+    }
+
+    // Compute displayed board (if pendingMove is active for Task 20 confirm-move)
+    val displayBoard = remember(board, pendingMove, pendingPromoChar) {
+        if (pendingMove == null || board.length != 64) board
+        else {
+            val (pf, pt) = pendingMove
+            if (pf in 0..63 && pt in 0..63 && pf != pt && board[pf] != '.') {
+                val uci = sqToUci(pf) + sqToUci(pt) + (pendingPromoChar?.lowercaseChar()?.toString() ?: "")
+                applyUciToBoard(board, uci)
+            } else board
+        }
+    }
 
     val coordPaint = remember {
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -191,43 +256,91 @@ fun ChessBoardCanvas(
         return Offset(col * cs, row * cs)
     }
 
+    fun triggerIllegalFeedback(from: Int, to: Int, startPos: Offset?, boardPx: Float) {
+        flashSq = to
+        flashToken++
+        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        onIllegalAttempt(from, to)
+        if (startPos != null && from in 0..63 && from < displayBoard.length && displayBoard[from] != '.') {
+            val cs = boardPx / 8f
+            val tl = rectTopLeft(from, cs)
+            val dest = Offset(tl.x + cs / 2f, tl.y + cs / 2f)
+            snapBackFrom = from
+            snapBackPiece = displayBoard[from]
+            scope.launch {
+                snapBackPos.snapTo(startPos)
+                snapBackPos.animateTo(dest, animationSpec = tween(durationMillis = 150))
+                snapBackFrom = -1
+            }
+        }
+    }
+
     Box(
         modifier = modifier
             .aspectRatio(1f)
-            .pointerInput(interactive, flipped, board) {
+            .pointerInput(interactive, flipped, displayBoard, isMoveAllowed, canStartDrag, selectedSq) {
                 if (!interactive) return@pointerInput
-                detectTapGestures { offset ->
-                    val sq = sqAt(offset, min(size.width, size.height).toFloat())
-                    if (sq >= 0) onSquareTap(sq)
-                }
-            }
-            .pointerInput(interactive, flipped, board) {
-                if (!interactive) return@pointerInput
-                detectDragGestures(
-                    onDragStart = { start ->
-                        val sq = sqAt(start, min(size.width, size.height).toFloat())
-                        if (sq in 0..63 && sq < board.length && board[sq] != '.') {
-                            draggingFrom = sq
-                            dragOffset = start
-                            onSquareTap(sq)
-                        }
-                    },
-                    onDrag = { change, _ ->
-                        if (draggingFrom >= 0) {
+                val touchSlop = viewConfiguration.touchSlop
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val boardPx = min(size.width, size.height).toFloat()
+                    val startSq = sqAt(down.position, boardPx)
+                    if (startSq !in 0..63) return@awaitEachGesture
+
+                    val hasPiece = startSq < displayBoard.length && displayBoard[startSq] != '.'
+                    var isDragging = false
+                    var curPos = down.position
+
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) {
                             change.consume()
-                            dragOffset = change.position
+                            break
                         }
-                    },
-                    onDragEnd = {
-                        if (draggingFrom >= 0) {
-                            val to = sqAt(dragOffset, min(size.width, size.height).toFloat())
-                            val from = draggingFrom
-                            draggingFrom = -1
-                            if (to >= 0 && to != from) onDragMove(from, to)
+                        curPos = change.position
+                        if (!isDragging && hasPiece && canStartDrag(startSq)) {
+                            val dist = (curPos - down.position).getDistance()
+                            if (dist > touchSlop) {
+                                isDragging = true
+                                draggingFrom = startSq
+                                dragOffset = curPos
+                                onSquareTap(startSq)
+                            }
                         }
-                    },
-                    onDragCancel = { draggingFrom = -1 }
-                )
+                        if (isDragging) {
+                            change.consume()
+                            dragOffset = curPos
+                        }
+                    }
+
+                    if (isDragging) {
+                        val from = draggingFrom
+                        val dropPos = curPos
+                        draggingFrom = -1
+                        val to = sqAt(dropPos, boardPx)
+                        if (from >= 0 && to >= 0 && to != from) {
+                            val allowed = isMoveAllowed?.invoke(from, to) ?: true
+                            if (allowed) {
+                                onDragMove(from, to)
+                            } else {
+                                triggerIllegalFeedback(from, to, dropPos, boardPx)
+                            }
+                        }
+                    } else {
+                        // Simple tap
+                        if (selectedSq in 0..63 && selectedSq != startSq && isMoveAllowed != null && !isMoveAllowed(selectedSq, startSq)) {
+                            val tappingOwn = hasPiece && canStartDrag(startSq)
+                            if (tappingOwn) {
+                                onSquareTap(startSq)
+                            } else {
+                                triggerIllegalFeedback(selectedSq, startSq, null, boardPx)
+                            }
+                        } else {
+                            onSquareTap(startSq)
+                        }
+                    }
+                }
             }
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
@@ -240,18 +353,35 @@ fun ChessBoardCanvas(
                     val isLight = ((file + rank) and 1) == 1
                     val tl = rectTopLeft(sq, cs)
                     val baseCol = if (isLight) boardLight else boardDark
+                    val isPendingSq = pendingMove != null && (sq == pendingMove.first || sq == pendingMove.second)
                     val sqCol = when {
+                        isPendingSq -> if (isLight) boardLastLight else boardLastDark
                         sq == lastFrom || sq == lastTo -> if (isLight) boardLastLight else boardLastDark
                         else -> baseCol
                     }
                     drawRect(color = sqCol, topLeft = tl, size = Size(cs, cs))
 
+                    if (sq == inCheckSq) {
+                        val c = Offset(tl.x + cs / 2f, tl.y + cs / 2f)
+                        drawRect(
+                            brush = Brush.radialGradient(
+                                colors = listOf(dangerColor.copy(alpha = 0.78f), dangerColor.copy(alpha = 0.0f)),
+                                center = c,
+                                radius = cs * 0.65f,
+                            ),
+                            topLeft = tl,
+                            size = Size(cs, cs),
+                        )
+                    }
                     if (sq == selectedSq) {
                         drawRect(color = boardSelect.copy(alpha = 0.42f), topLeft = tl, size = Size(cs, cs))
                     } else if (sq == hintSq) {
                         drawRect(color = boardHint.copy(alpha = 0.42f), topLeft = tl, size = Size(cs, cs))
                     } else if (sq in marks) {
                         drawRect(color = warningColor.copy(alpha = 0.36f), topLeft = tl, size = Size(cs, cs))
+                    }
+                    if (sq == flashSq) {
+                        drawRect(color = dangerColor.copy(alpha = 0.48f), topLeft = tl, size = Size(cs, cs))
                     }
                 }
             }
@@ -279,7 +409,7 @@ fun ChessBoardCanvas(
             for (sq in legalTargets) {
                 val tl = rectTopLeft(sq, cs)
                 val center = Offset(tl.x + cs / 2f, tl.y + cs / 2f)
-                val occupied = sq in board.indices && board[sq] != '.'
+                val occupied = sq in displayBoard.indices && displayBoard[sq] != '.'
                 if (occupied) {
                     drawCircle(
                         color = Color.Black.copy(alpha = 0.28f),
@@ -300,8 +430,8 @@ fun ChessBoardCanvas(
             val piecePad = cs * 0.04f
             val pieceSize = cs - piecePad * 2f
             for (sq in 0 until 64) {
-                if (sq == draggingFrom || sq >= board.length) continue
-                val pc = board[sq]
+                if (sq == draggingFrom || sq == snapBackFrom || sq >= displayBoard.length) continue
+                val pc = displayBoard[sq]
                 val painter = painterFor(pc) ?: continue
                 val tl = rectTopLeft(sq, cs)
                 translate(left = tl.x + piecePad, top = tl.y + piecePad) {
@@ -334,9 +464,20 @@ fun ChessBoardCanvas(
                 drawContext.canvas.nativeCanvas.drawText(badgeText, cx, cy - (bm.ascent + bm.descent) / 2f, badgeTextPaint)
             }
 
+            // Draw snapping-back piece (150ms illegal drag animation)
+            if (snapBackFrom in 0..63 && snapBackPiece != '.') {
+                val painter = painterFor(snapBackPiece)
+                if (painter != null) {
+                    val pos = snapBackPos.value
+                    translate(left = pos.x - pieceSize / 2f, top = pos.y - pieceSize / 2f) {
+                        with(painter) { draw(size = Size(pieceSize, pieceSize)) }
+                    }
+                }
+            }
+
             // Draw dragged piece slightly enlarged above pointer
-            if (draggingFrom in 0..63 && draggingFrom < board.length && board[draggingFrom] != '.') {
-                val painter = painterFor(board[draggingFrom])
+            if (draggingFrom in 0..63 && draggingFrom < displayBoard.length && displayBoard[draggingFrom] != '.') {
+                val painter = painterFor(displayBoard[draggingFrom])
                 if (painter != null) {
                     val dragSize = cs * 1.12f
                     translate(

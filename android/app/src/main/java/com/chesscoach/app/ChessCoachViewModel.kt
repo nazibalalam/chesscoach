@@ -1,16 +1,30 @@
 package com.chesscoach.app
 
 import android.app.Application
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.chesscoach.app.data.BackupManager
+import com.chesscoach.app.data.BackupResult
 import com.chesscoach.app.data.CoachSettings
+import com.chesscoach.app.data.DrillDeckState
+import com.chesscoach.app.data.DrillDeckStore
+import com.chesscoach.app.data.GameStore
+import com.chesscoach.app.data.MistakeDrillItem
+import com.chesscoach.app.data.OpeningDrillItem
+import com.chesscoach.app.data.SavedGameRecord
 import com.chesscoach.app.data.SettingsStore
+import com.chesscoach.app.data.ThreatDrillItem
 import com.chesscoach.app.nativebridge.AskAnswerDto
 import com.chesscoach.app.nativebridge.AskChatItem
 import com.chesscoach.app.nativebridge.BridgeParser
+import com.chesscoach.app.nativebridge.FocusInfo
+import com.chesscoach.app.nativebridge.FocusOutcome
 import com.chesscoach.app.nativebridge.GameSummaryDto
+import com.chesscoach.app.nativebridge.GuidedReviewItem
 import com.chesscoach.app.nativebridge.HintDto
 import com.chesscoach.app.nativebridge.LegalMoveDto
+import com.chesscoach.app.nativebridge.LegalMovesSeqDto
 import com.chesscoach.app.nativebridge.LessonDetailDto
 import com.chesscoach.app.nativebridge.LessonSummaryDto
 import com.chesscoach.app.nativebridge.NativeBridge
@@ -21,57 +35,78 @@ import com.chesscoach.app.nativebridge.PuzzleDto
 import com.chesscoach.app.nativebridge.PuzzleThemeDto
 import com.chesscoach.app.nativebridge.QuizQuestionDto
 import com.chesscoach.app.nativebridge.SessionSnapshot
+import com.chesscoach.app.nativebridge.ThreatsAgainstDto
+import com.chesscoach.app.ui.components.isFlaggedCls
+import com.chesscoach.app.ui.components.isPieceColor
+import com.chesscoach.app.ui.components.moveLabelForPly
+import com.chesscoach.app.ui.components.sqToUci
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
+import java.util.UUID
 import java.util.concurrent.Executors
 
 enum class AppTab(val label: String) {
     PLAY("Play"),
     LEARN("Learn"),
     TRAIN("Train"),
+    PROGRESS("Progress"),
 }
 
 enum class PlayPanelTab(val label: String) {
     COACH("Coach"),
     MOVES("Moves"),
     ASK("Ask"),
-    SUMMARY("Summary"),
 }
 
 enum class TrainSection(val label: String) {
     PUZZLES("Puzzles"),
     QUIZ("Quiz"),
+    MISTAKES("My mistakes"),
+    THREATS("Spot the threat"),
+    OPENINGS("Opening repair"),
 }
 
-data class GameTabState(
-    val id: String,
-    val label: String,
-    val snapshot: SessionSnapshot = SessionSnapshot(tabId = id),
-    val selectedSq: Int = -1,
-    val legalFromSelected: List<LegalMoveDto> = emptyList(),
-    val pendingPromo: Pair<Int, Int>? = null,
-    val engineThinking: Boolean = false,
-    val reviewProgress: Pair<Int, Int>? = null,
-    val hint: HintDto? = null,
-    val posAnalysis: PosAnalysisDto? = null,
-    val threatsHtml: String? = null,
-    val summary: GameSummaryDto? = null,
-    val askHistory: List<AskChatItem> = emptyList(),
-    val askLoading: Boolean = false,
-    val panelTab: PlayPanelTab = PlayPanelTab.COACH,
+data class PendingConfirmMove(
+    val from: Int,
+    val to: Int,
+    val promoChar: Char?,
+    val uci: String,
+    val prevFen: String,
 )
+
+data class PendingSafetyWarning(
+    val uci: String,
+    val prevFen: String,
+)
+
+data class ActiveMistakeDeckSession(
+    val queue: List<MistakeDrillItem>,
+    val index: Int,
+    val updateSchedule: Boolean,
+    val fromCurrentGame: Boolean,
+) {
+    val current: MistakeDrillItem? get() = queue.getOrNull(index)
+}
 
 class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
     private val settingsStore = SettingsStore(app)
+    private val gameStore = GameStore(app.filesDir)
+    private val drillStore = DrillDeckStore(app.filesDir)
+    private val backupManager = BackupManager(app, settingsStore, gameStore, drillStore)
+
+    // Task 3: 3 dedicated single-thread executors so UI/state never waits on Stockfish!
+    private val stateExecutor = Executors.newSingleThreadExecutor { r -> Thread(r, "cc-state") }
     private val coachExecutor = Executors.newSingleThreadExecutor { r -> Thread(r, "cc-coach") }
     private val oppExecutor = Executors.newSingleThreadExecutor { r -> Thread(r, "cc-opponent") }
+    private val stateDispatcher = stateExecutor.asCoroutineDispatcher()
     private val coachDispatcher = coachExecutor.asCoroutineDispatcher()
     private val oppDispatcher = oppExecutor.asCoroutineDispatcher()
 
@@ -87,17 +122,13 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
     private val _settings = MutableStateFlow(CoachSettings())
     val settings: StateFlow<CoachSettings> = _settings.asStateFlow()
 
-    // Multi-game tab state
-    private var nextTabCounter = 2
-    private val _gameTabs = MutableStateFlow(listOf(GameTabState(id = "tab-1", label = "Game 1")))
-    val gameTabs: StateFlow<List<GameTabState>> = _gameTabs.asStateFlow()
+    private val _savedGames = MutableStateFlow<List<SavedGameRecord>>(emptyList())
+    val savedGames: StateFlow<List<SavedGameRecord>> = _savedGames.asStateFlow()
 
-    private val _activeTabId = MutableStateFlow("tab-1")
-    val activeTabId: StateFlow<String> = _activeTabId.asStateFlow()
-
-    // Active tab mirrored flows for simple Compose binding
     private val _snapshot = MutableStateFlow(SessionSnapshot())
     val snapshot: StateFlow<SessionSnapshot> = _snapshot.asStateFlow()
+
+    private val _allLegalMoves = MutableStateFlow<List<LegalMoveDto>>(emptyList())
 
     private val _selectedSq = MutableStateFlow(-1)
     val selectedSq: StateFlow<Int> = _selectedSq.asStateFlow()
@@ -108,8 +139,21 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
     private val _pendingPromo = MutableStateFlow<Pair<Int, Int>?>(null)
     val pendingPromo: StateFlow<Pair<Int, Int>?> = _pendingPromo.asStateFlow()
 
+    // Task 19 & 20: Play-mode overlays
+    private val _safetyNetEnabled = MutableStateFlow(false)
+    val safetyNetEnabled: StateFlow<Boolean> = _safetyNetEnabled.asStateFlow()
+
+    private val _pendingConfirmMove = MutableStateFlow<PendingConfirmMove?>(null)
+    val pendingConfirmMove: StateFlow<PendingConfirmMove?> = _pendingConfirmMove.asStateFlow()
+
+    private val _pendingSafetyWarning = MutableStateFlow<PendingSafetyWarning?>(null)
+    val pendingSafetyWarning: StateFlow<PendingSafetyWarning?> = _pendingSafetyWarning.asStateFlow()
+
     private val _engineError = MutableStateFlow<String?>(null)
     val engineError: StateFlow<String?> = _engineError.asStateFlow()
+
+    private val _opponentError = MutableStateFlow<String?>(null)
+    val opponentError: StateFlow<String?> = _opponentError.asStateFlow()
 
     private val _engineName = MutableStateFlow("")
     val engineName: StateFlow<String> = _engineName.asStateFlow()
@@ -144,7 +188,7 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
     private val _toast = MutableStateFlow<String?>(null)
     val toast: StateFlow<String?> = _toast.asStateFlow()
 
-    // Learning states
+    // Learning & training states
     private val _lessons = MutableStateFlow<List<LessonSummaryDto>>(emptyList())
     val lessons: StateFlow<List<LessonSummaryDto>> = _lessons.asStateFlow()
 
@@ -160,9 +204,6 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
     private val _activePuzzle = MutableStateFlow<PuzzleDto?>(null)
     val activePuzzle: StateFlow<PuzzleDto?> = _activePuzzle.asStateFlow()
 
-    private val _mistakeQueue = MutableStateFlow<List<PuzzleDto>>(emptyList())
-    val mistakeQueue: StateFlow<List<PuzzleDto>> = _mistakeQueue.asStateFlow()
-
     private val _selectedPuzzleTheme = MutableStateFlow("any")
     val selectedPuzzleTheme: StateFlow<String> = _selectedPuzzleTheme.asStateFlow()
 
@@ -172,93 +213,177 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
     private val _progress = MutableStateFlow(ProgressDto())
     val progress: StateFlow<ProgressDto> = _progress.asStateFlow()
 
-    private val _showProgressSheet = MutableStateFlow(false)
-    val showProgressSheet: StateFlow<Boolean> = _showProgressSheet.asStateFlow()
+    // Tasks 12, 16, 18: Drill deck states
+    private val _drills = MutableStateFlow(DrillDeckState())
+    val drills: StateFlow<DrillDeckState> = _drills.asStateFlow()
 
+    private val _mistakeDeckSession = MutableStateFlow<ActiveMistakeDeckSession?>(null)
+    val mistakeDeckSession: StateFlow<ActiveMistakeDeckSession?> = _mistakeDeckSession.asStateFlow()
+
+    private val _threatDeckQueue = MutableStateFlow<List<ThreatDrillItem>>(emptyList())
+    val threatDeckQueue: StateFlow<List<ThreatDrillItem>> = _threatDeckQueue.asStateFlow()
+
+    private val _threatUpdateSchedule = MutableStateFlow(true)
+    val threatUpdateSchedule: StateFlow<Boolean> = _threatUpdateSchedule.asStateFlow()
+
+    private val _openingDeckQueue = MutableStateFlow<List<OpeningDrillItem>>(emptyList())
+    val openingDeckQueue: StateFlow<List<OpeningDrillItem>> = _openingDeckQueue.asStateFlow()
+
+    private val _openingUpdateSchedule = MutableStateFlow(true)
+    val openingUpdateSchedule: StateFlow<Boolean> = _openingUpdateSchedule.asStateFlow()
+
+    // Task 13: Guided review overlay state
+    private val _guidedReviewItems = MutableStateFlow<List<GuidedReviewItem>>(emptyList())
+    val guidedReviewItems: StateFlow<List<GuidedReviewItem>> = _guidedReviewItems.asStateFlow()
+
+    private val _showGuidedReview = MutableStateFlow(false)
+    val showGuidedReview: StateFlow<Boolean> = _showGuidedReview.asStateFlow()
+
+    // Task 15: Single Focus theme & outcome
+    private val _activeFocus = MutableStateFlow<FocusInfo?>(null)
+    val activeFocus: StateFlow<FocusInfo?> = _activeFocus.asStateFlow()
+
+    private val _focusOutcome = MutableStateFlow<FocusOutcome?>(null)
+    val focusOutcome: StateFlow<FocusOutcome?> = _focusOutcome.asStateFlow()
+
+    // Sheets / Dialogs
     private val _showSettingsSheet = MutableStateFlow(false)
     val showSettingsSheet: StateFlow<Boolean> = _showSettingsSheet.asStateFlow()
 
     private val _showLicensesDialog = MutableStateFlow(false)
     val showLicensesDialog: StateFlow<Boolean> = _showLicensesDialog.asStateFlow()
 
-    @Volatile
-    private var reviewTabId: String? = null
+    private val _showNewGameSheet = MutableStateFlow(false)
+    val showNewGameSheet: StateFlow<Boolean> = _showNewGameSheet.asStateFlow()
+
+    private val _showGamesSheet = MutableStateFlow(false)
+    val showGamesSheet: StateFlow<Boolean> = _showGamesSheet.asStateFlow()
 
     @Volatile
     private var reviewInterruptedByPause = false
 
+    @Volatile
+    private var reviewSessionId: Int = -1
+
     init {
         NativeBridge.setReviewProgressListener { cur, total ->
-            val targetId = reviewTabId ?: _activeTabId.value
-            updateTabState(targetId) { it.copy(reviewProgress = cur to total) }
+            if (reviewSessionId == _snapshot.value.sessionId) {
+                _reviewProgress.value = cur to total
+            }
         }
         viewModelScope.launch {
-            val saved = settingsStore.settingsFlow.first()
+            val saved = settingsStore.settingsFlow.first().normalized()
             _settings.value = saved
-            withContext(coachDispatcher) {
+            withContext(stateDispatcher) {
                 NativeBridge.nativeInit(app.filesDir.absolutePath)
                 NativeBridge.nativeSetSettings(
-                    saved.depth, saved.threads, saved.hashMb, saved.oppMs, saved.oppElo,
+                    saved.depth, saved.oppElo,
                     saved.liveCoaching, saved.showArrows, saved.explainTerms
                 )
                 NativeBridge.nativeSetLevel(saved.level)
-                val snapJson = NativeBridge.nativeNewGame(false, 0, saved.oppElo)
-                BridgeParser.parseSnapshot(snapJson)?.let { snap ->
-                    applySnapshotForTab(snap.tabId.ifEmpty { "tab-1" }, snap)
+
+                val (loadedDrills, drillErr) = drillStore.load()
+                _drills.value = loadedDrills
+                if (drillErr != null) _toast.value = drillErr
+
+                val (recent, badGames) = gameStore.mostRecentGame()
+                if (badGames > 0) {
+                    _toast.value = "Some saved game files could not be read and were moved aside."
                 }
+
+                val snapJson = if (recent != null) {
+                    NativeBridge.nativeRestoreGame(
+                        recent.id, recent.title, recent.mode, recent.human, recent.analyseAs,
+                        recent.startFen, recent.uciMoves.toTypedArray(), recent.result, recent.resigned,
+                        recent.isVariation, recent.branchPly, recent.assisted, recent.excludedFromProgress,
+                        recent.whiteName, recent.blackName, recent.eventName, -1
+                    )
+                } else {
+                    NativeBridge.nativeNewGame(newUuid(), "Analysis", false, 0, saved.oppElo, false, false)
+                }
+
+                val parsed = BridgeParser.parseSnapshot(snapJson)
+                if (parsed != null) {
+                    applySnapshot(parsed)
+                    if (recent == null) persistCurrentGameLocked()
+                }
+                refreshSavedGamesLocked()
+                refreshAllLegalMovesLocked()
             }
             refreshContentLists()
             startEngines()
         }
     }
 
-    private fun deriveTabLabel(snap: SessionSnapshot, fallback: String): String {
-        val w = snap.whiteName.trim().takeIf { it.isNotEmpty() && it != "?" }
-        val b = snap.blackName.trim().takeIf { it.isNotEmpty() && it != "?" }
-        return when {
-            w != null && b != null -> "${w.substringBefore(',').take(10)} vs ${b.substringBefore(',').take(10)}"
-            snap.openingName.isNotBlank() -> snap.openingName.take(22)
-            snap.mode == "play" -> if (snap.human == 0) "White · ${snap.oppElo}" else "Black · ${snap.oppElo}"
-            else -> fallback
-        }
+    private fun newUuid(): String = UUID.randomUUID().toString()
+
+    private fun applySnapshot(snap: SessionSnapshot) {
+        _snapshot.value = snap
+        updateFocusOutcome(snap)
     }
 
-    private fun updateTabState(tabId: String, transform: (GameTabState) -> GameTabState) {
-        val nextList = _gameTabs.value.map { t ->
-            if (t.id == tabId) transform(t) else t
-        }
-        _gameTabs.value = nextList
-        if (tabId == _activeTabId.value) {
-            nextList.firstOrNull { it.id == tabId }?.let(::mirrorActiveTab)
-        }
+    private fun isCurrentSession(sessionId: Int): Boolean =
+        _snapshot.value.sessionId == sessionId
+
+    private fun persistCurrentGameLocked() {
+        val raw = NativeBridge.nativeExportGame()
+        val o = JSONObject(raw)
+        if (!o.optBoolean("ok", false)) return
+        val rec = SavedGameRecord.fromJson(o)
+        gameStore.saveGame(rec)
     }
 
-    private fun mirrorActiveTab(state: GameTabState) {
-        _snapshot.value = state.snapshot
-        _selectedSq.value = state.selectedSq
-        _legalFromSelected.value = state.legalFromSelected
-        _pendingPromo.value = state.pendingPromo
-        _engineThinking.value = state.engineThinking
-        _reviewProgress.value = state.reviewProgress
-        _hint.value = state.hint
-        _posAnalysis.value = state.posAnalysis
-        _threatsHtml.value = state.threatsHtml
-        _summary.value = state.summary
-        _askHistory.value = state.askHistory
-        _askLoading.value = state.askLoading
-        _playPanelTab.value = state.panelTab
+    private fun refreshSavedGamesLocked() {
+        val res = gameStore.listGames()
+        _savedGames.value = res.games
     }
 
-    private fun applySnapshotForTab(tabId: String, snap: SessionSnapshot) {
-        updateTabState(tabId) { cur ->
-            val label = deriveTabLabel(snap, cur.label)
-            cur.copy(snapshot = snap, label = label)
+    private fun refreshAllLegalMovesLocked() {
+        val snap = _snapshot.value
+        val seq = BridgeParser.parseLegalMovesSeq(
+            NativeBridge.nativeLegalMovesForFenAndMoves(snap.fen, emptyArray())
+        )
+        _allLegalMoves.value = if (seq.ok) seq.moves else emptyList()
+    }
+
+    private fun computeActiveFocus(progress: ProgressDto): FocusInfo? {
+        val ranked = listOf(
+            "hung_piece" to "Watch for hanging pieces",
+            "ignored_threat" to "Spot opponent threats",
+            "allowed_mate" to "Check for mate threats",
+            "bad_trade" to "Check trades before taking",
+        )
+        for ((theme, prompt) in ranked) {
+            val w = progress.weaknesses.firstOrNull { it.theme == theme && it.count >= 2 }
+            if (w != null) {
+                return FocusInfo(theme = theme, title = w.title, shortPrompt = prompt, count = w.count)
+            }
         }
+        return null
     }
 
+    private fun updateFocusOutcome(snap: SessionSnapshot) {
+        val focus = _activeFocus.value
+        if (focus == null || !snap.moves.any { it.reviewed }) {
+            _focusOutcome.value = null
+            return
+        }
+        val userSide = if (snap.mode == "play") snap.human else snap.analyseAs
+        val broken = snap.moves.filter { m ->
+            m.reviewed &&
+                isFlaggedCls(m.cls) &&
+                m.theme == focus.theme &&
+                (userSide < 0 || m.stm == userSide)
+        }
+        _focusOutcome.value = FocusOutcome(focus = focus, brokenMoves = broken)
+    }
+
+    // ---- Navigation / Sheets
     fun selectTab(tab: AppTab) {
         _tab.value = tab
         if (tab == AppTab.LEARN) refreshLessons()
+        if (tab == AppTab.PROGRESS) refreshProgress()
+        if (tab == AppTab.TRAIN) refreshDrills()
     }
 
     fun selectTrainSection(section: TrainSection) {
@@ -266,148 +391,86 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun selectPlayPanelTab(panelTab: PlayPanelTab) {
-        val tid = _activeTabId.value
-        updateTabState(tid) { it.copy(panelTab = panelTab) }
+        _playPanelTab.value = panelTab
     }
 
     fun clearToast() { _toast.value = null }
-
-    fun openProgressSheet(open: Boolean) {
-        if (open) refreshProgress()
-        _showProgressSheet.value = open
-    }
+    fun showToast(msg: String) { _toast.value = msg }
 
     fun openSettingsSheet(open: Boolean) { _showSettingsSheet.value = open }
     fun openLicensesDialog(open: Boolean) { _showLicensesDialog.value = open }
-
-    // ---- Multi-game tab operations
-    fun createNewTab(playMode: Boolean, humanColor: Int, switchToPlay: Boolean = true) {
-        if (_gameTabs.value.size >= 6) {
-            _toast.value = "Up to 6 game tabs can be open at once. Close one first."
-            return
+    fun openNewGameSheet(open: Boolean) { _showNewGameSheet.value = open }
+    fun openGamesSheet(open: Boolean) {
+        if (open) {
+            viewModelScope.launch(stateDispatcher) { refreshSavedGamesLocked() }
         }
-        val id = "tab-${nextTabCounter++}"
-        val fallbackLabel = when {
-            playMode && humanColor == 0 -> "White · ${_settings.value.oppElo}"
-            playMode && humanColor == 1 -> "Black · ${_settings.value.oppElo}"
-            else -> "Board ${_gameTabs.value.size + 1}"
-        }
-        val newTab = GameTabState(id = id, label = fallbackLabel)
-        _gameTabs.value = _gameTabs.value + newTab
-        _activeTabId.value = id
-        mirrorActiveTab(newTab)
-        if (switchToPlay) _tab.value = AppTab.PLAY
-
-        val elo = _settings.value.oppElo
-        viewModelScope.launch(coachDispatcher) {
-            val json = NativeBridge.nativeCreateTab(id, playMode, humanColor, elo)
-            val o = JSONObject(json)
-            if (o.optBoolean("ok", false)) {
-                BridgeParser.parseSnapshot(json)?.let { applySnapshotForTab(id, it) }
-                if (playMode && humanColor == 1) requestOpponentMove(id)
-            } else {
-                _toast.value = o.optString("error", "Could not create tab")
-            }
-        }
+        _showGamesSheet.value = open
     }
 
-    fun switchGameTab(tabId: String) {
-        if (tabId == _activeTabId.value) return
-        val target = _gameTabs.value.firstOrNull { it.id == tabId } ?: return
-        _activeTabId.value = tabId
-        mirrorActiveTab(target)
-        viewModelScope.launch(coachDispatcher) {
-            BridgeParser.parseSnapshot(NativeBridge.nativeSwitchTab(tabId))?.let {
-                applySnapshotForTab(tabId, it)
-            }
-        }
-    }
+    fun setSafetyNetEnabled(enabled: Boolean) { _safetyNetEnabled.value = enabled }
 
-    fun closeGameTab(tabId: String) {
-        val tabs = _gameTabs.value
-        if (tabs.size <= 1) {
-            _toast.value = "Keep at least one game tab open."
-            return
-        }
-        val idx = tabs.indexOfFirst { it.id == tabId }
-        if (idx < 0) return
-        val remaining = tabs.filterNot { it.id == tabId }
-        val nextActive = if (_activeTabId.value == tabId) {
-            remaining[idx.coerceAtMost(remaining.lastIndex)]
-        } else {
-            remaining.firstOrNull { it.id == _activeTabId.value } ?: remaining.first()
-        }
-        _gameTabs.value = remaining
-        _activeTabId.value = nextActive.id
-        mirrorActiveTab(nextActive)
-        if (reviewTabId == tabId) reviewTabId = null
-        viewModelScope.launch(coachDispatcher) {
-            val json = NativeBridge.nativeCloseTab(tabId)
-            val o = JSONObject(json)
-            if (o.optBoolean("ok", false)) {
-                BridgeParser.parseSnapshot(json)?.let { snap ->
-                    applySnapshotForTab(snap.tabId.ifEmpty { nextActive.id }, snap)
-                }
-            }
-        }
-    }
-
+    // ---- Engine Lifecycle
     fun startEngines() {
-        val st = _settings.value
         viewModelScope.launch(coachDispatcher) {
             if (!File(stockfishPath).exists()) {
                 _engineError.value = "Bundled libstockfish.so not found in native library directory. See android/README.md to build and package Stockfish for arm64-v8a."
                 return@launch
             }
-            val res = JSONObject(NativeBridge.nativeStartEngines(stockfishPath, st.threads, st.hashMb))
+            val res = JSONObject(NativeBridge.nativeStartEngines(stockfishPath))
             val ok = res.optBoolean("ok", false)
             _engineName.value = res.optString("engineName")
             _engineError.value = if (ok) null else res.optString("error", "Failed to start Stockfish")
-            BridgeParser.parseSnapshot(NativeBridge.nativeSnapshot())?.let {
-                applySnapshotForTab(_activeTabId.value, it)
+            withContext(stateDispatcher) {
+                BridgeParser.parseSnapshot(NativeBridge.nativeSnapshot())?.let(::applySnapshot)
             }
-            if (ok && reviewInterruptedByPause) {
-                reviewInterruptedByPause = false
-                runFullReview()
+            if (ok) {
+                if (reviewInterruptedByPause) {
+                    reviewInterruptedByPause = false
+                    runFullReview()
+                } else {
+                    maybeRequestOpponentMove()
+                }
             }
         }
     }
 
     fun onAppBackgrounded() {
-        if (_gameTabs.value.any { it.reviewProgress != null }) {
+        if (_reviewProgress.value != null) {
             reviewInterruptedByPause = true
         }
-        viewModelScope.launch(coachDispatcher) {
+        viewModelScope.launch(stateDispatcher) {
+            persistCurrentGameLocked()
             NativeBridge.nativeSaveProgress()
         }
     }
 
     fun onAppResumed() {
-        viewModelScope.launch(coachDispatcher) {
+        viewModelScope.launch(stateDispatcher) {
             val st = JSONObject(NativeBridge.nativeEngineStatus())
             if (!st.optBoolean("coachReady", false) || !st.optBoolean("oppReady", false)) {
                 if (File(stockfishPath).exists()) startEngines()
             } else if (reviewInterruptedByPause) {
                 reviewInterruptedByPause = false
                 runFullReview()
+            } else {
+                maybeRequestOpponentMove()
             }
         }
     }
 
+    // ---- Settings (Task 8, 11, 20)
     fun updateSettings(transform: (CoachSettings) -> CoachSettings) {
         viewModelScope.launch {
             settingsStore.update(transform)
-            val next = settingsStore.settingsFlow.first()
+            val next = settingsStore.current()
             _settings.value = next
-            withContext(coachDispatcher) {
+            withContext(stateDispatcher) {
                 NativeBridge.nativeSetSettings(
-                    next.depth, next.threads, next.hashMb, next.oppMs, next.oppElo,
+                    next.depth, next.oppElo,
                     next.liveCoaching, next.showArrows, next.explainTerms
                 )
                 NativeBridge.nativeSetLevel(next.level)
-                BridgeParser.parseSnapshot(NativeBridge.nativeSnapshot())?.let {
-                    applySnapshotForTab(_activeTabId.value, it)
-                }
+                BridgeParser.parseSnapshot(NativeBridge.nativeSnapshot())?.let(::applySnapshot)
             }
         }
     }
@@ -420,134 +483,440 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun newGame(playMode: Boolean, humanColor: Int) {
-        val tid = _activeTabId.value
-        clearOverlays(tid)
+    fun dismissSuggestedLevel(level: Int) {
+        updateSettings { it.copy(dismissedSuggestedLevel = level) }
+    }
+
+    fun acceptSuggestedLevel(level: Int) {
+        updateSettings { it.copy(level = level, dismissedSuggestedLevel = level) }
+        refreshProgress()
+    }
+
+    // ---- Games CRUD (Tasks 2, 4, 5, 9, 17, 19)
+    fun newGame(playMode: Boolean, humanColor: Int, safetyNet: Boolean = _safetyNetEnabled.value) {
+        _safetyNetEnabled.value = playMode && safetyNet
+        _showNewGameSheet.value = false
+        _tab.value = AppTab.PLAY
+        clearOverlays()
+        _opponentError.value = null
+        _summary.value = null
+        _askHistory.value = emptyList()
+        _reviewProgress.value = null
+        _engineThinking.value = false
+        _playPanelTab.value = PlayPanelTab.COACH
+
+        val id = newUuid()
         val elo = _settings.value.oppElo
-        viewModelScope.launch(coachDispatcher) {
-            NativeBridge.nativeCancelActiveWork()
-            updateTabState(tid) { it.copy(reviewProgress = null, engineThinking = false, panelTab = PlayPanelTab.COACH) }
-            val snap = BridgeParser.parseSnapshot(NativeBridge.nativeNewGame(playMode, humanColor, elo))
-            snap?.let { applySnapshotForTab(tid, it) }
-            if (playMode && humanColor == 1) requestOpponentMove(tid)
+        val title = when {
+            playMode && humanColor == 0 -> "White vs Stockfish ($elo)"
+            playMode && humanColor == 1 -> "Black vs Stockfish ($elo)"
+            else -> "Analysis"
+        }
+
+        // Cancel active work synchronously outside cc-coach (Task 3)
+        NativeBridge.nativeCancelActiveWork()
+        viewModelScope.launch(stateDispatcher) {
+            val snap = BridgeParser.parseSnapshot(
+                NativeBridge.nativeNewGame(id, title, playMode, humanColor, elo, false, false)
+            )
+            if (snap != null) {
+                applySnapshot(snap)
+                persistCurrentGameLocked()
+                refreshSavedGamesLocked()
+                refreshAllLegalMovesLocked()
+                if (playMode && humanColor == 1) {
+                    maybeRequestOpponentMove()
+                }
+            }
         }
     }
 
-    private fun clearOverlays(tabId: String = _activeTabId.value) {
-        updateTabState(tabId) {
-            it.copy(
-                selectedSq = -1,
-                legalFromSelected = emptyList(),
-                pendingPromo = null,
-                hint = null,
-                posAnalysis = null,
-                threatsHtml = null,
+    fun openSavedGame(id: String) {
+        _showGamesSheet.value = false
+        _tab.value = AppTab.PLAY
+        clearOverlays()
+        _opponentError.value = null
+        _summary.value = null
+        _askHistory.value = emptyList()
+        _reviewProgress.value = null
+        _engineThinking.value = false
+        _playPanelTab.value = PlayPanelTab.COACH
+
+        NativeBridge.nativeCancelActiveWork()
+        viewModelScope.launch(stateDispatcher) {
+            val (rec, err) = gameStore.loadGame(id)
+            if (err != null) _toast.value = err
+            if (rec == null) {
+                refreshSavedGamesLocked()
+                return@launch
+            }
+            val snap = BridgeParser.parseSnapshot(
+                NativeBridge.nativeRestoreGame(
+                    rec.id, rec.title, rec.mode, rec.human, rec.analyseAs,
+                    rec.startFen, rec.uciMoves.toTypedArray(), rec.result, rec.resigned,
+                    rec.isVariation, rec.branchPly, rec.assisted, rec.excludedFromProgress,
+                    rec.whiteName, rec.blackName, rec.eventName, -1
+                )
             )
+            if (snap != null) {
+                applySnapshot(snap)
+                refreshAllLegalMovesLocked()
+                maybeRequestOpponentMove()
+            }
         }
+    }
+
+    fun deleteSavedGame(id: String) {
+        viewModelScope.launch(stateDispatcher) {
+            val deletingActive = (_snapshot.value.gameId == id)
+            if (deletingActive) {
+                NativeBridge.nativeCancelActiveWork()
+            }
+            gameStore.deleteGame(id)
+            val list = gameStore.listGames().games
+            _savedGames.value = list
+            if (deletingActive) {
+                clearOverlays()
+                _summary.value = null
+                _askHistory.value = emptyList()
+                _reviewProgress.value = null
+                _engineThinking.value = false
+                _opponentError.value = null
+                val next = list.firstOrNull()
+                val snapJson = if (next != null) {
+                    NativeBridge.nativeRestoreGame(
+                        next.id, next.title, next.mode, next.human, next.analyseAs,
+                        next.startFen, next.uciMoves.toTypedArray(), next.result, next.resigned,
+                        next.isVariation, next.branchPly, next.assisted, next.excludedFromProgress,
+                        next.whiteName, next.blackName, next.eventName, -1
+                    )
+                } else {
+                    NativeBridge.nativeNewGame(newUuid(), "Analysis", false, 0, _settings.value.oppElo, false, false)
+                }
+                BridgeParser.parseSnapshot(snapJson)?.let {
+                    applySnapshot(it)
+                    if (next == null) {
+                        persistCurrentGameLocked()
+                        refreshSavedGamesLocked()
+                    }
+                    refreshAllLegalMovesLocked()
+                }
+            }
+        }
+    }
+
+    // Task 17: Play from here (from reviewed position, excluded from progress)
+    fun playFromHere() {
+        val snap = _snapshot.value
+        val userColor = when {
+            snap.mode == "play" -> snap.human
+            snap.analyseAs == 0 || snap.analyseAs == 1 -> snap.analyseAs
+            else -> snap.stm
+        }
+        val fen = snap.fen
+        val elo = _settings.value.oppElo
+        val baseTitle = snap.gameTitle.removeSuffix(" (variation)")
+        val title = "$baseTitle · from move ${((snap.cursor) / 2) + 1}"
+        val id = newUuid()
+
+        clearOverlays()
+        _opponentError.value = null
+        _summary.value = null
+        _askHistory.value = emptyList()
+        _reviewProgress.value = null
+        _engineThinking.value = false
+        _safetyNetEnabled.value = false
+        _playPanelTab.value = PlayPanelTab.COACH
+
+        NativeBridge.nativeCancelActiveWork()
+        viewModelScope.launch(stateDispatcher) {
+            val res = NativeBridge.nativeStartFromPosition(id, title, fen, userColor, elo, false, true)
+            val parsed = BridgeParser.parseSnapshot(res)
+            if (parsed != null) {
+                applySnapshot(parsed)
+                persistCurrentGameLocked()
+                refreshSavedGamesLocked()
+                refreshAllLegalMovesLocked()
+                if (!parsed.gameOver && parsed.stm != parsed.human) {
+                    maybeRequestOpponentMove()
+                }
+            } else {
+                _toast.value = "Could not start from this position."
+            }
+        }
+    }
+
+    private fun clearOverlays() {
+        _selectedSq.value = -1
+        _legalFromSelected.value = emptyList()
+        _pendingPromo.value = null
+        _pendingConfirmMove.value = null
+        _pendingSafetyWarning.value = null
+        _hint.value = null
+        _posAnalysis.value = null
+        _threatsHtml.value = null
+    }
+
+    // ---- Instant legality checks for unified ChessBoardCanvas (Task 6)
+    fun canStartDragOnBoard(sq: Int): Boolean {
+        val snap = _snapshot.value
+        if (snap.previewing || _pendingConfirmMove.value != null || _pendingSafetyWarning.value != null) return false
+        val pc = snap.board.getOrNull(sq) ?: return false
+        if (pc == '.') return false
+        return if (snap.mode == "play") {
+            !snap.gameOver &&
+                snap.cursor == snap.totalPlies &&
+                snap.stm == snap.human &&
+                isPieceColor(pc, snap.human) &&
+                !_engineThinking.value
+        } else {
+            isPieceColor(pc, snap.stm)
+        }
+    }
+
+    fun isMoveLegalOnBoard(from: Int, to: Int): Boolean {
+        val snap = _snapshot.value
+        if (snap.previewing || _pendingConfirmMove.value != null || _pendingSafetyWarning.value != null) return false
+        if (snap.mode == "play") {
+            if (snap.gameOver || snap.cursor != snap.totalPlies || snap.stm != snap.human || _engineThinking.value) {
+                return false
+            }
+        }
+        return _allLegalMoves.value.any { it.from == from && it.to == to }
     }
 
     fun onSquareTap(sq: Int) {
-        val tid = _activeTabId.value
         val snap = _snapshot.value
-        if (snap.previewing) return
+        if (snap.previewing || _pendingConfirmMove.value != null || _pendingSafetyWarning.value != null) return
         val curSel = _selectedSq.value
         if (curSel >= 0 && sq != curSel) {
-            val matching = _legalFromSelected.value.filter { it.to == sq }
+            val matching = _allLegalMoves.value.filter { it.from == curSel && it.to == sq }
             if (matching.isNotEmpty()) {
                 if (matching.size > 1) {
-                    updateTabState(tid) { it.copy(pendingPromo = curSel to sq) }
+                    _pendingPromo.value = curSel to sq
                 } else {
-                    submitUserMove(tid, matching.first().uci)
+                    handleLegalUserMove(curSel, sq, null, matching.first().uci)
                 }
                 return
             }
         }
         val pc = snap.board.getOrNull(sq) ?: '.'
         if (pc == '.') {
-            updateTabState(tid) { it.copy(selectedSq = -1, legalFromSelected = emptyList()) }
+            _selectedSq.value = -1
+            _legalFromSelected.value = emptyList()
             return
         }
-        val pieceColor = if (pc.isUpperCase()) 0 else 1
-        val canMove = if (snap.mode == "play") {
-            !snap.gameOver && pieceColor == snap.human && snap.cursor == snap.totalPlies && snap.stm == pieceColor && !_engineThinking.value
-        } else {
-            pieceColor == snap.stm
-        }
-        if (!canMove) {
-            updateTabState(tid) { it.copy(selectedSq = -1, legalFromSelected = emptyList()) }
+        if (!canStartDragOnBoard(sq)) {
+            if (curSel < 0) {
+                _selectedSq.value = -1
+                _legalFromSelected.value = emptyList()
+            }
             return
         }
-        updateTabState(tid) { it.copy(selectedSq = sq) }
-        viewModelScope.launch(coachDispatcher) {
-            val legal = BridgeParser.parseLegalMoves(NativeBridge.nativeLegalMovesFrom(sq))
-            updateTabState(tid) { it.copy(legalFromSelected = legal) }
-        }
+        _selectedSq.value = sq
+        _legalFromSelected.value = _allLegalMoves.value.filter { it.from == sq }
     }
 
     fun onDragMove(from: Int, to: Int) {
-        val tid = _activeTabId.value
-        viewModelScope.launch(coachDispatcher) {
-            val legal = BridgeParser.parseLegalMoves(NativeBridge.nativeLegalMovesFrom(from))
-            val matching = legal.filter { it.to == to }
-            if (matching.isEmpty()) return@launch
-            if (matching.size > 1) {
-                updateTabState(tid) { it.copy(pendingPromo = from to to) }
-            } else {
-                submitUserMove(tid, matching.first().uci)
-            }
+        val snap = _snapshot.value
+        if (snap.previewing || _pendingConfirmMove.value != null || _pendingSafetyWarning.value != null) return
+        val matching = _allLegalMoves.value.filter { it.from == from && it.to == to }
+        if (matching.isEmpty()) return
+        if (matching.size > 1) {
+            _pendingPromo.value = from to to
+        } else {
+            handleLegalUserMove(from, to, null, matching.first().uci)
         }
     }
 
     fun submitPromotion(promoChar: Char) {
-        val tid = _activeTabId.value
         val pair = _pendingPromo.value ?: return
-        updateTabState(tid) { it.copy(pendingPromo = null) }
-        val uci = com.chesscoach.app.ui.components.sqToUci(pair.first) +
-            com.chesscoach.app.ui.components.sqToUci(pair.second) + promoChar
-        submitUserMove(tid, uci)
+        _pendingPromo.value = null
+        val uci = sqToUci(pair.first) + sqToUci(pair.second) + promoChar.lowercaseChar()
+        handleLegalUserMove(pair.first, pair.second, promoChar.lowercaseChar(), uci)
     }
 
     fun cancelPromotion() {
-        updateTabState(_activeTabId.value) { it.copy(pendingPromo = null) }
+        _pendingPromo.value = null
     }
 
-    private fun submitUserMove(tid: String, uci: String) {
-        clearOverlays(tid)
-        viewModelScope.launch(coachDispatcher) {
-            val json = NativeBridge.nativeApplyUciMove(uci, true)
-            val snap = BridgeParser.parseSnapshot(json) ?: return@launch
-            applySnapshotForTab(tid, snap)
-            val ply = snap.totalPlies - 1
-            if (snap.liveCoaching && snap.coachReady && ply >= 0) {
-                val reviewedJson = NativeBridge.nativeReviewPly(ply)
-                BridgeParser.parseSnapshot(reviewedJson)?.let { applySnapshotForTab(tid, it) }
+    // Task 19 & 20 flow:
+    // Promotion picker -> Confirm move (Play mode only) -> Safety net (Play mode only) -> Apply move!
+    private fun handleLegalUserMove(from: Int, to: Int, promoChar: Char?, uci: String) {
+        val snap = _snapshot.value
+        _selectedSq.value = -1
+        _legalFromSelected.value = emptyList()
+        if (snap.mode == "play" && _settings.value.confirmMove) {
+            _pendingConfirmMove.value = PendingConfirmMove(
+                from = from,
+                to = to,
+                promoChar = promoChar,
+                uci = uci,
+                prevFen = snap.fen,
+            )
+            return
+        }
+        checkSafetyOrSubmit(snap.fen, uci)
+    }
+
+    fun confirmPendingMove() {
+        val pm = _pendingConfirmMove.value ?: return
+        _pendingConfirmMove.value = null
+        checkSafetyOrSubmit(pm.prevFen, pm.uci)
+    }
+
+    fun cancelPendingMove() {
+        _pendingConfirmMove.value = null
+    }
+
+    private fun checkSafetyOrSubmit(prevFen: String, uci: String) {
+        val snap = _snapshot.value
+        if (snap.mode == "play" && _safetyNetEnabled.value) {
+            viewModelScope.launch(stateDispatcher) {
+                val res = JSONObject(NativeBridge.nativeCheckSafetyNet(prevFen, uci))
+                if (res.optBoolean("ok", false) && res.optBoolean("warn", false)) {
+                    _pendingSafetyWarning.value = PendingSafetyWarning(uci = uci, prevFen = prevFen)
+                } else {
+                    applyUserMoveOnStateThread(uci, markAssisted = false)
+                }
             }
-            if (snap.gameOver && snap.totalPlies >= 4 && snap.coachReady) {
-                runFullReview()
-            } else if (snap.mode == "play" && !snap.gameOver && snap.stm != snap.human) {
-                requestOpponentMove(tid)
-            }
+            return
+        }
+        viewModelScope.launch(stateDispatcher) {
+            applyUserMoveOnStateThread(uci, markAssisted = false)
         }
     }
 
-    private fun requestOpponentMove(tid: String) {
-        val snap = _gameTabs.value.firstOrNull { it.id == tid }?.snapshot ?: return
-        if (!snap.oppReady) return
-        updateTabState(tid) { it.copy(engineThinking = true) }
+    fun takeBackSafetyMove() {
+        _pendingSafetyWarning.value = null
+    }
+
+    fun playThroughSafetyWarning() {
+        val w = _pendingSafetyWarning.value ?: return
+        _pendingSafetyWarning.value = null
+        viewModelScope.launch(stateDispatcher) {
+            applyUserMoveOnStateThread(w.uci, markAssisted = true)
+        }
+    }
+
+    private fun applyUserMoveOnStateThread(uci: String, markAssisted: Boolean) {
+        _hint.value = null
+        _posAnalysis.value = null
+        _threatsHtml.value = null
+        _opponentError.value = null
+
+        val raw = NativeBridge.nativeApplyUciMove(uci, true)
+        val branch = BridgeParser.parseVariationBranch(raw)
+        if (branch != null) {
+            // Task 4: Create a new variation copy, leaving original game untouched!
+            val baseTitle = branch.parentTitle.removeSuffix(" (variation)")
+            val varTitle = "$baseTitle (variation)"
+            val varId = newUuid()
+            NativeBridge.nativeCancelActiveWork()
+            val restored = NativeBridge.nativeRestoreGame(
+                varId, varTitle, "free", _snapshot.value.human, branch.analyseAs,
+                branch.startFen, branch.newMoves.toTypedArray(), "", false,
+                true, branch.branchPly, false, false,
+                _snapshot.value.whiteName, _snapshot.value.blackName, "Variation",
+                branch.newMoves.size
+            )
+            BridgeParser.parseSnapshot(restored)?.let { newSnap ->
+                applySnapshot(newSnap)
+                persistCurrentGameLocked()
+                refreshSavedGamesLocked()
+                refreshAllLegalMovesLocked()
+                _toast.value = "Opened variation copy"
+            }
+            return
+        }
+
+        val parsed = BridgeParser.parseSnapshot(raw) ?: return
+        val finalSnap = if (markAssisted && !parsed.assisted) {
+            val updatedJson = NativeBridge.nativeSetGameMeta(parsed.gameId, parsed.gameTitle, true, true)
+            BridgeParser.parseSnapshot(updatedJson) ?: parsed
+        } else parsed
+
+        applySnapshot(finalSnap)
+        persistCurrentGameLocked()
+        refreshSavedGamesLocked()
+        refreshAllLegalMovesLocked()
+
+        val ply = finalSnap.totalPlies - 1
+        val sid = finalSnap.sessionId
+        if (finalSnap.liveCoaching && finalSnap.coachReady && ply >= 0) {
+            viewModelScope.launch(coachDispatcher) {
+                val reviewedJson = NativeBridge.nativeReviewPly(sid, ply)
+                val rs = BridgeParser.parseSnapshot(reviewedJson)
+                if (rs != null && isCurrentSession(sid)) {
+                    applySnapshot(rs)
+                }
+            }
+        }
+        if (finalSnap.gameOver && finalSnap.totalPlies >= 4 && finalSnap.coachReady) {
+            runFullReview()
+        } else if (finalSnap.mode == "play" && !finalSnap.gameOver && finalSnap.stm != finalSnap.human) {
+            maybeRequestOpponentMove()
+        }
+    }
+
+    // Task 5: Stockfish auto-move and Retry
+    fun maybeRequestOpponentMove() {
+        val snap = _snapshot.value
+        if (snap.mode != "play" || snap.gameOver || snap.cursor != snap.totalPlies) return
+        if (snap.stm == snap.human || !snap.oppReady || _engineThinking.value) return
+        val sid = snap.sessionId
+        _opponentError.value = null
+        _engineThinking.value = true
         viewModelScope.launch(oppDispatcher) {
-            val json = NativeBridge.nativeRequestOpponentMove()
-            updateTabState(tid) { it.copy(engineThinking = false) }
+            val json = NativeBridge.nativeRequestOpponentMove(sid)
+            _engineThinking.value = false
             val o = JSONObject(json)
             if (o.optBoolean("ok", false)) {
-                BridgeParser.parseSnapshot(json)?.let { applySnapshotForTab(tid, it) }
+                val updated = BridgeParser.parseSnapshot(json)
+                if (updated != null && isCurrentSession(sid)) {
+                    withContext(stateDispatcher) {
+                        applySnapshot(updated)
+                        persistCurrentGameLocked()
+                        refreshSavedGamesLocked()
+                        refreshAllLegalMovesLocked()
+                    }
+                    if (updated.gameOver && updated.totalPlies >= 4 && updated.coachReady) {
+                        runFullReview()
+                    }
+                }
             } else if (!o.optBoolean("cancelled", false) && !o.optBoolean("skipped", false)) {
-                _toast.value = "Opponent error: ${o.optString("error")}"
+                if (isCurrentSession(sid)) {
+                    _opponentError.value = "Stockfish didn't reply"
+                }
             }
         }
     }
 
+    fun retryOpponentMove() {
+        _opponentError.value = null
+        maybeRequestOpponentMove()
+    }
+
+    // Task 9: Resign
+    fun resign() {
+        NativeBridge.nativeCancelActiveWork()
+        viewModelScope.launch(stateDispatcher) {
+            val snap = BridgeParser.parseSnapshot(NativeBridge.nativeResign()) ?: return@launch
+            clearOverlays()
+            _opponentError.value = null
+            _engineThinking.value = false
+            applySnapshot(snap)
+            persistCurrentGameLocked()
+            refreshSavedGamesLocked()
+            refreshAllLegalMovesLocked()
+            if (snap.totalPlies >= 4 && snap.coachReady) {
+                runFullReview()
+            }
+        }
+    }
+
+    // Task 7, 12, 16, 18: Full review + populate mistake, threat, and opening repair decks
     fun runFullReview() {
-        val tid = _activeTabId.value
         val snap = _snapshot.value
         if (snap.totalPlies == 0) {
             _toast.value = "Play some moves or load a PGN first."
@@ -557,38 +926,135 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
             _toast.value = "Stockfish is not running yet."
             return
         }
-        clearOverlays(tid)
-        reviewTabId = tid
-        updateTabState(tid) { it.copy(reviewProgress = 0 to snap.totalPlies) }
+        val sid = snap.sessionId
+        val excluded = snap.excludedFromProgress || snap.assisted
+        clearOverlays()
+        reviewSessionId = sid
+        _reviewProgress.value = 0 to snap.totalPlies
         viewModelScope.launch(coachDispatcher) {
-            val json = NativeBridge.nativeRunFullReview()
-            updateTabState(tid) { it.copy(reviewProgress = null) }
-            if (reviewTabId == tid) reviewTabId = null
+            val json = NativeBridge.nativeRunFullReview(sid)
+            if (reviewSessionId == sid) {
+                reviewSessionId = -1
+                _reviewProgress.value = null
+            }
             val o = JSONObject(json)
             if (o.optBoolean("ok", false)) {
-                BridgeParser.parseSnapshot(json)?.let { applySnapshotForTab(tid, it) }
-                val sum = BridgeParser.parseSummary(NativeBridge.nativeGetSummary())
-                updateTabState(tid) { it.copy(summary = sum, panelTab = PlayPanelTab.SUMMARY) }
-                refreshProgress()
+                val reviewed = BridgeParser.parseSnapshot(json)
+                if (reviewed != null && isCurrentSession(sid)) {
+                    withContext(stateDispatcher) {
+                        applySnapshot(reviewed)
+                        val sum = BridgeParser.parseSummary(NativeBridge.nativeGetSummary())
+                        _summary.value = sum
+                        // Task 7: goTo(0) done by C++; show Coach tab (Game Summary at cursor == 0)
+                        _playPanelTab.value = PlayPanelTab.COACH
+                        refreshAllLegalMovesLocked()
+                        if (!excluded) {
+                            harvestPostReviewDrillsLocked(reviewed)
+                        }
+                    }
+                    refreshProgress()
+                }
             } else if (!o.optBoolean("cancelled", false)) {
                 _toast.value = "Review error: ${o.optString("error")}"
             }
         }
     }
 
+    private fun harvestPostReviewDrillsLocked(snap: SessionSnapshot) {
+        val userSide = if (snap.mode == "play") snap.human else snap.analyseAs
+
+        // 1. Mistake deck (Task 12)
+        val rawMistakes = JSONObject(NativeBridge.nativeGetMistakePuzzles()).optJSONArray("puzzles")
+        if (rawMistakes != null && rawMistakes.length() > 0) {
+            val newMistakes = buildList {
+                for (i in 0 until rawMistakes.length()) {
+                    val p = BridgeParser.parsePuzzle(rawMistakes.getJSONObject(i))
+                    val id = MistakeDrillItem.makeId(p.fen, p.sol)
+                    add(
+                        MistakeDrillItem(
+                            id = id,
+                            gameId = snap.gameId,
+                            fen = p.fen,
+                            sol = p.sol,
+                            accepted = p.accepted,
+                            themes = p.themes,
+                            themeLabels = p.themeLabels,
+                            title = p.title,
+                            note = p.note,
+                            explanation = p.explanation.joinToString("\n"),
+                            rating = p.rating,
+                            stage = 0,
+                            dueAtMs = System.currentTimeMillis() + 86_400_000L,
+                        )
+                    )
+                }
+            }
+            drillStore.addMistakes(newMistakes)
+        }
+
+        // 2. Spot the threat deck (Task 16)
+        val newThreats = mutableListOf<ThreatDrillItem>()
+        for (m in snap.moves) {
+            if (!m.reviewed || !isFlaggedCls(m.cls) || m.theme != "ignored_threat") continue
+            if (userSide >= 0 && m.stm != userSide) continue
+            if (m.beforeFen.isBlank()) continue
+            val tJson = NativeBridge.nativeGetThreatsAgainst(m.beforeFen, m.stm)
+            val td = BridgeParser.parseThreatsAgainst(tJson) ?: continue
+            if (td.kind == "none" || td.threats.isEmpty()) continue
+            newThreats += ThreatDrillItem(
+                id = ThreatDrillItem.makeId(m.beforeFen, m.stm),
+                gameId = snap.gameId,
+                fen = m.beforeFen,
+                victimColor = m.stm,
+                stage = 0,
+                dueAtMs = System.currentTimeMillis() + 86_400_000L,
+            )
+        }
+        if (newThreats.isNotEmpty()) drillStore.addThreats(newThreats)
+
+        // 3. Opening repair deck (Task 18)
+        val newOpenings = mutableListOf<OpeningDrillItem>()
+        for (i in snap.moves.indices) {
+            val m = snap.moves[i]
+            if (!m.reviewed || !isFlaggedCls(m.cls) || !m.leftBook || m.theoryMoves.isEmpty()) continue
+            if (userSide >= 0 && m.stm != userSide) continue
+            val replay = snap.moves.take(i).map { it.uci }
+            newOpenings += OpeningDrillItem(
+                id = OpeningDrillItem.makeId(snap.startFen, replay, m.theoryMoves),
+                gameId = snap.gameId,
+                startFen = snap.startFen,
+                replayUciMoves = replay,
+                departurePly = i,
+                userColor = m.stm,
+                theoryMoves = m.theoryMoves,
+                playedSan = m.san,
+                stage = 0,
+                dueAtMs = System.currentTimeMillis() + 86_400_000L,
+            )
+        }
+        if (newOpenings.isNotEmpty()) drillStore.addOpenings(newOpenings)
+
+        val (updated, _) = drillStore.load()
+        _drills.value = updated
+    }
+
+    // ---- Hint / Best moves / Threats / Ask / Navigation
     fun requestHint() {
-        val tid = _activeTabId.value
-        if (!_snapshot.value.coachReady) {
+        val snap = _snapshot.value
+        if (!snap.coachReady) {
             _toast.value = "Stockfish is not running yet."
             return
         }
-        updateTabState(tid) { it.copy(posAnalysis = null, threatsHtml = null, panelTab = PlayPanelTab.COACH) }
+        val sid = snap.sessionId
+        _posAnalysis.value = null
+        _threatsHtml.value = null
+        _playPanelTab.value = PlayPanelTab.COACH
         viewModelScope.launch(coachDispatcher) {
-            val json = NativeBridge.nativeGetHint()
+            val json = NativeBridge.nativeGetHint(sid)
             val o = JSONObject(json)
-            if (!o.optBoolean("ok", false)) return@launch
-            o.optJSONObject("snapshot")?.let { BridgeParser.parseSnapshot(it.toString())?.let { s -> applySnapshotForTab(tid, s) } }
-            val h = HintDto(
+            if (!o.optBoolean("ok", false) || !isCurrentSession(sid)) return@launch
+            o.optJSONObject("snapshot")?.let { BridgeParser.parseSnapshot(it.toString())?.let(::applySnapshot) }
+            _hint.value = HintDto(
                 level = o.optInt("level"),
                 highlightSq = o.optInt("highlightSq", -1),
                 san = o.optString("san"),
@@ -596,22 +1062,24 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
                 reason = o.optString("reason"),
                 line = o.optString("line"),
             )
-            updateTabState(tid) { it.copy(hint = h) }
         }
     }
 
     fun analyzePosition() {
-        val tid = _activeTabId.value
-        if (!_snapshot.value.coachReady) {
+        val snap = _snapshot.value
+        if (!snap.coachReady) {
             _toast.value = "Stockfish is not running yet."
             return
         }
-        updateTabState(tid) { it.copy(hint = null, threatsHtml = null, panelTab = PlayPanelTab.COACH) }
+        val sid = snap.sessionId
+        _hint.value = null
+        _threatsHtml.value = null
+        _playPanelTab.value = PlayPanelTab.COACH
         viewModelScope.launch(coachDispatcher) {
-            val json = NativeBridge.nativeAnalyzePosition()
+            val json = NativeBridge.nativeAnalyzePosition(sid)
             val o = JSONObject(json)
-            if (!o.optBoolean("ok", false)) return@launch
-            o.optJSONObject("snapshot")?.let { BridgeParser.parseSnapshot(it.toString())?.let { s -> applySnapshotForTab(tid, s) } }
+            if (!o.optBoolean("ok", false) || !isCurrentSession(sid)) return@launch
+            o.optJSONObject("snapshot")?.let { BridgeParser.parseSnapshot(it.toString())?.let(::applySnapshot) }
             val linesArr = o.optJSONArray("lines")
             val lines = if (linesArr != null) {
                 List(linesArr.length()) { i ->
@@ -625,196 +1093,427 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
             } else emptyList()
             val pw = o.optJSONArray("pressureWhite")?.let { a -> List(a.length()) { a.optString(it) } } ?: emptyList()
             val pb = o.optJSONArray("pressureBlack")?.let { a -> List(a.length()) { a.optString(it) } } ?: emptyList()
-            val pa = PosAnalysisDto(o.optString("evalText"), o.optString("words"), o.optInt("sideToMove"), pw, pb, lines)
-            updateTabState(tid) { it.copy(posAnalysis = pa) }
+            _posAnalysis.value = PosAnalysisDto(o.optString("evalText"), o.optString("words"), o.optInt("sideToMove"), pw, pb, lines)
         }
     }
 
     fun showThreats() {
-        val tid = _activeTabId.value
-        updateTabState(tid) { it.copy(hint = null, posAnalysis = null, panelTab = PlayPanelTab.COACH) }
-        viewModelScope.launch(coachDispatcher) {
-            val json = NativeBridge.nativeGetThreats()
-            val o = JSONObject(json)
+        _hint.value = null
+        _posAnalysis.value = null
+        _playPanelTab.value = PlayPanelTab.COACH
+        viewModelScope.launch(stateDispatcher) {
+            val o = JSONObject(NativeBridge.nativeGetThreats())
             if (!o.optBoolean("ok", false)) return@launch
-            o.optJSONObject("snapshot")?.let { BridgeParser.parseSnapshot(it.toString())?.let { s -> applySnapshotForTab(tid, s) } }
-            updateTabState(tid) { it.copy(threatsHtml = o.optString("html")) }
+            o.optJSONObject("snapshot")?.let { BridgeParser.parseSnapshot(it.toString())?.let(::applySnapshot) }
+            _threatsHtml.value = o.optString("html")
         }
     }
 
-    fun showSummary() {
-        val tid = _activeTabId.value
-        updateTabState(tid) { it.copy(panelTab = PlayPanelTab.SUMMARY) }
-        viewModelScope.launch(coachDispatcher) {
-            val sum = BridgeParser.parseSummary(NativeBridge.nativeGetSummary())
-            updateTabState(tid) { it.copy(summary = sum) }
+    fun showSummaryInCoach() {
+        _playPanelTab.value = PlayPanelTab.COACH
+        goTo(0)
+        viewModelScope.launch(stateDispatcher) {
+            _summary.value = BridgeParser.parseSummary(NativeBridge.nativeGetSummary())
         }
     }
 
     fun askAboutMove(prompt: String) {
-        val tid = _activeTabId.value
-        updateTabState(tid) { it.copy(panelTab = PlayPanelTab.ASK) }
+        _playPanelTab.value = PlayPanelTab.ASK
         askCoach(prompt)
     }
 
+    fun askCoach(question: String) {
+        val trimmed = question.trim()
+        if (trimmed.isEmpty()) return
+        val sid = _snapshot.value.sessionId
+        _askHistory.update { it + AskChatItem(isUser = true, text = trimmed) }
+        _askLoading.value = true
+        viewModelScope.launch(stateDispatcher) {
+            val needsEng = NativeBridge.nativeAskNeedsEngine(trimmed)
+            val json = if (needsEng) {
+                withContext(coachDispatcher) { NativeBridge.nativeAskCoach(sid, trimmed) }
+            } else {
+                NativeBridge.nativeAskCoach(sid, trimmed)
+            }
+            val o = JSONObject(json)
+            if (o.optBoolean("cancelled", false) || !isCurrentSession(sid)) {
+                _askLoading.value = false
+                return@launch
+            }
+            val ans: AskAnswerDto = BridgeParser.parseAskAnswer(json)
+            _askLoading.value = false
+            _askHistory.update { it + AskChatItem(isUser = false, text = ans.html, action = ans.action, arg = ans.arg) }
+        }
+    }
+
     fun undo() {
-        val tid = _activeTabId.value
-        clearOverlays(tid)
-        viewModelScope.launch(coachDispatcher) {
-            updateTabState(tid) { it.copy(reviewProgress = null, engineThinking = false) }
-            BridgeParser.parseSnapshot(NativeBridge.nativeUndo())?.let { applySnapshotForTab(tid, it) }
+        clearOverlays()
+        _opponentError.value = null
+        _reviewProgress.value = null
+        _engineThinking.value = false
+        NativeBridge.nativeCancelActiveWork()
+        viewModelScope.launch(stateDispatcher) {
+            BridgeParser.parseSnapshot(NativeBridge.nativeUndo())?.let {
+                applySnapshot(it)
+                persistCurrentGameLocked()
+                refreshSavedGamesLocked()
+                refreshAllLegalMovesLocked()
+            }
         }
     }
 
     fun goTo(ply: Int) {
-        val tid = _activeTabId.value
-        clearOverlays(tid)
-        viewModelScope.launch(coachDispatcher) {
-            BridgeParser.parseSnapshot(NativeBridge.nativeGoTo(ply))?.let { applySnapshotForTab(tid, it) }
+        clearOverlays()
+        viewModelScope.launch(stateDispatcher) {
+            BridgeParser.parseSnapshot(NativeBridge.nativeGoTo(ply))?.let {
+                applySnapshot(it)
+                refreshAllLegalMovesLocked()
+            }
         }
     }
 
     fun stepBack() {
-        val tid = _activeTabId.value
-        viewModelScope.launch(coachDispatcher) {
-            BridgeParser.parseSnapshot(NativeBridge.nativeStepBack())?.let { applySnapshotForTab(tid, it) }
+        clearOverlays()
+        viewModelScope.launch(stateDispatcher) {
+            BridgeParser.parseSnapshot(NativeBridge.nativeStepBack())?.let {
+                applySnapshot(it)
+                refreshAllLegalMovesLocked()
+            }
         }
     }
 
     fun stepFwd() {
-        val tid = _activeTabId.value
-        viewModelScope.launch(coachDispatcher) {
-            BridgeParser.parseSnapshot(NativeBridge.nativeStepFwd())?.let { applySnapshotForTab(tid, it) }
+        clearOverlays()
+        viewModelScope.launch(stateDispatcher) {
+            BridgeParser.parseSnapshot(NativeBridge.nativeStepFwd())?.let {
+                applySnapshot(it)
+                refreshAllLegalMovesLocked()
+            }
         }
     }
 
     fun flipBoard() {
-        val tid = _activeTabId.value
-        viewModelScope.launch(coachDispatcher) {
-            BridgeParser.parseSnapshot(NativeBridge.nativeFlip())?.let { applySnapshotForTab(tid, it) }
+        viewModelScope.launch(stateDispatcher) {
+            BridgeParser.parseSnapshot(NativeBridge.nativeFlip())?.let(::applySnapshot)
         }
     }
 
     fun toggleBestArrow() {
-        val tid = _activeTabId.value
-        viewModelScope.launch(coachDispatcher) {
-            BridgeParser.parseSnapshot(NativeBridge.nativeToggleBestArrow())?.let { applySnapshotForTab(tid, it) }
+        viewModelScope.launch(stateDispatcher) {
+            BridgeParser.parseSnapshot(NativeBridge.nativeToggleBestArrow())?.let(::applySnapshot)
         }
     }
 
     fun startPreview(kind: String, ply: Int, altIndex: Int = 0) {
-        val tid = _activeTabId.value
-        viewModelScope.launch(coachDispatcher) {
-            BridgeParser.parseSnapshot(NativeBridge.nativeStartPreview(kind, ply, altIndex))?.let { applySnapshotForTab(tid, it) }
+        viewModelScope.launch(stateDispatcher) {
+            BridgeParser.parseSnapshot(NativeBridge.nativeStartPreview(kind, ply, altIndex))?.let(::applySnapshot)
         }
     }
 
     fun stepPreview(delta: Int) {
-        val tid = _activeTabId.value
-        viewModelScope.launch(coachDispatcher) {
-            BridgeParser.parseSnapshot(NativeBridge.nativeStepPreview(delta))?.let { applySnapshotForTab(tid, it) }
+        viewModelScope.launch(stateDispatcher) {
+            BridgeParser.parseSnapshot(NativeBridge.nativeStepPreview(delta))?.let(::applySnapshot)
         }
     }
 
     fun endPreview() {
-        val tid = _activeTabId.value
-        viewModelScope.launch(coachDispatcher) {
-            BridgeParser.parseSnapshot(NativeBridge.nativeEndPreview())?.let { applySnapshotForTab(tid, it) }
+        viewModelScope.launch(stateDispatcher) {
+            BridgeParser.parseSnapshot(NativeBridge.nativeEndPreview())?.let(::applySnapshot)
         }
     }
 
-    fun loadPgn(text: String, asSide: Int, openInNewTab: Boolean = false) {
-        if (openInNewTab && _gameTabs.value.size < 6) {
-            val id = "tab-${nextTabCounter++}"
-            val newTab = GameTabState(id = id, label = "PGN Game", panelTab = PlayPanelTab.COACH)
-            _gameTabs.value = _gameTabs.value + newTab
-            _activeTabId.value = id
-            mirrorActiveTab(newTab)
-            _tab.value = AppTab.PLAY
-            val elo = _settings.value.oppElo
-            viewModelScope.launch(coachDispatcher) {
-                NativeBridge.nativeCreateTab(id, false, 0, elo)
-                loadPgnIntoTab(id, text, asSide)
-            }
-        } else {
-            val tid = _activeTabId.value
-            clearOverlays(tid)
-            viewModelScope.launch(coachDispatcher) {
-                loadPgnIntoTab(tid, text, asSide)
-            }
+    // ---- PGN / FEN (Task 10)
+    fun loadPgn(text: String, asSide: Int, isShareIntent: Boolean = false) {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) {
+            _toast.value = "That isn't a PGN"
+            return
         }
-    }
-
-    private suspend fun loadPgnIntoTab(tid: String, text: String, asSide: Int) {
-        val json = NativeBridge.nativeLoadPgn(text, asSide)
-        val o = JSONObject(json)
-        if (o.optBoolean("ok", false)) {
-            BridgeParser.parseSnapshot(json)?.let { applySnapshotForTab(tid, it) }
-            updateTabState(tid) { it.copy(summary = null, panelTab = PlayPanelTab.COACH) }
-            if (_gameTabs.value.firstOrNull { it.id == tid }?.snapshot?.coachReady == true) {
-                runFullReview()
-            }
-        } else {
-            _toast.value = o.optString("error", "Could not read PGN")
-        }
-    }
-
-    fun loadFen(fen: String, openInNewTab: Boolean = false) {
-        if (openInNewTab && _gameTabs.value.size < 6) {
-            val id = "tab-${nextTabCounter++}"
-            val newTab = GameTabState(id = id, label = "Position", panelTab = PlayPanelTab.COACH)
-            _gameTabs.value = _gameTabs.value + newTab
-            _activeTabId.value = id
-            mirrorActiveTab(newTab)
-            _tab.value = AppTab.PLAY
-            val elo = _settings.value.oppElo
-            viewModelScope.launch(coachDispatcher) {
-                NativeBridge.nativeCreateTab(id, false, 0, elo)
-                loadFenIntoTab(id, fen)
-            }
-        } else {
-            val tid = _activeTabId.value
-            clearOverlays(tid)
-            viewModelScope.launch(coachDispatcher) {
-                loadFenIntoTab(tid, fen)
+        val newId = newUuid()
+        NativeBridge.nativeCancelActiveWork()
+        viewModelScope.launch(stateDispatcher) {
+            val json = NativeBridge.nativeLoadPgn(newId, "", trimmed, asSide)
+            val o = JSONObject(json)
+            if (o.optBoolean("ok", false)) {
+                clearOverlays()
+                _opponentError.value = null
+                _summary.value = null
+                _askHistory.value = emptyList()
+                _playPanelTab.value = PlayPanelTab.COACH
+                _tab.value = AppTab.PLAY
+                _showNewGameSheet.value = false
+                BridgeParser.parseSnapshot(json)?.let { snap ->
+                    applySnapshot(snap)
+                    persistCurrentGameLocked()
+                    refreshSavedGamesLocked()
+                    refreshAllLegalMovesLocked()
+                    if (snap.coachReady) runFullReview()
+                }
+            } else {
+                _toast.value = if (isShareIntent) "That isn't a PGN" else o.optString("error", "That isn't a PGN")
             }
         }
     }
 
-    private suspend fun loadFenIntoTab(tid: String, fen: String) {
-        val json = NativeBridge.nativeLoadFen(fen)
-        val o = JSONObject(json)
-        if (o.optBoolean("ok", false)) {
-            BridgeParser.parseSnapshot(json)?.let { applySnapshotForTab(tid, it) }
-            if (_gameTabs.value.firstOrNull { it.id == tid }?.snapshot?.coachReady == true) {
-                analyzePosition()
+    fun loadFen(fen: String) {
+        val newId = newUuid()
+        NativeBridge.nativeCancelActiveWork()
+        viewModelScope.launch(stateDispatcher) {
+            val json = NativeBridge.nativeLoadFen(newId, "Custom position", fen.trim())
+            val o = JSONObject(json)
+            if (o.optBoolean("ok", false)) {
+                clearOverlays()
+                _opponentError.value = null
+                _summary.value = null
+                _askHistory.value = emptyList()
+                _playPanelTab.value = PlayPanelTab.COACH
+                _tab.value = AppTab.PLAY
+                _showNewGameSheet.value = false
+                BridgeParser.parseSnapshot(json)?.let { snap ->
+                    applySnapshot(snap)
+                    persistCurrentGameLocked()
+                    refreshSavedGamesLocked()
+                    refreshAllLegalMovesLocked()
+                    if (snap.coachReady) analyzePosition()
+                }
+            } else {
+                _toast.value = o.optString("error", "Invalid FEN")
             }
-        } else {
-            _toast.value = o.optString("error", "Invalid FEN")
         }
     }
 
-    suspend fun exportPgnText(annotated: Boolean): Result<String> = withContext(coachDispatcher) {
+    suspend fun exportPgnText(annotated: Boolean): Result<String> = withContext(stateDispatcher) {
         val o = JSONObject(NativeBridge.nativeExportPgn(annotated))
         if (o.optBoolean("ok", false)) Result.success(o.optString("pgn"))
         else Result.failure(Exception(o.optString("error", "Could not export PGN")))
     }
 
-    // ---- Learn / Train / Quiz / Ask / Progress
+    // ---- Backup & Restore (Task 14)
+    fun exportBackupZip(uri: Uri) {
+        viewModelScope.launch(stateDispatcher) {
+            persistCurrentGameLocked()
+            NativeBridge.nativeSaveProgress()
+            when (val res = backupManager.exportZip(uri)) {
+                is BackupResult.Success -> _toast.value = res.message
+                is BackupResult.Failure -> _toast.value = res.error
+            }
+        }
+    }
+
+    fun importBackupZip(uri: Uri) {
+        NativeBridge.nativeCancelActiveWork()
+        viewModelScope.launch(stateDispatcher) {
+            when (val res = backupManager.importZip(uri)) {
+                is BackupResult.Success -> {
+                    NativeBridge.nativeReloadProgress()
+                    val nextSettings = settingsStore.current()
+                    _settings.value = nextSettings
+                    NativeBridge.nativeSetSettings(
+                        nextSettings.depth, nextSettings.oppElo,
+                        nextSettings.liveCoaching, nextSettings.showArrows, nextSettings.explainTerms
+                    )
+                    NativeBridge.nativeSetLevel(nextSettings.level)
+                    val (d, _) = drillStore.load()
+                    _drills.value = d
+                    refreshSavedGamesLocked()
+                    val recent = _savedGames.value.firstOrNull()
+                    val snapJson = if (recent != null) {
+                        NativeBridge.nativeRestoreGame(
+                            recent.id, recent.title, recent.mode, recent.human, recent.analyseAs,
+                            recent.startFen, recent.uciMoves.toTypedArray(), recent.result, recent.resigned,
+                            recent.isVariation, recent.branchPly, recent.assisted, recent.excludedFromProgress,
+                            recent.whiteName, recent.blackName, recent.eventName, -1
+                        )
+                    } else {
+                        NativeBridge.nativeNewGame(newUuid(), "Analysis", false, 0, nextSettings.oppElo, false, false)
+                    }
+                    BridgeParser.parseSnapshot(snapJson)?.let {
+                        applySnapshot(it)
+                        refreshAllLegalMovesLocked()
+                    }
+                    refreshContentLists()
+                    _toast.value = res.message
+                }
+                is BackupResult.Failure -> _toast.value = res.error
+            }
+        }
+    }
+
+    // ---- Drill helpers (Tasks 6, 12, 13, 16, 18)
+    suspend fun getLegalMovesForFenAndMoves(startFen: String, uciMoves: List<String>): LegalMovesSeqDto =
+        withContext(stateDispatcher) {
+            BridgeParser.parseLegalMovesSeq(
+                NativeBridge.nativeLegalMovesForFenAndMoves(startFen, uciMoves.toTypedArray())
+            )
+        }
+
+    suspend fun getThreatsAgainst(fen: String, victimColor: Int): ThreatsAgainstDto? =
+        withContext(stateDispatcher) {
+            BridgeParser.parseThreatsAgainst(NativeBridge.nativeGetThreatsAgainst(fen, victimColor))
+        }
+
+    fun refreshDrills() {
+        viewModelScope.launch(stateDispatcher) {
+            val (d, _) = drillStore.load()
+            _drills.value = d
+        }
+    }
+
+    fun startDueMistakeDrills() {
+        val due = _drills.value.dueMistakes()
+        if (due.isEmpty()) {
+            _toast.value = "No mistake reviews due right now."
+            return
+        }
+        _mistakeDeckSession.value = ActiveMistakeDeckSession(queue = due, index = 0, updateSchedule = true, fromCurrentGame = false)
+        _trainSection.value = TrainSection.MISTAKES
+        _tab.value = AppTab.TRAIN
+    }
+
+    fun practiseAllActiveMistakes() {
+        val items = _drills.value.activeMistakes()
+        if (items.isEmpty()) {
+            _toast.value = "No mistakes saved yet. Run Review game first."
+            return
+        }
+        _mistakeDeckSession.value = ActiveMistakeDeckSession(queue = items, index = 0, updateSchedule = false, fromCurrentGame = false)
+        _trainSection.value = TrainSection.MISTAKES
+        _tab.value = AppTab.TRAIN
+    }
+
+    fun practiseGameMistakes() {
+        val gameId = _snapshot.value.gameId
+        val items = _drills.value.mistakes.filter { it.gameId == gameId }
+        if (items.isEmpty()) {
+            _toast.value = "No mistakes saved from this game."
+            return
+        }
+        _mistakeDeckSession.value = ActiveMistakeDeckSession(queue = items, index = 0, updateSchedule = false, fromCurrentGame = true)
+        _trainSection.value = TrainSection.MISTAKES
+        _tab.value = AppTab.TRAIN
+    }
+
+    // NEVER calls nativeRecordPuzzleResult — deck drills never touch puzzle rating or streak!
+    fun recordMistakeDeckOutcome(item: MistakeDrillItem, solved: Boolean) {
+        val session = _mistakeDeckSession.value ?: return
+        viewModelScope.launch(stateDispatcher) {
+            val next = drillStore.recordMistakeOutcome(item.id, solved, session.updateSchedule)
+            _drills.value = next
+        }
+    }
+
+    fun advanceMistakeDeck() {
+        _mistakeDeckSession.update { cur ->
+            if (cur == null) null
+            else if (cur.index + 1 < cur.queue.size) cur.copy(index = cur.index + 1)
+            else null
+        }
+    }
+
+    fun startThreatDrills(dueOnly: Boolean) {
+        val list = if (dueOnly) _drills.value.dueThreats() else _drills.value.activeThreats()
+        if (list.isEmpty()) return
+        _threatUpdateSchedule.value = dueOnly
+        _threatDeckQueue.value = list
+        _trainSection.value = TrainSection.THREATS
+        _tab.value = AppTab.TRAIN
+    }
+
+    fun recordThreatDeckOutcome(item: ThreatDrillItem, solved: Boolean) {
+        val updateSched = _threatUpdateSchedule.value
+        viewModelScope.launch(stateDispatcher) {
+            _drills.value = drillStore.recordThreatOutcome(item.id, solved, updateSched)
+        }
+    }
+
+    fun advanceThreatDeck() {
+        _threatDeckQueue.update { it.drop(1) }
+    }
+
+    fun startOpeningDrills(dueOnly: Boolean) {
+        val list = if (dueOnly) _drills.value.dueOpenings() else _drills.value.activeOpenings()
+        if (list.isEmpty()) return
+        _openingUpdateSchedule.value = dueOnly
+        _openingDeckQueue.value = list
+        _trainSection.value = TrainSection.OPENINGS
+        _tab.value = AppTab.TRAIN
+    }
+
+    fun recordOpeningDeckOutcome(item: OpeningDrillItem, solved: Boolean) {
+        val updateSched = _openingUpdateSchedule.value
+        viewModelScope.launch(stateDispatcher) {
+            _drills.value = drillStore.recordOpeningOutcome(item.id, solved, updateSched)
+        }
+    }
+
+    fun advanceOpeningDeck() {
+        _openingDeckQueue.update { it.drop(1) }
+    }
+
+    // Task 13: Guided review — up to 3 largest-drop flagged moves, in game order
+    fun startGuidedReview() {
+        val snap = _snapshot.value
+        val userSide = if (snap.mode == "play") snap.human else snap.analyseAs
+        val flagged = snap.moves.filter { m ->
+            m.reviewed &&
+                isFlaggedCls(m.cls) &&
+                m.beforeFen.isNotBlank() &&
+                m.bestUci.isNotBlank() &&
+                (userSide < 0 || m.stm == userSide)
+        }
+        if (flagged.isEmpty()) {
+            _toast.value = "No key mistakes found in this game."
+            return
+        }
+        val top3 = flagged.sortedByDescending { it.drop }.take(3).sortedBy { it.ply }
+        val mistakeByFen = _drills.value.mistakes.associateBy { it.fen }
+        val items = top3.map { m ->
+            val mk = mistakeByFen[m.beforeFen]
+            val accepted = buildList {
+                add(m.bestUci)
+                if (mk != null) addAll(mk.accepted)
+            }.distinct()
+            val expl = buildList {
+                if (mk != null && mk.explanation.isNotBlank()) addAll(mk.explanation.lines())
+                else if (m.bestSan.isNotBlank()) add("Best was ${m.bestSan} instead of ${m.san}.")
+            }
+            GuidedReviewItem(
+                ply = m.ply,
+                san = m.san,
+                moveLabel = moveLabelForPly(m.ply, m.san),
+                beforeFen = m.beforeFen,
+                bestSan = m.bestSan,
+                bestUci = m.bestUci,
+                acceptedUcis = accepted,
+                explanation = expl,
+                cls = m.cls,
+                drop = m.drop,
+            )
+        }
+        _guidedReviewItems.value = items
+        _showGuidedReview.value = true
+    }
+
+    fun closeGuidedReview() {
+        _showGuidedReview.value = false
+    }
+
+    // ---- Learn / Puzzles / Quiz / Progress (on cc-state so never blocked by Stockfish!)
     private fun refreshContentLists() {
         refreshLessons()
         refreshPuzzleThemes()
         refreshProgress()
+        refreshDrills()
     }
 
     fun refreshLessons() {
-        viewModelScope.launch(coachDispatcher) {
+        viewModelScope.launch(stateDispatcher) {
             _lessons.value = BridgeParser.parseLessons(NativeBridge.nativeGetLessons())
         }
     }
 
     fun openLesson(id: String) {
-        viewModelScope.launch(coachDispatcher) {
+        viewModelScope.launch(stateDispatcher) {
             val detail = BridgeParser.parseLessonDetail(NativeBridge.nativeGetLessonDetail(id))
             if (detail != null) {
                 _activeLesson.value = detail
@@ -826,7 +1525,7 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
     fun closeLesson() { _activeLesson.value = null }
 
     fun completeLesson(id: String) {
-        viewModelScope.launch(coachDispatcher) {
+        viewModelScope.launch(stateDispatcher) {
             NativeBridge.nativeCompleteLesson(id)
             _lessons.value = BridgeParser.parseLessons(NativeBridge.nativeGetLessons())
             refreshProgress()
@@ -834,7 +1533,7 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun refreshPuzzleThemes() {
-        viewModelScope.launch(coachDispatcher) {
+        viewModelScope.launch(stateDispatcher) {
             val (total, themes) = BridgeParser.parsePuzzleThemes(NativeBridge.nativeGetPuzzleThemes())
             _puzzleTotalCount.value = total
             _puzzleThemes.value = themes
@@ -843,7 +1542,6 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
 
     fun startPuzzleTheme(theme: String, switchToTab: Boolean = true) {
         _selectedPuzzleTheme.value = theme
-        _mistakeQueue.value = emptyList()
         if (switchToTab) {
             _trainSection.value = TrainSection.PUZZLES
             _tab.value = AppTab.TRAIN
@@ -852,13 +1550,7 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun loadNextPuzzle(theme: String = _selectedPuzzleTheme.value, excludeId: String = _activePuzzle.value?.id ?: "") {
-        val q = _mistakeQueue.value
-        if (q.isNotEmpty()) {
-            _activePuzzle.value = q.first()
-            _mistakeQueue.value = q.drop(1)
-            return
-        }
-        viewModelScope.launch(coachDispatcher) {
+        viewModelScope.launch(stateDispatcher) {
             val json = NativeBridge.nativePickPuzzle(theme, excludeId)
             val o = JSONObject(json)
             if (o.optBoolean("ok", false)) {
@@ -869,24 +1561,8 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun retryMistakes() {
-        viewModelScope.launch(coachDispatcher) {
-            val list = JSONObject(NativeBridge.nativeGetMistakePuzzles()).optJSONArray("puzzles")?.let { arr ->
-                List(arr.length()) { BridgeParser.parsePuzzle(arr.getJSONObject(it)) }
-            } ?: emptyList()
-            if (list.isEmpty()) {
-                _toast.value = "No mistakes to retry yet. Run Review game first."
-            } else {
-                _activePuzzle.value = list.first()
-                _mistakeQueue.value = list.drop(1)
-                _trainSection.value = TrainSection.PUZZLES
-                _tab.value = AppTab.TRAIN
-            }
-        }
-    }
-
     fun recordPuzzleResult(puzzle: PuzzleDto, solved: Boolean, hintsUsed: Int) {
-        viewModelScope.launch(coachDispatcher) {
+        viewModelScope.launch(stateDispatcher) {
             NativeBridge.nativeRecordPuzzleResult(puzzle.id, puzzle.themes.toTypedArray(), solved, puzzle.rating, hintsUsed)
             refreshProgress()
         }
@@ -897,42 +1573,24 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
             _trainSection.value = TrainSection.QUIZ
             _tab.value = AppTab.TRAIN
         }
-        viewModelScope.launch(coachDispatcher) {
+        viewModelScope.launch(stateDispatcher) {
             _quizQuestions.value = BridgeParser.parseQuiz(NativeBridge.nativeGenerateQuiz(kind, count))
         }
     }
 
     fun recordQuizResult(kind: String, score: Int, total: Int) {
-        viewModelScope.launch(coachDispatcher) {
+        viewModelScope.launch(stateDispatcher) {
             NativeBridge.nativeRecordQuizResult(kind, score, total)
             refreshProgress()
         }
     }
 
-    fun askCoach(question: String) {
-        val trimmed = question.trim()
-        if (trimmed.isEmpty()) return
-        val tid = _activeTabId.value
-        updateTabState(tid) {
-            it.copy(
-                askHistory = it.askHistory + AskChatItem(isUser = true, text = trimmed),
-                askLoading = true
-            )
-        }
-        viewModelScope.launch(coachDispatcher) {
-            val ans: AskAnswerDto = BridgeParser.parseAskAnswer(NativeBridge.nativeAskCoach(trimmed))
-            updateTabState(tid) {
-                it.copy(
-                    askLoading = false,
-                    askHistory = it.askHistory + AskChatItem(isUser = false, text = ans.html, action = ans.action, arg = ans.arg)
-                )
-            }
-        }
-    }
-
     fun refreshProgress() {
-        viewModelScope.launch(coachDispatcher) {
-            _progress.value = BridgeParser.parseProgress(NativeBridge.nativeGetProgress())
+        viewModelScope.launch(stateDispatcher) {
+            val prog = BridgeParser.parseProgress(NativeBridge.nativeGetProgress())
+            _progress.value = prog
+            _activeFocus.value = computeActiveFocus(prog)
+            updateFocusOutcome(_snapshot.value)
         }
     }
 
@@ -944,7 +1602,6 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
             "review" -> {
                 selectTab(AppTab.PLAY)
                 selectPlayPanelTab(PlayPanelTab.COACH)
-                _showProgressSheet.value = false
             }
         }
     }
@@ -954,6 +1611,7 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
         NativeBridge.setReviewProgressListener(null)
         NativeBridge.nativeCancelActiveWork()
         NativeBridge.nativeStopEngines()
+        stateExecutor.shutdownNow()
         coachExecutor.shutdownNow()
         oppExecutor.shutdownNow()
     }

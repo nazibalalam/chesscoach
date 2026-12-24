@@ -2,8 +2,8 @@ package com.chesscoach.app.nativebridge
 
 /**
  * Thin JNI gateway to libchesscoach_native.so.
- * All engine-backed calls MUST be invoked off the main thread on dedicated
- * coach/opponent coroutine dispatchers.
+ * Engine-backed calls run on dedicated coach/opponent dispatchers;
+ * all state/UI/navigation/lesson/puzzle calls run on the non-blocking state dispatcher.
  */
 object NativeBridge {
     init {
@@ -23,21 +23,58 @@ object NativeBridge {
     }
 
     external fun nativeInit(filesDir: String)
-    external fun nativeStartEngines(stockfishPath: String, threads: Int, hashMb: Int): String
+    external fun nativeReloadProgress(): String
+    external fun nativeStartEngines(stockfishPath: String): String
     external fun nativeStopEngines()
     external fun nativeEngineStatus(): String
 
     external fun nativeSnapshot(): String
-    external fun nativeListTabs(): String
-    external fun nativeCreateTab(id: String, playMode: Boolean, humanColor: Int, elo: Int): String
-    external fun nativeSwitchTab(id: String): String
-    external fun nativeCloseTab(id: String): String
-    external fun nativeNewGame(playMode: Boolean, humanColor: Int, elo: Int): String
+    external fun nativeExportGame(): String
+    external fun nativeNewGame(
+        gameId: String,
+        title: String,
+        playMode: Boolean,
+        humanColor: Int,
+        elo: Int,
+        assisted: Boolean,
+        excludedFromProgress: Boolean
+    ): String
+    external fun nativeStartFromPosition(
+        gameId: String,
+        title: String,
+        fen: String,
+        humanColor: Int,
+        elo: Int,
+        assisted: Boolean,
+        excludedFromProgress: Boolean
+    ): String
+    external fun nativeRestoreGame(
+        gameId: String,
+        title: String,
+        mode: String,
+        humanColor: Int,
+        analyseAs: Int,
+        startFen: String,
+        uciMoves: Array<String>,
+        result: String,
+        resigned: Boolean,
+        isVariation: Boolean,
+        branchPly: Int,
+        assisted: Boolean,
+        excludedFromProgress: Boolean,
+        whiteName: String,
+        blackName: String,
+        eventName: String,
+        cursorPly: Int
+    ): String
+    external fun nativeSetGameMeta(
+        gameId: String,
+        title: String,
+        assisted: Boolean,
+        excludedFromProgress: Boolean
+    ): String
     external fun nativeSetSettings(
         depth: Int,
-        threads: Int,
-        hashMb: Int,
-        oppMs: Int,
         oppElo: Int,
         liveCoaching: Boolean,
         showArrows: Boolean,
@@ -46,7 +83,9 @@ object NativeBridge {
     external fun nativeSetLevel(level: Int): String
 
     external fun nativeLegalMovesFrom(sq: Int): String
+    external fun nativeLegalMovesForFenAndMoves(startFen: String, uciMoves: Array<String>): String
     external fun nativeApplyUciMove(uci: String, user: Boolean): String
+    external fun nativeResign(): String
     external fun nativeUndo(): String
     external fun nativeGoTo(ply: Int): String
     external fun nativeStepBack(): String
@@ -59,16 +98,19 @@ object NativeBridge {
     external fun nativeEndPreview(): String
 
     external fun nativeCancelActiveWork()
-    external fun nativeRequestOpponentMove(): String
-    external fun nativeReviewPly(ply: Int): String
-    external fun nativeRunFullReview(): String
-    external fun nativeGetHint(): String
-    external fun nativeAnalyzePosition(): String
+    external fun nativeCheckSafetyNet(prevFen: String, userUci: String): String
+    external fun nativeGetThreatsAgainst(fen: String, victimColor: Int): String
+
+    external fun nativeRequestOpponentMove(sessionId: Int): String
+    external fun nativeReviewPly(sessionId: Int, ply: Int): String
+    external fun nativeRunFullReview(sessionId: Int): String
+    external fun nativeGetHint(sessionId: Int): String
+    external fun nativeAnalyzePosition(sessionId: Int): String
     external fun nativeGetThreats(): String
     external fun nativeGetSummary(): String
 
-    external fun nativeLoadPgn(pgnText: String, asSide: Int): String
-    external fun nativeLoadFen(fen: String): String
+    external fun nativeLoadPgn(gameId: String, title: String, pgnText: String, asSide: Int): String
+    external fun nativeLoadFen(gameId: String, title: String, fen: String): String
     external fun nativeExportPgn(annotated: Boolean): String
 
     external fun nativeGetLessons(): String
@@ -89,7 +131,8 @@ object NativeBridge {
     external fun nativeGenerateQuiz(kind: String, count: Int): String
     external fun nativeRecordQuizResult(kind: String, score: Int, total: Int): String
 
-    external fun nativeAskCoach(question: String): String
+    external fun nativeAskNeedsEngine(question: String): Boolean
+    external fun nativeAskCoach(sessionId: Int, question: String): String
     external fun nativeGetProgress(): String
     external fun nativeSaveProgress(): String
 }

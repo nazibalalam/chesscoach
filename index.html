@@ -4,15 +4,67 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Chess Coach 2.0</title>
-    <meta name="description" content="A chess coach that teaches instead of just printing engine numbers: Play & Review, 25 interactive lessons, 186 tactical puzzles, quizzes, Ask the Coach, and Progress tracking." />
+    <meta
+      name="description"
+      content="Chess Coach 2.0 — native Android app (Kotlin + Jetpack Compose) backed by the shared C++17 coaching core and Stockfish."
+    />
     <meta property="og:title" content="Chess Coach 2.0" />
-    <meta property="og:description" content="A chess coach that teaches instead of just printing engine numbers: Play & Review, 25 interactive lessons, 186 tactical puzzles, quizzes, Ask the Coach, and Progress tracking." />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+    <meta
+      property="og:description"
+      content="Chess Coach 2.0 — native Android app (Kotlin + Jetpack Compose) backed by the shared C++17 coaching core and Stockfish."
+    />
+    <style>
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: #14171a;
+        color: #e8e5df;
+        font-family: system-ui, -apple-system, sans-serif;
+        padding: 24px;
+        box-sizing: border-box;
+      }
+      main {
+        max-width: 440px;
+        background: #1d2227;
+        border: 1px solid #2c333a;
+        border-radius: 16px;
+        padding: 28px;
+        line-height: 1.55;
+      }
+      h1 {
+        margin: 0 0 10px;
+        font-size: 20px;
+        font-weight: 600;
+      }
+      p {
+        margin: 0 0 12px;
+        color: #b4bcc4;
+        font-size: 14px;
+      }
+      p:last-child {
+        margin-bottom: 0;
+      }
+      code {
+        background: #14171a;
+        color: #e8e5df;
+        padding: 2px 6px;
+        border-radius: 6px;
+        font-size: 13px;
+      }
+    </style>
   </head>
-  <body class="bg-[#1e1d1a] text-[#e8e5df] antialiased selection:bg-[#6cbf3c]/30">
-    <div id="root"></div>
-    <script type="module" src="/src/main.tsx"></script>
+  <body>
+    <main>
+      <h1>Chess Coach 2.0</h1>
+      <p>The separate web preview codebase has been removed.</p>
+      <p>
+        This repository now contains the native Android app in <code>android/</code>
+        and the shared C++17 coaching core (<code>*.hpp</code>). Build the APK using
+        Android Studio or <code>.github/workflows/build-android.yml</code>.
+      </p>
+    </main>
   </body>
 </html>

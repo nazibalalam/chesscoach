@@ -59,10 +59,13 @@ Java_com_chesscoach_app_nativebridge_NativeBridge_nativeInit(JNIEnv *env, jobjec
 }
 
 JNIEXPORT jstring JNICALL
-Java_com_chesscoach_app_nativebridge_NativeBridge_nativeStartEngines(JNIEnv *env, jobject, jstring stockfishPath, jint threads, jint hashMb) {
-	return safeCall(env, [&] {
-		return core().startEngines(fromJString(env, stockfishPath), threads, hashMb);
-	});
+Java_com_chesscoach_app_nativebridge_NativeBridge_nativeReloadProgress(JNIEnv *env, jobject) {
+	return safeCall(env, [&] { return core().reloadProgressJson(); });
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_chesscoach_app_nativebridge_NativeBridge_nativeStartEngines(JNIEnv *env, jobject, jstring stockfishPath) {
+	return safeCall(env, [&] { return core().startEngines(fromJString(env, stockfishPath)); });
 }
 
 JNIEXPORT void JNICALL
@@ -81,34 +84,67 @@ Java_com_chesscoach_app_nativebridge_NativeBridge_nativeSnapshot(JNIEnv *env, jo
 }
 
 JNIEXPORT jstring JNICALL
-Java_com_chesscoach_app_nativebridge_NativeBridge_nativeListTabs(JNIEnv *env, jobject) {
-	return safeCall(env, [&] { return core().listTabsJson(); });
+Java_com_chesscoach_app_nativebridge_NativeBridge_nativeExportGame(JNIEnv *env, jobject) {
+	return safeCall(env, [&] { return core().exportGameJson(); });
 }
 
 JNIEXPORT jstring JNICALL
-Java_com_chesscoach_app_nativebridge_NativeBridge_nativeCreateTab(JNIEnv *env, jobject, jstring id, jboolean playMode, jint humanColor, jint elo) {
-	return safeCall(env, [&] { return core().createTabJson(fromJString(env, id), playMode == JNI_TRUE, humanColor, elo); });
-}
-
-JNIEXPORT jstring JNICALL
-Java_com_chesscoach_app_nativebridge_NativeBridge_nativeSwitchTab(JNIEnv *env, jobject, jstring id) {
-	return safeCall(env, [&] { return core().switchTabJson(fromJString(env, id)); });
-}
-
-JNIEXPORT jstring JNICALL
-Java_com_chesscoach_app_nativebridge_NativeBridge_nativeCloseTab(JNIEnv *env, jobject, jstring id) {
-	return safeCall(env, [&] { return core().closeTabJson(fromJString(env, id)); });
-}
-
-JNIEXPORT jstring JNICALL
-Java_com_chesscoach_app_nativebridge_NativeBridge_nativeNewGame(JNIEnv *env, jobject, jboolean playMode, jint humanColor, jint elo) {
-	return safeCall(env, [&] { return core().newGameJson(playMode == JNI_TRUE, humanColor, elo); });
-}
-
-JNIEXPORT jstring JNICALL
-Java_com_chesscoach_app_nativebridge_NativeBridge_nativeSetSettings(JNIEnv *env, jobject, jint depth, jint threads, jint hashMb, jint oppMs, jint oppElo, jboolean liveCoaching, jboolean showArrows, jboolean explainTerms) {
+Java_com_chesscoach_app_nativebridge_NativeBridge_nativeNewGame(
+    JNIEnv *env, jobject, jstring gameId, jstring title,
+    jboolean playMode, jint humanColor, jint elo, jboolean assisted, jboolean excludedFromProgress) {
 	return safeCall(env, [&] {
-		return core().setSettingsJson(depth, threads, hashMb, oppMs, oppElo, liveCoaching == JNI_TRUE, showArrows == JNI_TRUE, explainTerms == JNI_TRUE);
+		return core().newGameJson(
+		    fromJString(env, gameId), fromJString(env, title),
+		    playMode == JNI_TRUE, humanColor, elo,
+		    assisted == JNI_TRUE, excludedFromProgress == JNI_TRUE);
+	});
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_chesscoach_app_nativebridge_NativeBridge_nativeStartFromPosition(
+    JNIEnv *env, jobject, jstring gameId, jstring title, jstring fen,
+    jint humanColor, jint elo, jboolean assisted, jboolean excludedFromProgress) {
+	return safeCall(env, [&] {
+		return core().startFromPositionJson(
+		    fromJString(env, gameId), fromJString(env, title), fromJString(env, fen),
+		    humanColor, elo, assisted == JNI_TRUE, excludedFromProgress == JNI_TRUE);
+	});
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_chesscoach_app_nativebridge_NativeBridge_nativeRestoreGame(
+    JNIEnv *env, jobject,
+    jstring gameId, jstring title, jstring mode, jint humanColor, jint analyseAs,
+    jstring startFen, jobjectArray uciMoves, jstring result, jboolean resigned,
+    jboolean isVariation, jint branchPly, jboolean assisted, jboolean excludedFromProgress,
+    jstring whiteName, jstring blackName, jstring eventName, jint cursorPly) {
+	return safeCall(env, [&] {
+		return core().restoreGameJson(
+		    fromJString(env, gameId), fromJString(env, title), fromJString(env, mode),
+		    humanColor, analyseAs, fromJString(env, startFen), fromStringArray(env, uciMoves),
+		    fromJString(env, result), resigned == JNI_TRUE, isVariation == JNI_TRUE, branchPly,
+		    assisted == JNI_TRUE, excludedFromProgress == JNI_TRUE,
+		    fromJString(env, whiteName), fromJString(env, blackName), fromJString(env, eventName),
+		    cursorPly);
+	});
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_chesscoach_app_nativebridge_NativeBridge_nativeSetGameMeta(
+    JNIEnv *env, jobject, jstring gameId, jstring title, jboolean assisted, jboolean excludedFromProgress) {
+	return safeCall(env, [&] {
+		return core().setGameMetaJson(
+		    fromJString(env, gameId), fromJString(env, title),
+		    assisted == JNI_TRUE, excludedFromProgress == JNI_TRUE);
+	});
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_chesscoach_app_nativebridge_NativeBridge_nativeSetSettings(
+    JNIEnv *env, jobject, jint depth, jint oppElo, jboolean liveCoaching, jboolean showArrows, jboolean explainTerms) {
+	return safeCall(env, [&] {
+		return core().setSettingsJson(
+		    depth, oppElo, liveCoaching == JNI_TRUE, showArrows == JNI_TRUE, explainTerms == JNI_TRUE);
 	});
 }
 
@@ -123,8 +159,21 @@ Java_com_chesscoach_app_nativebridge_NativeBridge_nativeLegalMovesFrom(JNIEnv *e
 }
 
 JNIEXPORT jstring JNICALL
+Java_com_chesscoach_app_nativebridge_NativeBridge_nativeLegalMovesForFenAndMoves(
+    JNIEnv *env, jobject, jstring startFen, jobjectArray uciMoves) {
+	return safeCall(env, [&] {
+		return core().legalMovesForFenAndMovesJson(fromJString(env, startFen), fromStringArray(env, uciMoves));
+	});
+}
+
+JNIEXPORT jstring JNICALL
 Java_com_chesscoach_app_nativebridge_NativeBridge_nativeApplyUciMove(JNIEnv *env, jobject, jstring uci, jboolean user) {
 	return safeCall(env, [&] { return core().applyUciMoveJson(fromJString(env, uci), user == JNI_TRUE); });
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_chesscoach_app_nativebridge_NativeBridge_nativeResign(JNIEnv *env, jobject) {
+	return safeCall(env, [&] { return core().resignJson(); });
 }
 
 JNIEXPORT jstring JNICALL
@@ -178,37 +227,47 @@ Java_com_chesscoach_app_nativebridge_NativeBridge_nativeCancelActiveWork(JNIEnv 
 }
 
 JNIEXPORT jstring JNICALL
-Java_com_chesscoach_app_nativebridge_NativeBridge_nativeRequestOpponentMove(JNIEnv *env, jobject) {
-	return safeCall(env, [&] { return core().requestOpponentMoveJson(); });
+Java_com_chesscoach_app_nativebridge_NativeBridge_nativeCheckSafetyNet(JNIEnv *env, jobject, jstring prevFen, jstring userUci) {
+	return safeCall(env, [&] { return core().checkSafetyNetJson(fromJString(env, prevFen), fromJString(env, userUci)); });
 }
 
 JNIEXPORT jstring JNICALL
-Java_com_chesscoach_app_nativebridge_NativeBridge_nativeReviewPly(JNIEnv *env, jobject, jint ply) {
-	return safeCall(env, [&] { return core().reviewPlyJson(ply); });
+Java_com_chesscoach_app_nativebridge_NativeBridge_nativeGetThreatsAgainst(JNIEnv *env, jobject, jstring fen, jint victimColor) {
+	return safeCall(env, [&] { return core().getThreatsAgainstJson(fromJString(env, fen), victimColor); });
 }
 
 JNIEXPORT jstring JNICALL
-Java_com_chesscoach_app_nativebridge_NativeBridge_nativeRunFullReview(JNIEnv *env, jobject thiz) {
+Java_com_chesscoach_app_nativebridge_NativeBridge_nativeRequestOpponentMove(JNIEnv *env, jobject, jint sessionId) {
+	return safeCall(env, [&] { return core().requestOpponentMoveJson(sessionId); });
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_chesscoach_app_nativebridge_NativeBridge_nativeReviewPly(JNIEnv *env, jobject, jint sessionId, jint ply) {
+	return safeCall(env, [&] { return core().reviewPlyJson(sessionId, ply); });
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_chesscoach_app_nativebridge_NativeBridge_nativeRunFullReview(JNIEnv *env, jobject thiz, jint sessionId) {
 	return safeCall(env, [&] {
 		jclass cls = env->GetObjectClass(thiz);
 		jmethodID onProg = env->GetMethodID(cls, "onReviewProgress", "(II)V");
 		auto cb = [&](int cur, int total) {
 			if (onProg) env->CallVoidMethod(thiz, onProg, cur, total);
 		};
-		std::string res = core().runFullReviewJson(cb);
+		std::string res = core().runFullReviewJson(sessionId, cb);
 		env->DeleteLocalRef(cls);
 		return res;
 	});
 }
 
 JNIEXPORT jstring JNICALL
-Java_com_chesscoach_app_nativebridge_NativeBridge_nativeGetHint(JNIEnv *env, jobject) {
-	return safeCall(env, [&] { return core().getHintJson(); });
+Java_com_chesscoach_app_nativebridge_NativeBridge_nativeGetHint(JNIEnv *env, jobject, jint sessionId) {
+	return safeCall(env, [&] { return core().getHintJson(sessionId); });
 }
 
 JNIEXPORT jstring JNICALL
-Java_com_chesscoach_app_nativebridge_NativeBridge_nativeAnalyzePosition(JNIEnv *env, jobject) {
-	return safeCall(env, [&] { return core().analyzePositionJson(); });
+Java_com_chesscoach_app_nativebridge_NativeBridge_nativeAnalyzePosition(JNIEnv *env, jobject, jint sessionId) {
+	return safeCall(env, [&] { return core().analyzePositionJson(sessionId); });
 }
 
 JNIEXPORT jstring JNICALL
@@ -222,13 +281,17 @@ Java_com_chesscoach_app_nativebridge_NativeBridge_nativeGetSummary(JNIEnv *env, 
 }
 
 JNIEXPORT jstring JNICALL
-Java_com_chesscoach_app_nativebridge_NativeBridge_nativeLoadPgn(JNIEnv *env, jobject, jstring pgnText, jint asSide) {
-	return safeCall(env, [&] { return core().loadPgnJson(fromJString(env, pgnText), asSide); });
+Java_com_chesscoach_app_nativebridge_NativeBridge_nativeLoadPgn(JNIEnv *env, jobject, jstring gameId, jstring title, jstring pgnText, jint asSide) {
+	return safeCall(env, [&] {
+		return core().loadPgnJson(fromJString(env, gameId), fromJString(env, title), fromJString(env, pgnText), asSide);
+	});
 }
 
 JNIEXPORT jstring JNICALL
-Java_com_chesscoach_app_nativebridge_NativeBridge_nativeLoadFen(JNIEnv *env, jobject, jstring fen) {
-	return safeCall(env, [&] { return core().loadFenJson(fromJString(env, fen)); });
+Java_com_chesscoach_app_nativebridge_NativeBridge_nativeLoadFen(JNIEnv *env, jobject, jstring gameId, jstring title, jstring fen) {
+	return safeCall(env, [&] {
+		return core().loadFenJson(fromJString(env, gameId), fromJString(env, title), fromJString(env, fen));
+	});
 }
 
 JNIEXPORT jstring JNICALL
@@ -283,9 +346,18 @@ Java_com_chesscoach_app_nativebridge_NativeBridge_nativeRecordQuizResult(JNIEnv 
 	return safeCall(env, [&] { return core().recordQuizResultJson(fromJString(env, kind), score, total); });
 }
 
+JNIEXPORT jboolean JNICALL
+Java_com_chesscoach_app_nativebridge_NativeBridge_nativeAskNeedsEngine(JNIEnv *env, jobject, jstring question) {
+	try {
+		return core().askNeedsEngine(fromJString(env, question)) ? JNI_TRUE : JNI_FALSE;
+	} catch (...) {
+		return JNI_FALSE;
+	}
+}
+
 JNIEXPORT jstring JNICALL
-Java_com_chesscoach_app_nativebridge_NativeBridge_nativeAskCoach(JNIEnv *env, jobject, jstring question) {
-	return safeCall(env, [&] { return core().askCoachJson(fromJString(env, question)); });
+Java_com_chesscoach_app_nativebridge_NativeBridge_nativeAskCoach(JNIEnv *env, jobject, jint sessionId, jstring question) {
+	return safeCall(env, [&] { return core().askCoachJson(sessionId, fromJString(env, question)); });
 }
 
 JNIEXPORT jstring JNICALL

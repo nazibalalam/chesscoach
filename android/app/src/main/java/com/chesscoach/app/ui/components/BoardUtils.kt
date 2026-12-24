@@ -49,3 +49,29 @@ fun sideToMoveFromFen(fen: String): Int {
     val parts = fen.split(' ')
     return if (parts.getOrNull(1) == "b") 1 else 0
 }
+
+fun isPieceColor(ch: Char, color: Int): Boolean {
+    if (ch == '.') return false
+    return if (color == 0) ch.isUpperCase() else ch.isLowerCase()
+}
+
+fun isPromotionMove(board: String, from: Int, to: Int): Boolean {
+    if (from !in 0..63 || to !in 0..63 || board.length != 64) return false
+    val pc = board[from]
+    if (pc != 'P' && pc != 'p') return false
+    val toRank = to shr 3
+    return (pc == 'P' && toRank == 7) || (pc == 'p' && toRank == 0)
+}
+
+fun kingSqOfColor(board: String, color: Int): Int {
+    val target = if (color == 0) 'K' else 'k'
+    return board.indexOf(target)
+}
+
+fun moveLabelForPly(ply: Int, san: String): String {
+    val moveNum = (ply / 2) + 1
+    return if ((ply and 1) == 0) "$moveNum. $san" else "$moveNum... $san"
+}
+
+fun isFlaggedCls(cls: String): Boolean =
+    cls == "Inaccuracy" || cls == "Mistake" || cls == "Blunder"

@@ -15,7 +15,7 @@ android {
         applicationId = "com.chesscoach.app"
         minSdk = 29 // Android 10
         targetSdk = 36 // Android 16 (Play-ready)
-        versionCode = 1
+        versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()?.coerceAtLeast(1) ?: 1
         versionName = "2.0.0"
 
         ndk {
@@ -26,6 +26,20 @@ android {
             cmake {
                 cppFlags += listOf("-std=c++17", "-O2", "-fexceptions", "-frtti")
                 arguments += listOf("-DANDROID_STL=c++_shared")
+            }
+        }
+    }
+
+    val ciKeystorePath = System.getenv("KEYSTORE_PATH")
+    val hasCiKeystore = !ciKeystorePath.isNullOrBlank() && file(ciKeystorePath).exists()
+
+    signingConfigs {
+        if (hasCiKeystore) {
+            create("ciDebug") {
+                storeFile = file(ciKeystorePath!!)
+                storePassword = System.getenv("KEYSTORE_PASSWORD") ?: ""
+                keyAlias = System.getenv("KEY_ALIAS") ?: ""
+                keyPassword = System.getenv("KEY_PASSWORD") ?: ""
             }
         }
     }
@@ -44,6 +58,9 @@ android {
         debug {
             isDebuggable = true
             applicationIdSuffix = ".debug"
+            if (hasCiKeystore) {
+                signingConfig = signingConfigs.getByName("ciDebug")
+            }
         }
     }
 

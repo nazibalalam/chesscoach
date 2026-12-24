@@ -1,7 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=Chess Coach
-Comment=Chess coach that explains your mistakes (Stockfish)
-Exec=chesscoach-gui
-Icon=applications-games
-Categories=Game;BoardGame;

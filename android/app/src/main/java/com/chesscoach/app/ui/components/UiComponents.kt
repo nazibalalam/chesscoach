@@ -17,12 +17,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.chesscoach.app.ui.theme.CoachColors
 import com.chesscoach.app.ui.theme.CoachDimens
+import com.chesscoach.app.ui.theme.coachGlassSurface
 
 /**
  * Clean single-line segmented control shared across Play, Train, Quiz, and Settings.
@@ -35,13 +38,14 @@ fun <T> SegmentedControl(
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val outerShape = RoundedCornerShape(CoachDimens.RadiusMd)
+    val innerShape = RoundedCornerShape(CoachDimens.RadiusMd - 3.dp)
+    val isGlass = CoachColors.isGlass
     Row(
         modifier = modifier
             .fillMaxWidth()
             .height(CoachDimens.SegmentedHeight)
-            .clip(RoundedCornerShape(CoachDimens.RadiusMd))
-            .background(CoachColors.SurfaceElevated)
-            .border(1.dp, CoachColors.Border, RoundedCornerShape(CoachDimens.RadiusMd))
+            .coachGlassSurface(shape = outerShape, baseColor = CoachColors.SurfaceElevated, borderWidth = 1.dp)
             .padding(3.dp),
         horizontalArrangement = Arrangement.spacedBy(2.dp)
     ) {
@@ -51,12 +55,18 @@ fun <T> SegmentedControl(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
-                    .clip(RoundedCornerShape(CoachDimens.RadiusMd - 3.dp))
-                    .background(if (isSelected) CoachColors.Surface else androidx.compose.ui.graphics.Color.Transparent)
-                    .border(
-                        width = if (isSelected) 1.dp else 0.dp,
-                        color = if (isSelected) CoachColors.Border else androidx.compose.ui.graphics.Color.Transparent,
-                        shape = RoundedCornerShape(CoachDimens.RadiusMd - 3.dp)
+                    .then(
+                        if (isSelected) {
+                            Modifier.coachGlassSurface(
+                                shape = innerShape,
+                                baseColor = if (isGlass) CoachColors.AccentSoft else CoachColors.Surface,
+                                borderWidth = 1.dp
+                            )
+                        } else {
+                            Modifier
+                                .clip(innerShape)
+                                .background(Color.Transparent)
+                        }
                     )
                     .clickable { onSelect(id) },
                 contentAlignment = Alignment.Center
@@ -83,11 +93,15 @@ fun StackedChoiceRow(
     highlighted: Boolean = false,
     onClick: () -> Unit,
 ) {
+    val shape = RoundedCornerShape(CoachDimens.RadiusMd)
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(CoachDimens.RadiusMd))
-            .background(if (highlighted) CoachColors.AccentSoft else CoachColors.SurfaceHigh)
+            .coachGlassSurface(
+                shape = shape,
+                baseColor = if (highlighted) CoachColors.AccentSoft else CoachColors.SurfaceHigh,
+                borderWidth = if (CoachColors.isGlass) 0.75.dp else 0.dp
+            )
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -121,23 +135,34 @@ fun CompactActionButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val bg = when {
-        !enabled -> CoachColors.SurfaceElevated
-        primary -> CoachColors.Accent
-        else -> CoachColors.SurfaceElevated
-    }
+    val shape = RoundedCornerShape(CoachDimens.RadiusMd)
+    val isGlass = CoachColors.isGlass
     val fg = when {
         !enabled -> CoachColors.TextMuted
         primary -> CoachColors.OnAccent
         else -> CoachColors.TextPrimary
     }
-    val borderCol = if (primary || !enabled) androidx.compose.ui.graphics.Color.Transparent else CoachColors.Border
-    Box(
-        modifier = modifier
+    val boxModifier = when {
+        primary && enabled && isGlass -> modifier
             .height(36.dp)
-            .clip(RoundedCornerShape(CoachDimens.RadiusMd))
-            .background(bg)
-            .border(1.dp, borderCol, RoundedCornerShape(CoachDimens.RadiusMd))
+            .clip(shape)
+            .background(CoachColors.Accent)
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(Color.White.copy(alpha = 0.28f), Color.Transparent)
+                )
+            )
+            .border(1.dp, Color.White.copy(alpha = 0.35f), shape)
+        primary && enabled -> modifier
+            .height(36.dp)
+            .clip(shape)
+            .background(CoachColors.Accent)
+        else -> modifier
+            .height(36.dp)
+            .coachGlassSurface(shape = shape, baseColor = CoachColors.SurfaceElevated, borderWidth = 1.dp)
+    }
+    Box(
+        modifier = boxModifier
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 12.dp),
         contentAlignment = Alignment.Center

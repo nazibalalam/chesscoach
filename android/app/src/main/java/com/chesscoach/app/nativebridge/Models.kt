@@ -19,6 +19,13 @@ data class MoveItemDto(
     val cls: String,
     val symbol: String,
     val color: String,
+    val theme: String = "",
+    val drop: Double = 0.0,
+    val bestSan: String = "",
+    val bestUci: String = "",
+    val leftBook: Boolean = false,
+    val theoryMoves: List<String> = emptyList(),
+    val beforeFen: String = "",
 )
 
 data class ReviewDto(
@@ -27,6 +34,7 @@ data class ReviewDto(
     val san: String,
     val mover: Int,
     val cls: String,
+    val theme: String = "",
     val symbol: String,
     val badge: String,
     val color: String,
@@ -36,6 +44,8 @@ data class ReviewDto(
     val wpBest: Double,
     val wpPlayed: Double,
     val bestSan: String,
+    val bestUci: String = "",
+    val beforeFen: String = "",
     val hasBest: Boolean,
     val hasAfterPv: Boolean,
     val hasBestPv: Boolean,
@@ -55,20 +65,32 @@ data class ReviewDto(
     val eco: String,
     val openingIdea: String,
     val book: Boolean,
+    val leftBook: Boolean = false,
+    val theoryMoves: List<String> = emptyList(),
     val terms: List<TermDto>,
     val alts: List<AltLineDto>,
 )
 
 data class SessionSnapshot(
-    val tabId: String = "tab-1",
+    val sessionId: Int = 1,
+    val gameId: String = "default",
+    val gameTitle: String = "Analysis",
+    val isVariation: Boolean = false,
+    val branchPly: Int = -1,
+    val assisted: Boolean = false,
+    val excludedFromProgress: Boolean = false,
+    val resigned: Boolean = false,
+    val allReviewed: Boolean = false,
     val openingName: String = "",
     val whiteName: String = "",
     val blackName: String = "",
     val eventName: String = "",
+    val startFen: String = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
     val fen: String = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
     val board: String = "RNBQKBNRPPPPPPPP................................pppppppprnbqkbnr",
     val stm: Int = 0,
     val inCheck: Boolean = false,
+    val inCheckSq: Int = -1,
     val lastFrom: Int = -1,
     val lastTo: Int = -1,
     val mode: String = "free",
@@ -91,6 +113,7 @@ data class SessionSnapshot(
     val explainTerms: Boolean = true,
     val coachReady: Boolean = false,
     val oppReady: Boolean = false,
+    val statusNote: String = "",
     val evalText: String = "",
     val evalWinPct: Double = 50.0,
     val hintSq: Int = -1,
@@ -107,6 +130,66 @@ data class SessionSnapshot(
     val prevUserReview: ReviewDto? = null,
     val oppWarnings: List<String> = emptyList(),
     val oppOpportunity: String = "",
+)
+
+data class ThreatMoveDto(
+    val uci: String,
+    val from: Int,
+    val to: Int,
+    val kind: String,
+    val gain: Int,
+    val san: String,
+    val text: String,
+)
+
+data class ThreatsAgainstDto(
+    val kind: String, // "none", "mate", "win"
+    val victimColor: Int,
+    val maxGain: Int,
+    val threats: List<ThreatMoveDto>,
+)
+
+data class LegalMovesSeqDto(
+    val ok: Boolean,
+    val fen: String = "",
+    val board: String = "",
+    val stm: Int = 0,
+    val inCheck: Boolean = false,
+    val inCheckSq: Int = -1,
+    val moves: List<LegalMoveDto> = emptyList(),
+)
+
+data class VariationBranchDto(
+    val branchPly: Int,
+    val parentTitle: String,
+    val startFen: String,
+    val newMoves: List<String>,
+    val analyseAs: Int,
+)
+
+data class FocusInfo(
+    val theme: String,
+    val title: String,
+    val shortPrompt: String,
+    val count: Int,
+)
+
+data class FocusOutcome(
+    val focus: FocusInfo,
+    val brokenMoves: List<MoveItemDto>,
+)
+
+data class GuidedReviewItem(
+    val ply: Int,
+    val san: String,
+    val moveLabel: String,
+    val beforeFen: String,
+    val bestSan: String,
+    val bestUci: String,
+    val acceptedUcis: List<String>,
+    val explanation: List<String>,
+    val cls: String,
+    val drop: Double,
 )
 
 data class HintDto(
@@ -248,6 +331,7 @@ object BridgeParser {
             san = o.optString("san"),
             mover = o.optInt("mover"),
             cls = o.optString("cls"),
+            theme = o.optString("theme", ""),
             symbol = o.optString("symbol"),
             badge = o.optString("badge"),
             color = o.optString("color"),
@@ -257,6 +341,8 @@ object BridgeParser {
             wpBest = o.optDouble("wpBest", 50.0),
             wpPlayed = o.optDouble("wpPlayed", 50.0),
             bestSan = o.optString("bestSan"),
+            bestUci = o.optString("bestUci", ""),
+            beforeFen = o.optString("beforeFen", ""),
             hasBest = o.optBoolean("hasBest"),
             hasAfterPv = o.optBoolean("hasAfterPv"),
             hasBestPv = o.optBoolean("hasBestPv"),
@@ -276,6 +362,8 @@ object BridgeParser {
             eco = o.optString("eco"),
             openingIdea = o.optString("openingIdea"),
             book = o.optBoolean("book"),
+            leftBook = o.optBoolean("leftBook", false),
+            theoryMoves = o.optJSONArray("theoryMoves").toStringList(),
             terms = terms,
             alts = alts,
         )
@@ -291,9 +379,22 @@ object BridgeParser {
             List(arr.length()) { i ->
                 arr.getJSONObject(i).let {
                     MoveItemDto(
-                        it.optInt("ply"), it.optInt("fullmove"), it.optInt("stm"),
-                        it.optString("san"), it.optString("uci"), it.optBoolean("reviewed"),
-                        it.optString("cls"), it.optString("symbol"), it.optString("color")
+                        ply = it.optInt("ply"),
+                        fullmove = it.optInt("fullmove"),
+                        stm = it.optInt("stm"),
+                        san = it.optString("san"),
+                        uci = it.optString("uci"),
+                        reviewed = it.optBoolean("reviewed"),
+                        cls = it.optString("cls"),
+                        symbol = it.optString("symbol"),
+                        color = it.optString("color"),
+                        theme = it.optString("theme", ""),
+                        drop = it.optDouble("drop", 0.0),
+                        bestSan = it.optString("bestSan", ""),
+                        bestUci = it.optString("bestUci", ""),
+                        leftBook = it.optBoolean("leftBook", false),
+                        theoryMoves = it.optJSONArray("theoryMoves").toStringList(),
+                        beforeFen = it.optString("beforeFen", ""),
                     )
                 }
             }
@@ -305,15 +406,25 @@ object BridgeParser {
             List(arr.length()) { i -> arr.getJSONObject(i).let { PreviewMoveDto(it.optInt("index"), it.optString("label")) } }
         } ?: emptyList()
         return SessionSnapshot(
-            tabId = o.optString("tabId", "tab-1"),
+            sessionId = o.optInt("sessionId", 1),
+            gameId = o.optString("gameId", "default"),
+            gameTitle = o.optString("gameTitle", "Analysis"),
+            isVariation = o.optBoolean("isVariation", false),
+            branchPly = o.optInt("branchPly", -1),
+            assisted = o.optBoolean("assisted", false),
+            excludedFromProgress = o.optBoolean("excludedFromProgress", false),
+            resigned = o.optBoolean("resigned", false),
+            allReviewed = o.optBoolean("allReviewed", false),
             openingName = o.optString("openingName", ""),
             whiteName = o.optString("whiteName", ""),
             blackName = o.optString("blackName", ""),
             eventName = o.optString("eventName", ""),
+            startFen = o.optString("startFen", "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"),
             fen = o.optString("fen"),
             board = o.optString("board"),
             stm = o.optInt("stm"),
             inCheck = o.optBoolean("inCheck"),
+            inCheckSq = o.optInt("inCheckSq", -1),
             lastFrom = o.optInt("lastFrom", -1),
             lastTo = o.optInt("lastTo", -1),
             mode = o.optString("mode", "free"),
@@ -336,6 +447,7 @@ object BridgeParser {
             explainTerms = o.optBoolean("explainTerms", true),
             coachReady = o.optBoolean("coachReady"),
             oppReady = o.optBoolean("oppReady"),
+            statusNote = o.optString("statusNote", ""),
             evalText = o.optString("evalText"),
             evalWinPct = o.optDouble("evalWinPct", 50.0),
             hintSq = o.optInt("hintSq", -1),
@@ -355,6 +467,18 @@ object BridgeParser {
         )
     }
 
+    fun parseVariationBranch(json: String): VariationBranchDto? {
+        val o = JSONObject(json)
+        if (!o.optBoolean("ok", false) || !o.optBoolean("needsVariation", false)) return null
+        return VariationBranchDto(
+            branchPly = o.optInt("branchPly", 0),
+            parentTitle = o.optString("parentTitle", "Analysis"),
+            startFen = o.optString("startFen", ""),
+            newMoves = o.optJSONArray("newMoves").toStringList(),
+            analyseAs = o.optInt("analyseAs", -1),
+        )
+    }
+
     fun parseLegalMoves(json: String): List<LegalMoveDto> {
         val o = JSONObject(json)
         if (!o.optBoolean("ok", false)) return emptyList()
@@ -362,6 +486,49 @@ object BridgeParser {
         return List(arr.length()) { i ->
             arr.getJSONObject(i).let { LegalMoveDto(it.optInt("from"), it.optInt("to"), it.optInt("promo"), it.optString("uci")) }
         }
+    }
+
+    fun parseLegalMovesSeq(json: String): LegalMovesSeqDto {
+        val o = JSONObject(json)
+        if (!o.optBoolean("ok", false)) return LegalMovesSeqDto(ok = false)
+        val arr = o.optJSONArray("moves") ?: JSONArray()
+        val moves = List(arr.length()) { i ->
+            arr.getJSONObject(i).let { LegalMoveDto(it.optInt("from"), it.optInt("to"), it.optInt("promo"), it.optString("uci")) }
+        }
+        return LegalMovesSeqDto(
+            ok = true,
+            fen = o.optString("fen", ""),
+            board = o.optString("board", ""),
+            stm = o.optInt("stm", 0),
+            inCheck = o.optBoolean("inCheck", false),
+            inCheckSq = o.optInt("inCheckSq", -1),
+            moves = moves,
+        )
+    }
+
+    fun parseThreatsAgainst(json: String): ThreatsAgainstDto? {
+        val o = JSONObject(json)
+        if (!o.optBoolean("ok", false)) return null
+        val arr = o.optJSONArray("threats") ?: JSONArray()
+        val list = List(arr.length()) { i ->
+            arr.getJSONObject(i).let {
+                ThreatMoveDto(
+                    uci = it.optString("uci"),
+                    from = it.optInt("from"),
+                    to = it.optInt("to"),
+                    kind = it.optString("kind"),
+                    gain = it.optInt("gain"),
+                    san = it.optString("san"),
+                    text = it.optString("text"),
+                )
+            }
+        }
+        return ThreatsAgainstDto(
+            kind = o.optString("kind", "none"),
+            victimColor = o.optInt("victimColor", 0),
+            maxGain = o.optInt("maxGain", 0),
+            threats = list,
+        )
     }
 
     fun parseSummary(json: String): GameSummaryDto {

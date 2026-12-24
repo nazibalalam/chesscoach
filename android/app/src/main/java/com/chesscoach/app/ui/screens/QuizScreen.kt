@@ -66,7 +66,7 @@ fun QuizContent(vm: ChessCoachViewModel) {
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(CoachColors.Background)
+            .background(CoachColors.ScreenBackground)
     ) {
         val maxBoardSide = min(maxWidth.value - 24f, maxHeight.value * 0.42f).coerceAtLeast(160f).dp
 

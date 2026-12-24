@@ -14,6 +14,8 @@ jobs:
   build-apk:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      HAS_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_B64 != '' }}
 
     steps:
       - name: Checkout repository
@@ -63,8 +65,21 @@ jobs:
         with:
           gradle-version: "8.11.1"
 
+      - name: Restore debug keystore
+        if: env.HAS_KEYSTORE == 'true'
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+        run: |
+          KS_PATH="$RUNNER_TEMP/chesscoach-debug.keystore"
+          echo "$ANDROID_KEYSTORE_B64" | base64 -d > "$KS_PATH"
+          echo "KEYSTORE_PATH=$KS_PATH" >> "$GITHUB_ENV"
+
       - name: Build debug APK
         working-directory: android
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: gradle assembleDebug --stacktrace
 
       - name: Verify 16 KB ELF page alignment
@@ -73,8 +88,8 @@ jobs:
         run: |
           echo "=== libstockfish.so ==="
           "$OBJDUMP" -p android/app/src/main/jniLibs/arm64-v8a/libstockfish.so | grep -E "LOAD|align" || true
-          echo "=== libchesscoach_jni.so ==="
-          JNI_SO="$(find android/app/build -name libchesscoach_jni.so | head -n1 || true)"
+          echo "=== libchesscoach_native.so ==="
+          JNI_SO="$(find android/app/build -name libchesscoach_native.so | head -n1 || true)"
           if [[ -n "$JNI_SO" ]]; then
             "$OBJDUMP" -p "$JNI_SO" | grep -E "LOAD|align" || true
           fi

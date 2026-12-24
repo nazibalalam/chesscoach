@@ -74,7 +74,7 @@ fun LearnScreen(vm: ChessCoachViewModel) {
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(CoachColors.Background),
+            .background(CoachColors.ScreenBackground),
         contentPadding = PaddingValues(horizontal = CoachDimens.SpaceMd, vertical = CoachDimens.SpaceMd),
         verticalArrangement = Arrangement.spacedBy(CoachDimens.SpaceMd)
     ) {
@@ -223,7 +223,7 @@ private fun LessonReader(lesson: LessonDetailDto, vm: ChessCoachViewModel) {
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(CoachColors.Background)
+            .background(CoachColors.ScreenBackground)
     ) {
         val maxBoardSide = min(maxWidth.value - 24f, maxHeight.value * 0.44f).coerceAtLeast(180f).dp
 

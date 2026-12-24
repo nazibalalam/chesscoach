@@ -5,6 +5,8 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <ctime>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -18,6 +20,21 @@
 namespace ch::bridge {
 
 namespace J = ch::jutil;
+
+inline bool isThreefoldRepetition(const Session &s) {
+	if (s.pos.size() < 5) return false;
+	std::string cur = s.pos.back().key();
+	int count = 0;
+	for (const auto &p : s.pos) {
+		if (p.key() == cur) count++;
+	}
+	return count >= 3;
+}
+
+inline int kingInCheckSq(const Position &p) {
+	if (!p.inCheck()) return -1;
+	return p.kingSq(p.stm);
+}
 
 inline std::string serializeReview(const Review &r, int ply, bool includeTerms) {
 	std::string termsJson = "[";
@@ -55,6 +72,7 @@ inline std::string serializeReview(const Review &r, int ply, bool includeTerms) 
 	    .kv("san", r.san)
 	    .kv("mover", r.mover)
 	    .kv("cls", r.cls)
+	    .kv("theme", r.theme)
 	    .kv("symbol", clsSymbol(r.cls))
 	    .kv("badge", clsBadgeText(r.cls))
 	    .kv("color", clsHexColor(r.cls))
@@ -64,6 +82,8 @@ inline std::string serializeReview(const Review &r, int ply, bool includeTerms) 
 	    .kv("wpBest", r.wpBest)
 	    .kv("wpPlayed", r.wpPlayed)
 	    .kv("bestSan", r.bestSan)
+	    .kv("bestUci", r.best.null() ? "" : r.best.uci())
+	    .kv("beforeFen", r.before.fen())
 	    .kv("hasBest", !r.best.null())
 	    .kv("hasAfterPv", !r.afterPv.empty())
 	    .kv("hasBestPv", !r.bestPv.empty())
@@ -83,17 +103,34 @@ inline std::string serializeReview(const Review &r, int ply, bool includeTerms) 
 	    .kv("eco", r.eco)
 	    .kv("openingIdea", r.openingIdea)
 	    .kv("book", r.book)
+	    .kv("leftBook", r.leftBook)
+	    .kv("theoryMoves", r.theoryMoves)
 	    .kvRaw("terms", termsJson)
 	    .kvRaw("alts", altsJson)
 	    .done();
 }
 
-inline std::string serializeSnapshot(const Session &s, bool coachReady, bool oppReady, const std::string &statusNote = "", const std::string &tabId = "") {
+struct GameMeta {
+	int sessionId = 1;
+	std::string gameId = "default";
+	std::string gameTitle = "Analysis";
+	bool isVariation = false;
+	int branchPly = -1;
+	bool assisted = false;
+	bool excludedFromProgress = false;
+	bool resigned = false;
+};
+
+inline std::string serializeSnapshot(
+    const Session &s,
+    const GameMeta &meta,
+    bool coachReady,
+    bool oppReady,
+    const std::string &statusNote = "") {
 	const Position &shown = s.shownPosition();
 	Move lastMv = s.shownLastMove();
 	std::string boardStr;
 	boardStr.reserve(64);
-	// Serialize board 0..63 (a1..h8) as single-char FEN codes ('.' empty)
 	for (int sq = 0; sq < 64; sq++) {
 		int pc = shown.b[sq];
 		if (!pc) boardStr += '.';
@@ -111,11 +148,12 @@ inline std::string serializeSnapshot(const Session &s, bool coachReady, bool opp
 	}
 	arrowsJson += "]";
 
-	// Moves list
+	// Moves list (includes review metadata so UI can render Focus/Guided/Opening drills)
 	std::string movesJson = "[";
 	for (size_t i = 0; i < s.moves.size(); i++) {
 		if (i) movesJson += ",";
 		bool reviewed = i < s.has.size() && s.has[i];
+		const Review *rv = reviewed ? &s.reviews[i] : nullptr;
 		movesJson += J::Obj()
 		                 .kv("ply", (int)i)
 		                 .kv("fullmove", s.pos[i].full)
@@ -123,14 +161,20 @@ inline std::string serializeSnapshot(const Session &s, bool coachReady, bool opp
 		                 .kv("san", s.pos[i].san(s.moves[i]))
 		                 .kv("uci", s.moves[i].uci())
 		                 .kv("reviewed", reviewed)
-		                 .kv("cls", reviewed ? s.reviews[i].cls : "")
-		                 .kv("symbol", reviewed ? std::string(clsSymbol(s.reviews[i].cls)) : "")
-		                 .kv("color", reviewed ? clsHexColor(s.reviews[i].cls) : "")
+		                 .kv("cls", rv ? rv->cls : "")
+		                 .kv("symbol", rv ? std::string(clsSymbol(rv->cls)) : "")
+		                 .kv("color", rv ? clsHexColor(rv->cls) : "")
+		                 .kv("theme", rv ? rv->theme : "")
+		                 .kv("drop", rv ? rv->drop : 0.0)
+		                 .kv("bestSan", rv ? rv->bestSan : "")
+		                 .kv("bestUci", (rv && !rv->best.null()) ? rv->best.uci() : "")
+		                 .kv("leftBook", rv ? rv->leftBook : false)
+		                 .kv("theoryMoves", rv ? rv->theoryMoves : std::vector<std::string>{})
+		                 .kv("beforeFen", rv ? rv->before.fen() : "")
 		                 .done();
 	}
 	movesJson += "]";
 
-	// Eval graph points (white win %)
 	std::string evalJson = "[";
 	for (size_t i = 0; i < s.evalW.size(); i++) {
 		if (i) evalJson += ",";
@@ -146,7 +190,6 @@ inline std::string serializeSnapshot(const Session &s, bool coachReady, bool opp
 		reviewJson = serializeReview(s.reviews[rPly], rPly, s.explainTerms && s.level != Level::Advanced);
 	}
 
-	// Previous move review (shown when viewing opponent's reply in Play mode)
 	std::string prevUserReviewJson = "null";
 	if (!s.previewing && s.mode == Session::Mode::Play && rPly > 0 && rPly < (int)s.pos.size() &&
 	    s.pos[rPly].stm != s.human && rPly - 1 < (int)s.has.size() && s.has[rPly - 1] && s.pos[rPly - 1].stm == s.human) {
@@ -163,15 +206,15 @@ inline std::string serializeSnapshot(const Session &s, bool coachReady, bool opp
 		}
 	}
 
-	// Status text
 	Status st = s.pos.back().status();
 	std::string gameStatus = "ongoing";
-	if (st == Status::Checkmate) gameStatus = "checkmate";
+	if (meta.resigned) gameStatus = "resigned";
+	else if (st == Status::Checkmate) gameStatus = "checkmate";
 	else if (st == Status::Stalemate) gameStatus = "stalemate";
 	else if (st == Status::FiftyMove) gameStatus = "fifty_move";
 	else if (st == Status::Insufficient) gameStatus = "insufficient";
+	else if (isThreefoldRepetition(s)) gameStatus = "repetition";
 
-	// Preview SANs
 	std::string previewMovesJson = "[";
 	if (s.previewing && !s.prevPos.empty()) {
 		Position p = s.prevPos[0];
@@ -184,7 +227,6 @@ inline std::string serializeSnapshot(const Session &s, bool coachReady, bool opp
 	}
 	previewMovesJson += "]";
 
-	// Play-mode threats/opportunities on opponent move
 	std::vector<std::string> oppWarnings;
 	std::string oppOpportunity;
 	if (!s.previewing && s.mode == Session::Mode::Play && rPly >= 0 && rPly < (int)s.moves.size() &&
@@ -203,15 +245,26 @@ inline std::string serializeSnapshot(const Session &s, bool coachReady, bool opp
 
 	return J::Obj()
 	    .kv("ok", true)
-	    .kv("tabId", tabId)
+	    .kv("sessionId", meta.sessionId)
+	    .kv("gameId", meta.gameId)
+	    .kv("gameTitle", meta.gameTitle)
+	    .kv("tabId", meta.gameId)
+	    .kv("isVariation", meta.isVariation)
+	    .kv("branchPly", meta.branchPly)
+	    .kv("assisted", meta.assisted)
+	    .kv("excludedFromProgress", meta.excludedFromProgress)
+	    .kv("resigned", meta.resigned)
+	    .kv("allReviewed", s.allMovesReviewed())
 	    .kv("openingName", s.lastRecognizedOpening())
 	    .kv("whiteName", tagVal("White"))
 	    .kv("blackName", tagVal("Black"))
 	    .kv("eventName", tagVal("Event"))
+	    .kv("startFen", s.start.fen())
 	    .kv("fen", shown.fen())
 	    .kv("board", boardStr)
 	    .kv("stm", shown.stm)
 	    .kv("inCheck", shown.inCheck())
+	    .kv("inCheckSq", kingInCheckSq(shown))
 	    .kv("lastFrom", lastMv.null() ? -1 : lastMv.from)
 	    .kv("lastTo", lastMv.null() ? -1 : lastMv.to)
 	    .kv("mode", s.mode == Session::Mode::Play ? "play" : "free")
@@ -256,32 +309,42 @@ inline std::string serializeSnapshot(const Session &s, bool coachReady, bool opp
 
 class BridgeCore {
 	std::mutex stateMu_;
-	std::map<std::string, std::unique_ptr<Session>> tabs_;
-	std::vector<std::string> tabOrder_;
-	std::string activeTabId_ = "tab-1";
+	std::unique_ptr<Session> session_;
+	GameMeta meta_;
 	std::string filesDir_;
-	int nextTabNum_ = 2;
 	Progress sharedProgress_;
+
+	// Fixed mobile defaults per spec Task 8
+	static constexpr int FIXED_THREADS = 2;
+	static constexpr int FIXED_HASH_MB = 64;
+	static constexpr int FIXED_OPP_MS = 450;
+
 	int defaultDepth_ = 12;
-	int defaultThreads_ = 2;
-	int defaultHashMb_ = 64;
-	int defaultOppMs_ = 450;
 	int defaultOppElo_ = 1400;
 	Level defaultLevel_ = Level::Beginner;
 	bool defaultLiveCoaching_ = true;
 	bool defaultShowArrows_ = true;
 	bool defaultExplainTerms_ = true;
+
 	ManagedEngine coachEng_;
 	ManagedEngine oppEng_;
+	std::atomic<bool> coachReadyFlag_{false};
+	std::atomic<bool> oppReadyFlag_{false};
+	std::atomic<int> activeSessionId_{1};
+	std::atomic<int> cancelGen_{0};
+	std::atomic<bool> pendingCoachClear_{false};
+	std::atomic<int> pendingOppElo_{-1};
+
 	std::string enginePath_;
+	std::string engineNameCache_;
 	std::string lastEngineError_;
 	std::map<std::string, int> puzzleSessionFails_;
 
-	void applyDefaultsTo(Session &s) const {
+	void applyDefaultsToLocked(Session &s) const {
 		s.depth = defaultDepth_;
-		s.threads = defaultThreads_;
-		s.hashMb = defaultHashMb_;
-		s.oppMs = defaultOppMs_;
+		s.threads = FIXED_THREADS;
+		s.hashMb = FIXED_HASH_MB;
+		s.oppMs = FIXED_OPP_MS;
 		s.oppElo = defaultOppElo_;
 		s.level = defaultLevel_;
 		s.liveCoaching = defaultLiveCoaching_;
@@ -290,366 +353,592 @@ class BridgeCore {
 		s.progress = sharedProgress_;
 	}
 
-	Session &activeSessionLocked() {
-		auto it = tabs_.find(activeTabId_);
-		if (it == tabs_.end()) {
-			auto s = std::make_unique<Session>();
-			applyDefaultsTo(*s);
-			if (tabs_.empty()) {
-				tabOrder_.push_back(activeTabId_);
+	void syncProgressToSessionLocked() {
+		session_->progress = sharedProgress_;
+	}
+
+	int bumpSessionLocked() {
+		int nextId = activeSessionId_.fetch_add(1) + 1;
+		meta_.sessionId = nextId;
+		session_->bumpGeneration();
+		cancelGen_.fetch_add(1);
+		pendingCoachClear_.store(true);
+		return nextId;
+	}
+
+	void checkTerminalStateLocked() {
+		Status st = session_->pos.back().status();
+		if (st != Status::Ongoing) {
+			session_->gameOver = true;
+			if (st == Status::Checkmate) {
+				session_->result = session_->pos.back().stm == WHITE ? "0-1" : "1-0";
 			} else {
-				activeTabId_ = tabOrder_.front();
-				return *tabs_[activeTabId_];
+				session_->result = "1/2-1/2";
 			}
-			tabs_[activeTabId_] = std::move(s);
-			return *tabs_[activeTabId_];
-		}
-		return *it->second;
-	}
-
-	void syncProgressFromActiveLocked() {
-		Session &cur = activeSessionLocked();
-		sharedProgress_ = cur.progress;
-		for (auto &kv : tabs_) {
-			if (kv.second.get() != &cur) kv.second->progress = sharedProgress_;
+		} else if (isThreefoldRepetition(*session_)) {
+			session_->gameOver = true;
+			session_->result = "1/2-1/2";
 		}
 	}
 
-	std::string snapshotLocked(const std::string &note = "") {
-		return serializeSnapshot(activeSessionLocked(), coachEng_.ready(), oppEng_.ready(), note, activeTabId_);
+	std::string snapshotLocked(const std::string &note = "") const {
+		return serializeSnapshot(*session_, meta_, coachReadyFlag_.load(), oppReadyFlag_.load(), note);
 	}
 
-	std::string tabSummaryLocked(const std::string &id, const Session &s) const {
+	std::string exportGameLocked() const {
+		std::vector<std::string> ucis;
+		ucis.reserve(session_->moves.size());
+		for (const auto &m : session_->moves) ucis.push_back(m.uci());
 		auto tagVal = [&](const char *k) -> std::string {
-			auto it = s.tags.find(k);
-			return it != s.tags.end() ? it->second : "";
+			auto it = session_->tags.find(k);
+			return it != session_->tags.end() ? it->second : "";
 		};
 		return J::Obj()
-		    .kv("id", id)
-		    .kv("mode", s.mode == Session::Mode::Play ? "play" : "free")
-		    .kv("human", s.human)
-		    .kv("cursor", s.cursor)
-		    .kv("totalPlies", (int)s.moves.size())
-		    .kv("gameOver", s.gameOver)
-		    .kv("result", s.result)
-		    .kv("openingName", s.lastRecognizedOpening())
+		    .kv("ok", true)
+		    .kv("id", meta_.gameId)
+		    .kv("title", meta_.gameTitle)
+		    .kv("mode", session_->mode == Session::Mode::Play ? "play" : "free")
+		    .kv("human", session_->human)
+		    .kv("analyseAs", session_->analyseAs)
+		    .kv("startFen", session_->start.fen())
+		    .kv("uciMoves", ucis)
+		    .kv("result", session_->result)
+		    .kv("gameOver", session_->gameOver)
+		    .kv("resigned", meta_.resigned)
+		    .kv("isVariation", meta_.isVariation)
+		    .kv("branchPly", meta_.branchPly)
+		    .kv("assisted", meta_.assisted)
+		    .kv("excludedFromProgress", meta_.excludedFromProgress)
 		    .kv("whiteName", tagVal("White"))
 		    .kv("blackName", tagVal("Black"))
 		    .kv("eventName", tagVal("Event"))
+		    .kv("openingName", session_->lastRecognizedOpening())
+		    .kv("updatedAt", (long)std::time(nullptr))
 		    .done();
 	}
 
-  public:
-	BridgeCore() {
-		auto s = std::make_unique<Session>();
-		tabs_["tab-1"] = std::move(s);
-		tabOrder_.push_back("tab-1");
+	bool isSessionValid(int sessionId, int cancelSnapshot, int gen) {
+		if (sessionId > 0 && activeSessionId_.load() != sessionId) return false;
+		if (cancelGen_.load() != cancelSnapshot) return false;
+		return session_->generation.load() == gen;
 	}
 
-	void init(const std::string &filesDir) {
-		std::lock_guard<std::mutex> lk(stateMu_);
-		filesDir_ = filesDir;
-		sharedProgress_.loadFromDir(filesDir);
-		defaultLevel_ = (Level)std::max(0, std::min(2, sharedProgress_.level));
-		for (auto &kv : tabs_) {
-			kv.second->progress = sharedProgress_;
-			kv.second->level = defaultLevel_;
-		}
-	}
-
-	std::string listTabsJson() {
-		std::lock_guard<std::mutex> lk(stateMu_);
-		std::string arr = "[";
-		for (size_t i = 0; i < tabOrder_.size(); i++) {
-			auto it = tabs_.find(tabOrder_[i]);
-			if (it == tabs_.end()) continue;
-			if (arr.size() > 1) arr += ",";
-			arr += tabSummaryLocked(it->first, *it->second);
-		}
-		arr += "]";
-		return J::Obj().kv("ok", true).kv("activeTabId", activeTabId_).kvRaw("tabs", arr).done();
-	}
-
-	std::string createTabJson(const std::string &requestedId, bool playMode, int humanColor, int elo) {
-		std::string id;
-		{
-			std::lock_guard<std::mutex> lk(stateMu_);
-			if (tabs_.size() >= 6) return J::errorJson("Maximum 6 game tabs open. Close a tab first.");
-			id = requestedId.empty() ? ("tab-" + std::to_string(nextTabNum_++)) : requestedId;
-			while (tabs_.count(id)) id = "tab-" + std::to_string(nextTabNum_++);
-			auto s = std::make_unique<Session>();
-			applyDefaultsTo(*s);
-			s->oppElo = std::max(800, std::min(3000, elo));
-			s->newGame(playMode ? Session::Mode::Play : Session::Mode::Free, humanColor);
-			tabs_[id] = std::move(s);
-			tabOrder_.push_back(id);
-			activeTabId_ = id;
-		}
-		coachEng_.clearCache();
-		if (playMode) oppEng_.configureOpponentElo(elo);
-		return snapshotJson();
-	}
-
-	std::string switchTabJson(const std::string &id) {
-		std::lock_guard<std::mutex> lk(stateMu_);
-		auto it = tabs_.find(id);
-		if (it == tabs_.end()) return J::errorJson("Tab not found: " + id);
-		activeTabId_ = id;
-		it->second->progress = sharedProgress_;
-		return snapshotLocked();
-	}
-
-	std::string closeTabJson(const std::string &id) {
-		std::lock_guard<std::mutex> lk(stateMu_);
-		if (tabs_.size() <= 1) return J::errorJson("At least one game tab must stay open.");
-		auto it = tabs_.find(id);
-		if (it == tabs_.end()) return J::errorJson("Tab not found: " + id);
-		it->second->bumpGeneration();
-		tabs_.erase(it);
-		auto oit = std::find(tabOrder_.begin(), tabOrder_.end(), id);
-		size_t idx = oit != tabOrder_.end() ? (size_t)(oit - tabOrder_.begin()) : 0;
-		if (oit != tabOrder_.end()) tabOrder_.erase(oit);
-		if (activeTabId_ == id) {
-			activeTabId_ = tabOrder_[std::min(idx, tabOrder_.size() - 1)];
-		}
-		return snapshotLocked();
-	}
-
-	std::string startEngines(const std::string &stockfishPath, int threads, int hashMb) {
-		int oppElo;
-		{
-			std::lock_guard<std::mutex> lk(stateMu_);
-			enginePath_ = stockfishPath;
-			defaultThreads_ = std::max(1, threads);
-			defaultHashMb_ = std::max(16, hashMb);
-			for (auto &kv : tabs_) {
-				kv.second->threads = defaultThreads_;
-				kv.second->hashMb = defaultHashMb_;
+	static std::string boardStrOf(const Position &p) {
+		std::string s;
+		s.reserve(64);
+		for (int sq = 0; sq < 64; sq++) {
+			int pc = p.b[sq];
+			if (!pc) s += '.';
+			else {
+				char c = pieceLetter(typeOf(pc));
+				s += pc > 0 ? c : static_cast<char>(std::tolower(c));
 			}
-			oppElo = activeSessionLocked().oppElo;
 		}
-		std::string err1, err2;
-		bool ok1 = coachEng_.start(stockfishPath, std::max(1, threads), std::max(16, hashMb), err1);
-		bool ok2 = oppEng_.start(stockfishPath, 1, std::min(64, std::max(16, hashMb)), err2);
-		{
-			std::lock_guard<std::mutex> lk(stateMu_);
-			lastEngineError_ = ok1 ? (ok2 ? "" : err2) : err1;
-			if (ok2) oppEng_.configureOpponentElo(oppElo);
-		}
-		return J::Obj()
-		    .kv("ok", ok1 && ok2)
-		    .kv("coachReady", ok1)
-		    .kv("oppReady", ok2)
-		    .kv("engineName", coachEng_.name())
-		    .kv("error", ok1 ? (ok2 ? "" : err2) : err1)
-		    .done();
+		return s;
 	}
 
-	void stopEngines() {
-		{
-			std::lock_guard<std::mutex> lk(stateMu_);
-			for (auto &kv : tabs_) kv.second->bumpGeneration();
-		}
-		coachEng_.stop();
-		oppEng_.stop();
-	}
-
-	std::string engineStatusJson() {
-		bool c = coachEng_.ready();
-		bool o = oppEng_.ready();
-		std::lock_guard<std::mutex> lk(stateMu_);
-		return J::Obj()
-		    .kv("coachReady", c)
-		    .kv("oppReady", o)
-		    .kv("engineName", coachEng_.name())
-		    .kv("error", lastEngineError_)
-		    .done();
-	}
-
-	std::string snapshotJson(const std::string &note = "") {
-		bool c = coachEng_.ready();
-		bool o = oppEng_.ready();
-		std::lock_guard<std::mutex> lk(stateMu_);
-		return serializeSnapshot(activeSessionLocked(), c, o, note, activeTabId_);
-	}
-
-	std::string newGameJson(bool playMode, int humanColor, int elo) {
-		{
-			std::lock_guard<std::mutex> lk(stateMu_);
-			Session &s = activeSessionLocked();
-			s.oppElo = std::max(800, std::min(3000, elo));
-			s.newGame(playMode ? Session::Mode::Play : Session::Mode::Free, humanColor);
-		}
-		coachEng_.clearCache();
-		if (playMode) oppEng_.configureOpponentElo(elo);
-		return snapshotJson();
-	}
-
-	std::string setSettingsJson(int depth, int threads, int hashMb, int oppMs, int oppElo,
-	                            bool liveCoaching, bool showArrows, bool explainTerms) {
-		bool restartNeeded = false;
-		std::string pathCopy;
-		{
-			std::lock_guard<std::mutex> lk(stateMu_);
-			defaultDepth_ = std::max(6, std::min(24, depth));
-			restartNeeded = (defaultThreads_ != std::max(1, threads) || defaultHashMb_ != std::max(16, hashMb));
-			defaultThreads_ = std::max(1, threads);
-			defaultHashMb_ = std::max(16, hashMb);
-			defaultOppMs_ = std::max(50, std::min(10000, oppMs));
-			defaultOppElo_ = std::max(800, std::min(3000, oppElo));
-			defaultLiveCoaching_ = liveCoaching;
-			defaultShowArrows_ = showArrows;
-			defaultExplainTerms_ = explainTerms;
-			for (auto &kv : tabs_) {
-				kv.second->depth = defaultDepth_;
-				kv.second->threads = defaultThreads_;
-				kv.second->hashMb = defaultHashMb_;
-				kv.second->oppMs = defaultOppMs_;
-				kv.second->oppElo = defaultOppElo_;
-				kv.second->liveCoaching = defaultLiveCoaching_;
-				kv.second->showArrows = defaultShowArrows_;
-				kv.second->explainTerms = defaultExplainTerms_;
-			}
-			pathCopy = enginePath_;
-		}
-		if (restartNeeded && !pathCopy.empty()) {
-			startEngines(pathCopy, threads, hashMb);
-		} else {
-			oppEng_.configureOpponentElo(oppElo);
-		}
-		return snapshotJson();
-	}
-
-	std::string setLevelJson(int lvl) {
-		std::lock_guard<std::mutex> lk(stateMu_);
-		defaultLevel_ = (Level)std::max(0, std::min(2, lvl));
-		activeSessionLocked().setLevel(defaultLevel_);
-		for (auto &kv : tabs_) kv.second->level = defaultLevel_;
-		syncProgressFromActiveLocked();
-		return snapshotLocked();
-	}
-
-	std::string legalMovesFromJson(int sq) {
-		std::lock_guard<std::mutex> lk(stateMu_);
-		auto ms = activeSessionLocked().legalMovesFrom(sq);
+	static std::string serializeMovesArray(const std::vector<Move> &ms) {
 		std::string arr = "[";
 		for (size_t i = 0; i < ms.size(); i++) {
 			if (i) arr += ",";
 			arr += J::Obj().kv("from", ms[i].from).kv("to", ms[i].to).kv("promo", ms[i].promo).kv("uci", ms[i].uci()).done();
 		}
 		arr += "]";
-		return J::Obj().kv("ok", true).kvRaw("moves", arr).done();
+		return arr;
+	}
+
+  public:
+	BridgeCore() {
+		session_ = std::make_unique<Session>();
+		session_->threads = FIXED_THREADS;
+		session_->hashMb = FIXED_HASH_MB;
+		session_->oppMs = FIXED_OPP_MS;
+		meta_.sessionId = activeSessionId_.load();
+	}
+
+	void init(const std::string &filesDir) {
+		std::lock_guard<std::mutex> lk(stateMu_);
+		filesDir_ = filesDir;
+		sharedProgress_ = Progress();
+		sharedProgress_.loadFromDir(filesDir);
+		defaultLevel_ = (Level)std::max(0, std::min(2, sharedProgress_.level));
+		session_->progress = sharedProgress_;
+		session_->level = defaultLevel_;
+		session_->threads = FIXED_THREADS;
+		session_->hashMb = FIXED_HASH_MB;
+		session_->oppMs = FIXED_OPP_MS;
+	}
+
+	std::string reloadProgressJson() {
+		std::lock_guard<std::mutex> lk(stateMu_);
+		if (filesDir_.empty()) return J::errorJson("filesDir not initialized");
+		sharedProgress_ = Progress();
+		sharedProgress_.loadFromDir(filesDir_);
+		defaultLevel_ = (Level)std::max(0, std::min(2, sharedProgress_.level));
+		session_->progress = sharedProgress_;
+		session_->level = defaultLevel_;
+		return J::Obj().kv("ok", true).done();
+	}
+
+	std::string startEngines(const std::string &stockfishPath) {
+		int oppElo;
+		{
+			std::lock_guard<std::mutex> lk(stateMu_);
+			enginePath_ = stockfishPath;
+			oppElo = defaultOppElo_;
+		}
+		std::string err1, err2;
+		bool ok1 = coachEng_.start(stockfishPath, FIXED_THREADS, FIXED_HASH_MB, err1);
+		coachReadyFlag_.store(ok1);
+		bool ok2 = oppEng_.start(stockfishPath, 1, FIXED_HASH_MB, err2);
+		oppReadyFlag_.store(ok2);
+		std::string nm = ok1 ? coachEng_.name() : (ok2 ? oppEng_.name() : "");
+		if (ok2) {
+			oppEng_.configureOpponentElo(oppElo);
+			pendingOppElo_.store(-1);
+		}
+		{
+			std::lock_guard<std::mutex> lk(stateMu_);
+			engineNameCache_ = nm;
+			lastEngineError_ = ok1 ? (ok2 ? "" : err2) : err1;
+		}
+		return J::Obj()
+		    .kv("ok", ok1 && ok2)
+		    .kv("coachReady", ok1)
+		    .kv("oppReady", ok2)
+		    .kv("engineName", nm)
+		    .kv("error", ok1 ? (ok2 ? "" : err2) : err1)
+		    .done();
+	}
+
+	void stopEngines() {
+		cancelActiveWork();
+		coachReadyFlag_.store(false);
+		oppReadyFlag_.store(false);
+		coachEng_.stop();
+		oppEng_.stop();
+	}
+
+	std::string engineStatusJson() {
+		bool c = coachReadyFlag_.load();
+		bool o = oppReadyFlag_.load();
+		std::lock_guard<std::mutex> lk(stateMu_);
+		return J::Obj()
+		    .kv("coachReady", c)
+		    .kv("oppReady", o)
+		    .kv("engineName", engineNameCache_)
+		    .kv("error", lastEngineError_)
+		    .done();
+	}
+
+	std::string snapshotJson(const std::string &note = "") {
+		std::lock_guard<std::mutex> lk(stateMu_);
+		return snapshotLocked(note);
+	}
+
+	std::string exportGameJson() {
+		std::lock_guard<std::mutex> lk(stateMu_);
+		return exportGameLocked();
+	}
+
+	std::string newGameJson(const std::string &gameId, const std::string &title,
+	                        bool playMode, int humanColor, int elo, bool assisted = false,
+	                        bool excludedFromProgress = false) {
+		std::lock_guard<std::mutex> lk(stateMu_);
+		int clampedElo = std::max(800, std::min(3000, elo));
+		defaultOppElo_ = clampedElo;
+		applyDefaultsToLocked(*session_);
+		session_->oppElo = clampedElo;
+		session_->newGame(playMode ? Session::Mode::Play : Session::Mode::Free, humanColor);
+		meta_.gameId = gameId.empty() ? "game-default" : gameId;
+		meta_.gameTitle = title.empty() ? (playMode ? (humanColor == WHITE ? "White vs Stockfish" : "Black vs Stockfish") : "Analysis") : title;
+		meta_.isVariation = false;
+		meta_.branchPly = -1;
+		meta_.assisted = assisted;
+		meta_.excludedFromProgress = excludedFromProgress;
+		meta_.resigned = false;
+		bumpSessionLocked();
+		if (playMode) pendingOppElo_.store(clampedElo);
+		return snapshotLocked();
+	}
+
+	std::string startFromPositionJson(const std::string &gameId, const std::string &title,
+	                                  const std::string &fen, int humanColor, int elo,
+	                                  bool assisted = false, bool excludedFromProgress = true) {
+		std::lock_guard<std::mutex> lk(stateMu_);
+		Position p;
+		if (!p.setFen(fen)) return J::errorJson("Invalid FEN.");
+		int clampedElo = std::max(800, std::min(3000, elo));
+		defaultOppElo_ = clampedElo;
+		applyDefaultsToLocked(*session_);
+		session_->oppElo = clampedElo;
+		session_->resetState(Session::Mode::Play, humanColor, p);
+		session_->tags["Event"] = "Play from position";
+		session_->tags["FEN"] = fen;
+		session_->tags["White"] = humanColor == WHITE ? "You" : "Stockfish";
+		session_->tags["Black"] = humanColor == BLACK ? "You" : "Stockfish";
+		meta_.gameId = gameId.empty() ? "game-from-pos" : gameId;
+		meta_.gameTitle = title.empty() ? "From position" : title;
+		meta_.isVariation = false;
+		meta_.branchPly = -1;
+		meta_.assisted = assisted;
+		meta_.excludedFromProgress = excludedFromProgress;
+		meta_.resigned = false;
+		checkTerminalStateLocked();
+		bumpSessionLocked();
+		pendingOppElo_.store(clampedElo);
+		return snapshotLocked();
+	}
+
+	std::string restoreGameJson(
+	    const std::string &gameId,
+	    const std::string &title,
+	    const std::string &modeStr,
+	    int humanColor,
+	    int analyseAs,
+	    const std::string &startFen,
+	    const std::vector<std::string> &uciMoves,
+	    const std::string &resultStr,
+	    bool resigned,
+	    bool isVariation,
+	    int branchPly,
+	    bool assisted,
+	    bool excludedFromProgress,
+	    const std::string &whiteName,
+	    const std::string &blackName,
+	    const std::string &eventName,
+	    int cursorPly = -1) {
+		std::lock_guard<std::mutex> lk(stateMu_);
+		Position startPos;
+		if (!startFen.empty() && !startPos.setFen(startFen)) {
+			return J::errorJson("Invalid start FEN in saved game.");
+		}
+		bool playMode = (modeStr == "play");
+		applyDefaultsToLocked(*session_);
+		session_->resetState(playMode ? Session::Mode::Play : Session::Mode::Free, humanColor, startPos);
+		session_->analyseAs = playMode ? -1 : analyseAs;
+		if (!startFen.empty() && startFen != Position().fen()) {
+			session_->tags["FEN"] = startFen;
+		}
+		session_->tags["White"] = whiteName.empty() ? (playMode ? (humanColor == WHITE ? "You" : "Stockfish") : "White") : whiteName;
+		session_->tags["Black"] = blackName.empty() ? (playMode ? (humanColor == BLACK ? "You" : "Stockfish") : "Black") : blackName;
+		session_->tags["Event"] = eventName.empty() ? (playMode ? "Practice game vs Stockfish" : "Analysis") : eventName;
+
+		for (const auto &u : uciMoves) {
+			Move m;
+			if (!findLegal(session_->pos.back(), u, m)) break;
+			session_->pushMove(m);
+		}
+		session_->cursor = cursorPly >= 0
+		                       ? std::max(0, std::min((int)session_->moves.size(), cursorPly))
+		                       : (int)session_->moves.size();
+
+		meta_.gameId = gameId.empty() ? "game-default" : gameId;
+		meta_.gameTitle = title.empty() ? (playMode ? (humanColor == WHITE ? "White vs Stockfish" : "Black vs Stockfish") : "Analysis") : title;
+		meta_.isVariation = isVariation;
+		meta_.branchPly = branchPly;
+		meta_.assisted = assisted;
+		meta_.excludedFromProgress = excludedFromProgress;
+		meta_.resigned = resigned;
+
+		if (resigned) {
+			session_->gameOver = true;
+			session_->result = (resultStr == "1-0" || resultStr == "0-1")
+			                       ? resultStr
+			                       : (humanColor == WHITE ? "0-1" : "1-0");
+		} else if (resultStr == "1-0" || resultStr == "0-1" || resultStr == "1/2-1/2") {
+			session_->gameOver = true;
+			session_->result = resultStr;
+		} else {
+			checkTerminalStateLocked();
+		}
+		bumpSessionLocked();
+		if (playMode) pendingOppElo_.store(session_->oppElo);
+		return snapshotLocked();
+	}
+
+	std::string setGameMetaJson(const std::string &gameId, const std::string &title,
+	                            bool assisted, bool excludedFromProgress) {
+		std::lock_guard<std::mutex> lk(stateMu_);
+		if (!gameId.empty()) meta_.gameId = gameId;
+		if (!title.empty()) meta_.gameTitle = title;
+		meta_.assisted = assisted;
+		meta_.excludedFromProgress = excludedFromProgress;
+		return snapshotLocked();
+	}
+
+	std::string setSettingsJson(int depth, int oppElo, bool liveCoaching, bool showArrows, bool explainTerms) {
+		std::lock_guard<std::mutex> lk(stateMu_);
+		defaultDepth_ = std::max(6, std::min(24, depth));
+		defaultOppElo_ = std::max(800, std::min(3000, oppElo));
+		defaultLiveCoaching_ = liveCoaching;
+		defaultShowArrows_ = showArrows;
+		defaultExplainTerms_ = explainTerms;
+		session_->depth = defaultDepth_;
+		session_->threads = FIXED_THREADS;
+		session_->hashMb = FIXED_HASH_MB;
+		session_->oppMs = FIXED_OPP_MS;
+		session_->oppElo = defaultOppElo_;
+		session_->liveCoaching = defaultLiveCoaching_;
+		session_->showArrows = defaultShowArrows_;
+		session_->explainTerms = defaultExplainTerms_;
+		pendingOppElo_.store(defaultOppElo_);
+		return snapshotLocked();
+	}
+
+	std::string setLevelJson(int lvl) {
+		std::lock_guard<std::mutex> lk(stateMu_);
+		defaultLevel_ = (Level)std::max(0, std::min(2, lvl));
+		session_->setLevel(defaultLevel_);
+		sharedProgress_ = session_->progress;
+		return snapshotLocked();
+	}
+
+	std::string legalMovesFromJson(int sq) {
+		std::lock_guard<std::mutex> lk(stateMu_);
+		auto ms = session_->legalMovesFrom(sq);
+		return J::Obj().kv("ok", true).kvRaw("moves", serializeMovesArray(ms)).done();
+	}
+
+	std::string legalMovesForFenAndMovesJson(const std::string &startFen, const std::vector<std::string> &uciMoves) {
+		Position p;
+		if (!startFen.empty() && !p.setFen(startFen)) return J::errorJson("Invalid FEN");
+		for (const auto &u : uciMoves) {
+			Move m;
+			if (!findLegal(p, u, m)) return J::errorJson("Illegal move in sequence: " + u);
+			p = p.after(m);
+		}
+		auto ms = p.legal();
+		return J::Obj()
+		    .kv("ok", true)
+		    .kv("fen", p.fen())
+		    .kv("board", boardStrOf(p))
+		    .kv("stm", p.stm)
+		    .kv("inCheck", p.inCheck())
+		    .kv("inCheckSq", kingInCheckSq(p))
+		    .kvRaw("moves", serializeMovesArray(ms))
+		    .done();
 	}
 
 	std::string applyUciMoveJson(const std::string &uci, bool user) {
-		bool applied = false;
-		{
-			std::lock_guard<std::mutex> lk(stateMu_);
-			applied = activeSessionLocked().applyUciMove(uci, user);
+		std::lock_guard<std::mutex> lk(stateMu_);
+		Session &s = *session_;
+		if (s.previewing) return J::errorJson("Finish line preview first.");
+
+		if (user && s.mode == Session::Mode::Play) {
+			if (s.gameOver) return J::errorJson("Game is already over.");
+			if (s.cursor != (int)s.moves.size()) return J::errorJson("Go to the latest move to play.");
+			if (s.pos.back().stm != s.human) return J::errorJson("Not your turn.");
+			Move checkM;
+			if (!findLegal(s.pos.back(), uci, checkM)) return J::errorJson("Illegal move");
+			int pc = s.pos.back().b[checkM.from];
+			if (!pc || colorOf(pc) != s.human) return J::errorJson("Not your piece.");
 		}
-		std::string snap = snapshotJson();
-		if (!applied) return J::Obj().kv("ok", false).kv("error", "Illegal move").done();
-		return snap;
+
+		bool atEnd = s.cursor == (int)s.moves.size();
+		const Position &basePos = (user && !atEnd) ? s.pos[s.cursor] : s.pos.back();
+		Move m;
+		if (!findLegal(basePos, uci, m)) return J::errorJson("Illegal move");
+
+		// Task 4: Protect original analysis game when exploring from an earlier ply
+		if (user && s.mode == Session::Mode::Free && !atEnd) {
+			if (!meta_.isVariation || s.cursor < meta_.branchPly) {
+				std::vector<std::string> newMoves;
+				newMoves.reserve(s.cursor + 1);
+				for (int i = 0; i < s.cursor; i++) newMoves.push_back(s.moves[i].uci());
+				newMoves.push_back(m.uci());
+				return J::Obj()
+				    .kv("ok", true)
+				    .kv("needsVariation", true)
+				    .kv("branchPly", s.cursor)
+				    .kv("parentTitle", meta_.gameTitle)
+				    .kv("startFen", s.start.fen())
+				    .kv("newMoves", newMoves)
+				    .kv("analyseAs", s.analyseAs)
+				    .kvRaw("snapshot", snapshotLocked())
+				    .done();
+			}
+		}
+
+		if (!s.applyMove(m, user)) return J::errorJson("Illegal move");
+		checkTerminalStateLocked();
+		return snapshotLocked();
+	}
+
+	std::string resignJson() {
+		std::lock_guard<std::mutex> lk(stateMu_);
+		if (session_->mode != Session::Mode::Play || session_->gameOver) {
+			return J::errorJson("No active game to resign.");
+		}
+		meta_.resigned = true;
+		session_->gameOver = true;
+		session_->result = session_->human == WHITE ? "0-1" : "1-0";
+		session_->bumpGeneration();
+		cancelGen_.fetch_add(1);
+		return snapshotLocked();
 	}
 
 	std::string undoJson() {
-		{
-			std::lock_guard<std::mutex> lk(stateMu_);
-			activeSessionLocked().undo();
-		}
-		return snapshotJson();
+		std::lock_guard<std::mutex> lk(stateMu_);
+		meta_.resigned = false;
+		session_->undo();
+		checkTerminalStateLocked();
+		cancelGen_.fetch_add(1);
+		return snapshotLocked();
 	}
 
 	std::string goToJson(int ply) {
-		{
-			std::lock_guard<std::mutex> lk(stateMu_);
-			activeSessionLocked().goTo(ply);
-		}
-		return snapshotJson();
+		std::lock_guard<std::mutex> lk(stateMu_);
+		session_->goTo(ply);
+		return snapshotLocked();
 	}
 
 	std::string stepBackJson() {
-		{
-			std::lock_guard<std::mutex> lk(stateMu_);
-			activeSessionLocked().stepBack();
-		}
-		return snapshotJson();
+		std::lock_guard<std::mutex> lk(stateMu_);
+		session_->stepBack();
+		return snapshotLocked();
 	}
 
 	std::string stepFwdJson() {
-		{
-			std::lock_guard<std::mutex> lk(stateMu_);
-			activeSessionLocked().stepFwd();
-		}
-		return snapshotJson();
+		std::lock_guard<std::mutex> lk(stateMu_);
+		session_->stepFwd();
+		return snapshotLocked();
 	}
 
 	std::string flipJson() {
-		{
-			std::lock_guard<std::mutex> lk(stateMu_);
-			activeSessionLocked().flipBoard();
-		}
-		return snapshotJson();
+		std::lock_guard<std::mutex> lk(stateMu_);
+		session_->flipBoard();
+		return snapshotLocked();
 	}
 
 	std::string toggleBestArrowJson() {
-		{
-			std::lock_guard<std::mutex> lk(stateMu_);
-			Session &s = activeSessionLocked();
-			s.showBestArrow = !s.showBestArrow;
-		}
-		return snapshotJson();
+		std::lock_guard<std::mutex> lk(stateMu_);
+		session_->showBestArrow = !session_->showBestArrow;
+		return snapshotLocked();
 	}
 
 	std::string startPreviewJson(const std::string &kind, int ply, int altIndex) {
-		{
-			std::lock_guard<std::mutex> lk(stateMu_);
-			Session &s = activeSessionLocked();
-			if (kind == "best") s.startPreviewBest(ply);
-			else if (kind == "played") s.startPreviewPlayed(ply);
-			else if (kind == "alt") s.startPreviewAlt(ply, altIndex);
-		}
-		return snapshotJson();
+		std::lock_guard<std::mutex> lk(stateMu_);
+		if (kind == "best") session_->startPreviewBest(ply);
+		else if (kind == "played") session_->startPreviewPlayed(ply);
+		else if (kind == "alt") session_->startPreviewAlt(ply, altIndex);
+		return snapshotLocked();
 	}
 
 	std::string stepPreviewJson(int delta) {
-		{
-			std::lock_guard<std::mutex> lk(stateMu_);
-			activeSessionLocked().stepPreview(delta);
-		}
-		return snapshotJson();
+		std::lock_guard<std::mutex> lk(stateMu_);
+		session_->stepPreview(delta);
+		return snapshotLocked();
 	}
 
 	std::string endPreviewJson() {
-		{
-			std::lock_guard<std::mutex> lk(stateMu_);
-			activeSessionLocked().endPreview();
-		}
-		return snapshotJson();
+		std::lock_guard<std::mutex> lk(stateMu_);
+		session_->endPreview();
+		return snapshotLocked();
 	}
 
 	void cancelActiveWork() {
+		cancelGen_.fetch_add(1);
 		std::lock_guard<std::mutex> lk(stateMu_);
-		for (auto &kv : tabs_) kv.second->bumpGeneration();
+		session_->bumpGeneration();
 	}
 
-	// ---- engine-backed operations (must be called from background threads!)
-	std::string requestOpponentMoveJson() {
-		std::string tabId;
-		int gen, ms;
+	// ---- Safety net check (Task 19, engine-free!)
+	// Units verified from board.hpp seeVal: {0, 1, 3, 3, 5, 9, 100} (pawns/points)
+	// threatsAgainst.gain = see(Q, m) (pawns/points) or 1000 for mate.
+	std::string checkSafetyNetJson(const std::string &prevFen, const std::string &userUci) {
+		Position P;
+		if (!P.setFen(prevFen)) return J::errorJson("Invalid FEN");
+		Move m;
+		if (!findLegal(P, userUci, m)) return J::errorJson("Illegal move");
+		int userColor = P.stm;
+		int capType = capturedType(P, m);
+		int capVal = seeVal(capType);
+		Position A = P.after(m);
+		auto ts = threatsAgainst(A, userColor, 64);
+		bool warn = false;
+		for (const auto &t : ts) {
+			if (t.kind == "mate") { warn = true; break; }
+			if (t.kind == "win" && (t.gain - capVal) >= 2) { warn = true; break; }
+			// explicitly ignore fork threats
+		}
+		return J::Obj().kv("ok", true).kv("warn", warn).done();
+	}
+
+	// ---- Spot the threat helper (Task 16, engine-free!)
+	// Returns mate threats first; otherwise largest capture gain (ties all included).
+	std::string getThreatsAgainstJson(const std::string &fen, int victimColor) {
+		Position P;
+		if (!P.setFen(fen)) return J::errorJson("Invalid FEN");
+		int vc = (victimColor == WHITE || victimColor == BLACK) ? victimColor : P.stm;
+		auto all = threatsAgainst(P, vc, 64);
+		std::vector<Threat> mates, wins;
+		int maxWinGain = 0;
+		for (const auto &t : all) {
+			if (t.kind == "mate") mates.push_back(t);
+			else if (t.kind == "win") {
+				if (t.gain > maxWinGain) maxWinGain = t.gain;
+				wins.push_back(t);
+			}
+		}
+		std::vector<Threat> chosen;
+		std::string threatKind = "none";
+		if (!mates.empty()) {
+			chosen = mates;
+			threatKind = "mate";
+		} else if (maxWinGain > 0) {
+			for (const auto &t : wins) {
+				if (t.gain == maxWinGain) chosen.push_back(t);
+			}
+			threatKind = "win";
+		}
+		std::string arr = "[";
+		for (size_t i = 0; i < chosen.size(); i++) {
+			if (i) arr += ",";
+			const auto &t = chosen[i];
+			arr += J::Obj()
+			           .kv("uci", t.m.uci())
+			           .kv("from", t.m.from)
+			           .kv("to", t.m.to)
+			           .kv("kind", t.kind)
+			           .kv("gain", t.gain)
+			           .kv("san", t.san)
+			           .kv("text", t.text)
+			           .done();
+		}
+		arr += "]";
+		return J::Obj()
+		    .kv("ok", true)
+		    .kv("kind", threatKind)
+		    .kv("victimColor", vc)
+		    .kv("maxGain", threatKind == "mate" ? 1000 : maxWinGain)
+		    .kvRaw("threats", arr)
+		    .done();
+	}
+
+	// ---- engine-backed operations (must be called on cc-coach / cc-opponent threads!)
+	std::string requestOpponentMoveJson(int sessionId) {
+		int gen, ms, cancelSnap;
 		std::string fen;
 		size_t moveCount;
 		{
 			std::lock_guard<std::mutex> lk(stateMu_);
-			tabId = activeTabId_;
-			Session &s = activeSessionLocked();
-			if (s.mode != Session::Mode::Play || s.gameOver || s.pos.back().stm == s.human) {
+			if (sessionId > 0 && meta_.sessionId != sessionId) {
+				return J::Obj().kv("ok", false).kv("cancelled", true).done();
+			}
+			Session &s = *session_;
+			if (s.mode != Session::Mode::Play || s.gameOver || s.pos.back().stm == s.human || s.cursor != (int)s.moves.size()) {
 				return J::Obj().kv("ok", false).kv("skipped", true).done();
 			}
 			gen = s.generation.load();
+			cancelSnap = cancelGen_.load();
 			ms = s.oppMs;
 			fen = s.pos.back().fen();
 			moveCount = s.moves.size();
+		}
+		int pendingElo = pendingOppElo_.exchange(-1);
+		if (pendingElo >= 800) {
+			oppEng_.configureOpponentElo(pendingElo);
 		}
 		try {
 			Position P;
@@ -657,24 +946,21 @@ class BridgeCore {
 			Analysis a = oppEng_.analyseCached(P, 12, 1, ms);
 			if (a.best.empty()) return J::Obj().kv("ok", false).kv("cancelled", true).done();
 			std::lock_guard<std::mutex> lk(stateMu_);
-			auto it = tabs_.find(tabId);
-			if (it == tabs_.end()) return J::Obj().kv("ok", false).kv("cancelled", true).done();
-			Session &s = *it->second;
-			if (s.generation.load() != gen || s.moves.size() != moveCount) {
+			if (!isSessionValid(sessionId, cancelSnap, gen) || session_->moves.size() != moveCount) {
 				return J::Obj().kv("ok", false).kv("cancelled", true).done();
 			}
-			if (!s.applyUciMove(a.best, false)) {
+			if (!session_->applyUciMove(a.best, false)) {
 				return J::errorJson("Engine produced invalid move: " + a.best);
 			}
-			return serializeSnapshot(s, coachEng_.ready(), oppEng_.ready(), "", tabId);
+			checkTerminalStateLocked();
+			return snapshotLocked();
 		} catch (const std::exception &e) {
 			return J::errorJson(e.what());
 		}
 	}
 
-	std::string reviewPlyJson(int ply) {
-		std::string tabId;
-		int gen, dp;
+	std::string reviewPlyJson(int sessionId, int ply) {
+		int gen, dp, cancelSnap;
 		Position P, A;
 		Move m;
 		bool you;
@@ -682,10 +968,13 @@ class BridgeCore {
 		ReviewCtx ctx;
 		{
 			std::lock_guard<std::mutex> lk(stateMu_);
-			tabId = activeTabId_;
-			Session &s = activeSessionLocked();
+			if (sessionId > 0 && meta_.sessionId != sessionId) {
+				return J::Obj().kv("ok", false).kv("cancelled", true).done();
+			}
+			Session &s = *session_;
 			if (ply < 0 || ply >= (int)s.moves.size()) return J::errorJson("Ply out of range");
 			gen = s.generation.load();
+			cancelSnap = cancelGen_.load();
 			dp = s.depth;
 			P = s.pos[ply];
 			m = s.moves[ply];
@@ -698,6 +987,7 @@ class BridgeCore {
 				ctx.prevWasCapture = capturedType(s.pos[ply - 1], s.moves[ply - 1]) != 0;
 			}
 		}
+		if (pendingCoachClear_.exchange(false)) coachEng_.clearCache();
 		try {
 			AnalyseFn an = [this](const Position &p, int d, int mpv) { return coachEng_.analyseCached(p, d, mpv); };
 			Review r = reviewOne(P, m, an, dp, you ? Voice::youV(lv) : Voice::side(P.stm, lv), ctx);
@@ -706,36 +996,41 @@ class BridgeCore {
 			Score bw = whitePov(b.lines.empty() ? Score{} : b.lines[0].score, P.stm);
 			Score aw = whitePov(a.lines.empty() ? Score{} : a.lines[0].score, A.stm);
 			std::lock_guard<std::mutex> lk(stateMu_);
-			auto it = tabs_.find(tabId);
-			if (it == tabs_.end() || it->second->generation.load() != gen) return J::Obj().kv("ok", false).kv("cancelled", true).done();
-			Session &s = *it->second;
-			s.applySingleReview(ply, m, r, bw, aw);
-			return serializeSnapshot(s, coachEng_.ready(), oppEng_.ready(), "", tabId);
+			if (!isSessionValid(sessionId, cancelSnap, gen)) {
+				return J::Obj().kv("ok", false).kv("cancelled", true).done();
+			}
+			session_->applySingleReview(ply, m, r, bw, aw);
+			return snapshotLocked();
 		} catch (const std::exception &e) {
 			return J::errorJson(e.what());
 		}
 	}
 
-	std::string runFullReviewJson(const std::function<void(int, int)> &onProgress = nullptr) {
-		std::string tabId;
-		int gen, dp;
+	std::string runFullReviewJson(int sessionId, const std::function<void(int, int)> &onProgress = nullptr) {
+		int gen, dp, cancelSnap;
 		std::vector<Position> ps;
 		std::vector<Move> mv;
 		std::vector<char> youv;
 		Level lv;
+		bool excluded = false;
 		{
 			std::lock_guard<std::mutex> lk(stateMu_);
-			tabId = activeTabId_;
-			Session &s = activeSessionLocked();
+			if (sessionId > 0 && meta_.sessionId != sessionId) {
+				return J::Obj().kv("ok", false).kv("cancelled", true).done();
+			}
+			Session &s = *session_;
 			if (s.moves.empty()) return J::errorJson("Nothing to review yet.");
 			gen = s.generation.load();
+			cancelSnap = cancelGen_.load();
 			dp = s.depth;
 			ps = s.pos;
 			mv = s.moves;
 			lv = s.level;
+			excluded = meta_.excludedFromProgress || meta_.assisted;
 			int side = s.mySide();
 			for (size_t i = 0; i < mv.size(); i++) youv.push_back(ps[i].stm == side ? 1 : 0);
 		}
+		if (pendingCoachClear_.exchange(false)) coachEng_.clearCache();
 		try {
 			AnalyseFn an = [this](const Position &p, int d, int mpv) { return coachEng_.analyseCached(p, d, mpv); };
 			GameReview gr = reviewGame(
@@ -743,47 +1038,61 @@ class BridgeCore {
 			    [&](size_t i) { return youv[i] ? Voice::youV(lv) : Voice::side(ps[i].stm, lv); },
 			    [&](size_t i, size_t total) { if (onProgress) onProgress((int)i, (int)total); },
 			    [&] {
-				    std::lock_guard<std::mutex> lk(stateMu_);
-				    auto it = tabs_.find(tabId);
-				    return it == tabs_.end() || it->second->generation.load() != gen;
+				    if (sessionId > 0 && activeSessionId_.load() != sessionId) return true;
+				    if (cancelGen_.load() != cancelSnap) return true;
+				    return false;
 			    });
 			if (gr.reviews.size() != mv.size()) {
 				return J::Obj().kv("ok", false).kv("cancelled", true).done();
 			}
 			std::lock_guard<std::mutex> lk(stateMu_);
-			auto it = tabs_.find(tabId);
-			if (it == tabs_.end() || it->second->generation.load() != gen) return J::Obj().kv("ok", false).kv("cancelled", true).done();
-			Session &s = *it->second;
-			s.applyGameReview(mv, gr);
-			sharedProgress_ = s.progress;
-			for (auto &kv : tabs_) if (kv.second.get() != &s) kv.second->progress = sharedProgress_;
-			return serializeSnapshot(s, coachEng_.ready(), oppEng_.ready(), "", tabId);
+			if (!isSessionValid(sessionId, cancelSnap, gen)) {
+				return J::Obj().kv("ok", false).kv("cancelled", true).done();
+			}
+			Session &s = *session_;
+			// Task 17 & 19: Restore earlier progress for excluded/assisted games
+			if (excluded) {
+				Progress savedProg = sharedProgress_;
+				s.applyGameReview(mv, gr);
+				s.progress = savedProg;
+				sharedProgress_ = savedProg;
+				if (!sharedProgress_.path.empty()) sharedProgress_.save();
+			} else {
+				s.applyGameReview(mv, gr);
+				sharedProgress_ = s.progress;
+			}
+			// Task 7: When a review finishes, go to the start position
+			s.goTo(0);
+			return snapshotLocked();
 		} catch (const std::exception &e) {
 			return J::errorJson(e.what());
 		}
 	}
 
-	std::string getHintJson() {
-		std::string tabId;
+	std::string getHintJson(int sessionId) {
 		Position P;
-		int dp, gen;
+		int dp, gen, cancelSnap;
 		{
 			std::lock_guard<std::mutex> lk(stateMu_);
-			tabId = activeTabId_;
-			Session &s = activeSessionLocked();
+			if (sessionId > 0 && meta_.sessionId != sessionId) {
+				return J::Obj().kv("ok", false).kv("cancelled", true).done();
+			}
+			Session &s = *session_;
 			if (s.previewing) s.endPreview();
 			P = s.currentPosition();
 			dp = s.depth;
 			gen = s.generation.load();
+			cancelSnap = cancelGen_.load();
 		}
 		if (P.legal().empty()) return J::errorJson("No legal moves.");
+		if (pendingCoachClear_.exchange(false)) coachEng_.clearCache();
 		try {
 			Analysis a = coachEng_.analyseCached(P, dp, 1);
 			std::lock_guard<std::mutex> lk(stateMu_);
-			auto it = tabs_.find(tabId);
-			if (it == tabs_.end() || it->second->generation.load() != gen) return J::Obj().kv("ok", false).kv("cancelled", true).done();
-			Session &s = *it->second;
-			HintResult hr = s.buildHintFromAnalysis(P, a);
+			if (!isSessionValid(sessionId, cancelSnap, gen)) {
+				return J::Obj().kv("ok", false).kv("cancelled", true).done();
+			}
+			HintResult hr = session_->buildHintFromAnalysis(P, a);
 			std::string arrowsJson = "[";
 			for (size_t i = 0; i < hr.arrows.size(); i++) {
 				if (i) arrowsJson += ",";
@@ -799,33 +1108,36 @@ class BridgeCore {
 			    .kv("reason", hr.reason)
 			    .kv("line", hr.line)
 			    .kvRaw("arrows", arrowsJson)
-			    .kvRaw("snapshot", serializeSnapshot(s, coachEng_.ready(), oppEng_.ready(), "", tabId))
+			    .kvRaw("snapshot", snapshotLocked())
 			    .done();
 		} catch (const std::exception &e) {
 			return J::errorJson(e.what());
 		}
 	}
 
-	std::string analyzePositionJson() {
-		std::string tabId;
+	std::string analyzePositionJson(int sessionId) {
 		Position P;
-		int dp, gen;
+		int dp, gen, cancelSnap;
 		{
 			std::lock_guard<std::mutex> lk(stateMu_);
-			tabId = activeTabId_;
-			Session &s = activeSessionLocked();
+			if (sessionId > 0 && meta_.sessionId != sessionId) {
+				return J::Obj().kv("ok", false).kv("cancelled", true).done();
+			}
+			Session &s = *session_;
 			if (s.previewing) s.endPreview();
 			P = s.currentPosition();
 			dp = s.depth;
 			gen = s.generation.load();
+			cancelSnap = cancelGen_.load();
 		}
+		if (pendingCoachClear_.exchange(false)) coachEng_.clearCache();
 		try {
 			Analysis a = coachEng_.analyseCached(P, dp, 3);
 			std::lock_guard<std::mutex> lk(stateMu_);
-			auto it = tabs_.find(tabId);
-			if (it == tabs_.end() || it->second->generation.load() != gen) return J::Obj().kv("ok", false).kv("cancelled", true).done();
-			Session &s = *it->second;
-			PosAnalysisResult pr = s.buildPositionAnalysis(P, a);
+			if (!isSessionValid(sessionId, cancelSnap, gen)) {
+				return J::Obj().kv("ok", false).kv("cancelled", true).done();
+			}
+			PosAnalysisResult pr = session_->buildPositionAnalysis(P, a);
 			std::string linesJson = "[";
 			for (size_t i = 0; i < pr.lines.size(); i++) {
 				if (i) linesJson += ",";
@@ -841,7 +1153,7 @@ class BridgeCore {
 			    .kv("pressureWhite", pr.pressureWhite)
 			    .kv("pressureBlack", pr.pressureBlack)
 			    .kvRaw("lines", linesJson)
-			    .kvRaw("snapshot", serializeSnapshot(s, coachEng_.ready(), oppEng_.ready(), "", tabId))
+			    .kvRaw("snapshot", snapshotLocked())
 			    .done();
 		} catch (const std::exception &e) {
 			return J::errorJson(e.what());
@@ -850,19 +1162,18 @@ class BridgeCore {
 
 	std::string getThreatsJson() {
 		std::lock_guard<std::mutex> lk(stateMu_);
-		Session &s = activeSessionLocked();
-		if (s.previewing) s.endPreview();
-		s.computeThreatsArrows();
+		if (session_->previewing) session_->endPreview();
+		session_->computeThreatsArrows();
 		return J::Obj()
 		    .kv("ok", true)
-		    .kv("html", threatsHtml(s.currentPosition()))
-		    .kvRaw("snapshot", serializeSnapshot(s, coachEng_.ready(), oppEng_.ready(), "", activeTabId_))
+		    .kv("html", threatsHtml(session_->currentPosition()))
+		    .kvRaw("snapshot", snapshotLocked())
 		    .done();
 	}
 
 	std::string getSummaryJson() {
 		std::lock_guard<std::mutex> lk(stateMu_);
-		GameSummary gs = activeSessionLocked().buildSummary();
+		GameSummary gs = session_->buildSummary();
 		if (!gs.hasAnyReview) {
 			return J::Obj().kv("ok", true).kv("hasAnyReview", false).done();
 		}
@@ -951,32 +1262,52 @@ class BridgeCore {
 	}
 
 	// ---- PGN / FEN
-	std::string loadPgnJson(const std::string &text, int asSide) {
+	std::string loadPgnJson(const std::string &gameId, const std::string &title, const std::string &text, int asSide) {
 		std::string err;
-		{
-			std::lock_guard<std::mutex> lk(stateMu_);
-			if (!activeSessionLocked().loadPgnText(text, asSide, err)) return J::errorJson(err);
-		}
-		coachEng_.clearCache();
-		return snapshotJson();
+		std::lock_guard<std::mutex> lk(stateMu_);
+		auto tmp = std::make_unique<Session>();
+		applyDefaultsToLocked(*tmp);
+		if (!tmp->loadPgnText(text, asSide, err)) return J::errorJson(err);
+		session_ = std::move(tmp);
+		meta_.gameId = gameId.empty() ? "game-pgn" : gameId;
+		std::string w = session_->tags.count("White") ? session_->tags["White"] : "";
+		std::string b = session_->tags.count("Black") ? session_->tags["Black"] : "";
+		std::string derived = (!w.empty() && !b.empty() && w != "?" && b != "?") ? (w + " vs " + b) : "Imported PGN";
+		meta_.gameTitle = title.empty() ? derived : title;
+		meta_.isVariation = false;
+		meta_.branchPly = -1;
+		meta_.assisted = false;
+		meta_.excludedFromProgress = false;
+		meta_.resigned = false;
+		checkTerminalStateLocked();
+		bumpSessionLocked();
+		return snapshotLocked();
 	}
 
-	std::string loadFenJson(const std::string &fen) {
+	std::string loadFenJson(const std::string &gameId, const std::string &title, const std::string &fen) {
 		std::string err;
-		{
-			std::lock_guard<std::mutex> lk(stateMu_);
-			if (!activeSessionLocked().loadFenText(fen, err)) return J::errorJson(err);
-		}
-		coachEng_.clearCache();
-		return snapshotJson();
+		std::lock_guard<std::mutex> lk(stateMu_);
+		auto tmp = std::make_unique<Session>();
+		applyDefaultsToLocked(*tmp);
+		if (!tmp->loadFenText(fen, err)) return J::errorJson(err);
+		session_ = std::move(tmp);
+		meta_.gameId = gameId.empty() ? "game-fen" : gameId;
+		meta_.gameTitle = title.empty() ? "Custom position" : title;
+		meta_.isVariation = false;
+		meta_.branchPly = -1;
+		meta_.assisted = false;
+		meta_.excludedFromProgress = false;
+		meta_.resigned = false;
+		checkTerminalStateLocked();
+		bumpSessionLocked();
+		return snapshotLocked();
 	}
 
 	std::string exportPgnJson(bool annotated) {
 		std::lock_guard<std::mutex> lk(stateMu_);
-		Session &s = activeSessionLocked();
-		if (!annotated) return J::Obj().kv("ok", true).kv("pgn", s.exportPgnString()).done();
+		if (!annotated) return J::Obj().kv("ok", true).kv("pgn", session_->exportPgnString()).done();
 		std::string err;
-		std::string pgn = s.exportAnnotatedPgnString(err);
+		std::string pgn = session_->exportAnnotatedPgnString(err);
 		if (!err.empty()) return J::errorJson(err);
 		return J::Obj().kv("ok", true).kv("pgn", pgn).done();
 	}
@@ -1039,7 +1370,7 @@ class BridgeCore {
 		std::lock_guard<std::mutex> lk(stateMu_);
 		sharedProgress_.recordLesson(id);
 		if (!sharedProgress_.path.empty()) sharedProgress_.save();
-		for (auto &kv : tabs_) kv.second->progress = sharedProgress_;
+		syncProgressToSessionLocked();
 		return J::Obj().kv("ok", true).done();
 	}
 
@@ -1078,7 +1409,7 @@ class BridgeCore {
 		std::set<std::string> solved;
 		for (const auto &kv : sharedProgress_.puzzles) if (kv.second.solved > 0) solved.insert(kv.first);
 		if (!excludeId.empty()) solved.insert(excludeId);
-		const Puzzle *p = pickPuzzle(theme, sharedProgress_.puzzleRating, solved, puzzleSessionFails_, activeSessionLocked().rng);
+		const Puzzle *p = pickPuzzle(theme, sharedProgress_.puzzleRating, solved, puzzleSessionFails_, session_->rng);
 		if (!p) return J::errorJson("No puzzle available for theme: " + theme);
 		return J::Obj()
 		    .kv("ok", true)
@@ -1090,7 +1421,7 @@ class BridgeCore {
 
 	std::string getMistakePuzzlesJson() {
 		std::lock_guard<std::mutex> lk(stateMu_);
-		auto list = activeSessionLocked().mistakePuzzles();
+		auto list = session_->mistakePuzzles();
 		std::string arr = "[";
 		for (size_t i = 0; i < list.size(); i++) {
 			if (i) arr += ",";
@@ -1106,7 +1437,7 @@ class BridgeCore {
 		if (!solved) puzzleSessionFails_[id]++;
 		sharedProgress_.recordPuzzle(id, themes, solved, rating, hintsUsed);
 		if (!sharedProgress_.path.empty()) sharedProgress_.save();
-		for (auto &kv : tabs_) kv.second->progress = sharedProgress_;
+		syncProgressToSessionLocked();
 		return J::Obj()
 		    .kv("ok", true)
 		    .kv("puzzleRating", sharedProgress_.puzzleRating)
@@ -1118,8 +1449,7 @@ class BridgeCore {
 	// ---- Quiz
 	std::string generateQuizJson(const std::string &kind, int count) {
 		std::lock_guard<std::mutex> lk(stateMu_);
-		Session &s = activeSessionLocked();
-		auto qs = makeQuiz(kind, std::max(1, std::min(15, count)), (int)s.level, s.rng);
+		auto qs = makeQuiz(kind, std::max(1, std::min(15, count)), (int)session_->level, session_->rng);
 		std::string arr = "[";
 		for (size_t i = 0; i < qs.size(); i++) {
 			if (i) arr += ",";
@@ -1143,23 +1473,22 @@ class BridgeCore {
 		std::lock_guard<std::mutex> lk(stateMu_);
 		sharedProgress_.recordQuiz(kind, score, total);
 		if (!sharedProgress_.path.empty()) sharedProgress_.save();
-		for (auto &kv : tabs_) kv.second->progress = sharedProgress_;
+		syncProgressToSessionLocked();
 		return J::Obj().kv("ok", true).done();
 	}
 
-	// ---- Ask the Coach
-	std::string askCoachJson(const std::string &question) {
+	// ---- Ask the Coach (static questions run without blocking on Stockfish!)
+	std::string askCoachJson(int sessionId, const std::string &question) {
 		Position P;
 		Level lv;
 		std::string lastOp;
-		const Review *selRev = nullptr;
 		Review selCopy;
 		bool hasSel = false;
 		int dp;
 		Progress progCopy;
 		{
 			std::lock_guard<std::mutex> lk(stateMu_);
-			Session &s = activeSessionLocked();
+			Session &s = *session_;
 			P = s.currentPosition();
 			lv = s.level;
 			lastOp = s.lastRecognizedOpening();
@@ -1168,7 +1497,6 @@ class BridgeCore {
 			int rp = s.cursor - 1;
 			if (rp >= 0 && rp < (int)s.has.size() && s.has[rp]) {
 				selCopy = s.reviews[rp];
-				selRev = &selCopy;
 				hasSel = true;
 			}
 		}
@@ -1176,16 +1504,20 @@ class BridgeCore {
 		AskCtx ctx{P, lv, &progCopy, lastOp};
 		AskAnswer ans;
 		if (q.intent == Intent::WhyMove && hasSel && !q.hasMove) {
-			ans.html = reviewHtml(*selRev, lv);
+			ans.html = reviewHtml(selCopy, lv);
 		} else if (!q.needsEngine()) {
 			ans = answerStatic(q, ctx);
 			if (ans.html.empty()) ans.html = unknownHtml();
 		} else {
-			if (!coachEng_.ready()) {
+			if (!coachReadyFlag_.load()) {
 				ans.html = "<p>Stockfish is not running yet, so I cannot calculate this position. Static concepts, threats, lessons, and progress questions still work right now.</p>";
 			} else {
 				try {
+					if (pendingCoachClear_.exchange(false)) coachEng_.clearCache();
 					Analysis a = coachEng_.analyseCached(P, dp, 3);
+					if (sessionId > 0 && activeSessionId_.load() != sessionId) {
+						return J::Obj().kv("ok", false).kv("cancelled", true).done();
+					}
 					if (q.intent == Intent::BestMove || q.intent == Intent::Alternatives || q.intent == Intent::Candidate) {
 						ans = answerBest(P, a, lv);
 					} else if (q.intent == Intent::Evaluate) {
@@ -1212,6 +1544,20 @@ class BridgeCore {
 		    .kv("arg", ans.arg)
 		    .kv("arrows", ans.arrows)
 		    .done();
+	}
+
+	bool askNeedsEngine(const std::string &question) {
+		Position P;
+		bool hasSel = false;
+		{
+			std::lock_guard<std::mutex> lk(stateMu_);
+			P = session_->currentPosition();
+			int rp = session_->cursor - 1;
+			hasSel = (rp >= 0 && rp < (int)session_->has.size() && session_->has[rp]);
+		}
+		AskParse q = parseQuestion(question, P);
+		if (q.intent == Intent::WhyMove && hasSel && !q.hasMove) return false;
+		return q.needsEngine();
 	}
 
 	// ---- Progress
