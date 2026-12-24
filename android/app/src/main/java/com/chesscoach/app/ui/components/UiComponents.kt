@@ -132,8 +132,8 @@ fun CompactActionButton(
     label: String,
     primary: Boolean = false,
     enabled: Boolean = true,
-    onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    onClick: () -> Unit,
 ) {
     val shape = RoundedCornerShape(CoachDimens.RadiusMd)
     val isGlass = CoachColors.isGlass
