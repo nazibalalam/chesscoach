@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.ChessCoach" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#1E1D1A</item>
+        <item name="android:statusBarColor">#1E1D1A</item>
+        <item name="android:navigationBarColor">#1A1916</item>
+    </style>
+</resources>
