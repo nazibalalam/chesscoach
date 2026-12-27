@@ -4,7 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 data class LegalMoveDto(val from: Int, val to: Int, val promo: Int, val uci: String)
-data class ArrowDto(val from: Int, val to: Int, val color: String)
+data class ArrowDto(val from: Int, val to: Int, val color: String, val kind: String = "")
 data class TermDto(val title: String, val text: String)
 data class AltLineDto(val index: Int, val san: String, val eval: String, val idea: String, val line: String)
 data class PreviewMoveDto(val index: Int, val label: String)
@@ -104,9 +104,12 @@ data class SessionSnapshot(
     val result: String = "*",
     val level: Int = 0,
     val oppElo: Int = 1400,
+    val limitStrength: Boolean = true,
     val depth: Int = 12,
-    val threads: Int = 2,
-    val hashMb: Int = 64,
+    val multiPv: Int = 3,
+    val searchTimeMs: Int = 0,
+    val threads: Int = 1,
+    val hashMb: Int = 32,
     val oppMs: Int = 450,
     val liveCoaching: Boolean = true,
     val showArrows: Boolean = true,
@@ -373,7 +376,11 @@ object BridgeParser {
         val o = JSONObject(json)
         if (!o.optBoolean("ok", false)) return null
         val arrows = o.optJSONArray("arrows")?.let { arr ->
-            List(arr.length()) { i -> arr.getJSONObject(i).let { ArrowDto(it.optInt("from"), it.optInt("to"), it.optString("color")) } }
+            List(arr.length()) { i ->
+                arr.getJSONObject(i).let {
+                    ArrowDto(it.optInt("from"), it.optInt("to"), it.optString("color"), it.optString("kind", ""))
+                }
+            }
         } ?: emptyList()
         val moves = o.optJSONArray("moves")?.let { arr ->
             List(arr.length()) { i ->
@@ -438,9 +445,12 @@ object BridgeParser {
             result = o.optString("result", "*"),
             level = o.optInt("level", 0),
             oppElo = o.optInt("oppElo", 1400),
+            limitStrength = o.optBoolean("limitStrength", true),
             depth = o.optInt("depth", 12),
-            threads = o.optInt("threads", 2),
-            hashMb = o.optInt("hashMb", 64),
+            multiPv = o.optInt("multiPv", 3),
+            searchTimeMs = o.optInt("searchTimeMs", 0),
+            threads = o.optInt("threads", 1),
+            hashMb = o.optInt("hashMb", 32),
             oppMs = o.optInt("oppMs", 450),
             liveCoaching = o.optBoolean("liveCoaching", true),
             showArrows = o.optBoolean("showArrows", true),

@@ -3,7 +3,13 @@ package com.chesscoach.app.ui.components
 import android.graphics.Paint
 import android.graphics.Typeface
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.VectorConverter
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -25,6 +31,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -32,18 +39,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -51,17 +55,21 @@ import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.chesscoach.app.R
 import com.chesscoach.app.nativebridge.ArrowDto
 import com.chesscoach.app.ui.theme.BoardPalette
 import com.chesscoach.app.ui.theme.CoachColors
 import com.chesscoach.app.ui.theme.CoachDimens
+import com.chesscoach.app.ui.theme.LocalThemeSpec
 import com.chesscoach.app.ui.theme.parseHexColor
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.min
@@ -99,26 +107,79 @@ fun sqToUci(sq: Int): String {
     return "$f$r"
 }
 
-private fun pieceDrawableRes(c: Char): Int = when (c) {
-    'P' -> R.drawable.piece_wp
-    'N' -> R.drawable.piece_wn
-    'B' -> R.drawable.piece_wb
-    'R' -> R.drawable.piece_wr
-    'Q' -> R.drawable.piece_wq
-    'K' -> R.drawable.piece_wk
-    'p' -> R.drawable.piece_bp
-    'n' -> R.drawable.piece_bn
-    'b' -> R.drawable.piece_bb
-    'r' -> R.drawable.piece_br
-    'q' -> R.drawable.piece_bq
-    'k' -> R.drawable.piece_bk
-    else -> 0
+@Immutable
+private data class MoveSlide(val piece: Char, val from: Int, val to: Int)
+
+@Immutable
+private data class BoardTransition(
+    val slides: List<MoveSlide>,
+    val capturedSq: Int = -1,
+    val capturedPiece: Char = '.',
+) {
+    val isCapture: Boolean get() = capturedPiece != '.'
+    val destSquares: Set<Int> get() = slides.map { it.to }.toSet()
 }
 
 /**
- * Interactive Compose Canvas chessboard rendered with bundled open-source cburnett
- * VectorDrawable textures (100% offline, infinitely crisp at any phone DPI).
- * Uses one unified pointer gesture handler for tap and drag (Task 6).
+ * Computes a deterministic single-move transition between two 64-char boards.
+ * Returns null if more than one move occurred (FEN load, jump, new game) so
+ * animations never play wildly across unrelated positions.
+ */
+private fun computeSingleMoveTransition(prev: String, next: String): BoardTransition? {
+    if (prev.length != 64 || next.length != 64 || prev == next) return null
+    val emptied = mutableListOf<Int>()
+    val filledOrReplaced = mutableListOf<Int>()
+    for (sq in 0 until 64) {
+        val a = prev[sq]
+        val b = next[sq]
+        if (a == b) continue
+        if (b == '.') emptied.add(sq) else filledOrReplaced.add(sq)
+    }
+
+    // Standard move or capture: 1 emptied square, 1 destination square
+    if (emptied.size == 1 && filledOrReplaced.size == 1) {
+        val from = emptied[0]
+        val to = filledOrReplaced[0]
+        val movedPiece = next[to]
+        val prevAtTo = prev[to]
+        return BoardTransition(
+            slides = listOf(MoveSlide(piece = movedPiece, from = from, to = to)),
+            capturedSq = if (prevAtTo != '.') to else -1,
+            capturedPiece = prevAtTo,
+        )
+    }
+
+    // En passant capture: 2 emptied (moving pawn + captured pawn), 1 filled
+    if (emptied.size == 2 && filledOrReplaced.size == 1) {
+        val to = filledOrReplaced[0]
+        val movedPiece = next[to]
+        val from = emptied.firstOrNull { prev[it] == movedPiece } ?: return null
+        val capSq = emptied.firstOrNull { it != from } ?: -1
+        return BoardTransition(
+            slides = listOf(MoveSlide(piece = movedPiece, from = from, to = to)),
+            capturedSq = capSq,
+            capturedPiece = if (capSq in 0..63) prev[capSq] else '.',
+        )
+    }
+
+    // Castling: 2 emptied (king + rook), 2 filled (king + rook)
+    if (emptied.size == 2 && filledOrReplaced.size == 2) {
+        val slides = mutableListOf<MoveSlide>()
+        for (to in filledOrReplaced) {
+            val pc = next[to]
+            val from = emptied.firstOrNull { prev[it] == pc } ?: return null
+            slides.add(MoveSlide(piece = pc, from = from, to = to))
+        }
+        return if (slides.size == 2) BoardTransition(slides = slides) else null
+    }
+
+    return null
+}
+
+/**
+ * Interactive Compose Canvas chessboard supporting 4 bundled offline piece sets,
+ * typed arrow layers (with independent toggles), cancel-safe move/capture/castling
+ * animations, subtle ambient check/hint breathing, and optional synthesized sound effects.
  */
 @Composable
 fun ChessBoardCanvas(
@@ -136,7 +197,7 @@ fun ChessBoardCanvas(
     badgeSq: Int = -1,
     badgeText: String = "",
     badgeColor: String = "",
-    pendingMove: Pair<Int, Int>? = null,     // Task 20 confirm-move visual overlay
+    pendingMove: Pair<Int, Int>? = null,
     pendingPromoChar: Char? = null,
     wrongMoveFlashSq: Int = -1,
     onSquareTap: (Int) -> Unit = {},
@@ -146,6 +207,7 @@ fun ChessBoardCanvas(
     isMoveAllowed: ((from: Int, to: Int) -> Boolean)? = null,
     modifier: Modifier = Modifier,
 ) {
+    val themeTokens = LocalThemeSpec.current.colors
     val boardLight = CoachColors.BoardLight
     val boardDark = CoachColors.BoardDark
     val boardLastLight = CoachColors.BoardLastLight
@@ -156,28 +218,20 @@ fun ChessBoardCanvas(
     val dangerColor = CoachColors.Danger
     val accentColor = CoachColors.Accent
 
+    val pieceSet = LocalPieceSet.current
+    val arrowPrefs = LocalArrowPreferences.current
+    val motionPrefs = LocalMotionPreferences.current
+    val soundPrefs = LocalSoundPreferences.current
+
+    val painters = rememberPiecePainters(pieceSet)
+    fun painterFor(c: Char): Painter? = painters[c]
+
+    val visibleArrows = remember(arrows, arrowPrefs) {
+        ArrowLayerRegistry.filterAndSort(arrows, arrowPrefs)
+    }
+
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
-
-    // Bundled open-source cburnett vector painters
-    val pWP = painterResource(R.drawable.piece_wp)
-    val pWN = painterResource(R.drawable.piece_wn)
-    val pWB = painterResource(R.drawable.piece_wb)
-    val pWR = painterResource(R.drawable.piece_wr)
-    val pWQ = painterResource(R.drawable.piece_wq)
-    val pWK = painterResource(R.drawable.piece_wk)
-    val pBP = painterResource(R.drawable.piece_bp)
-    val pBN = painterResource(R.drawable.piece_bn)
-    val pBB = painterResource(R.drawable.piece_bb)
-    val pBR = painterResource(R.drawable.piece_br)
-    val pBQ = painterResource(R.drawable.piece_bq)
-    val pBK = painterResource(R.drawable.piece_bk)
-
-    fun painterFor(c: Char): Painter? = when (c) {
-        'P' -> pWP; 'N' -> pWN; 'B' -> pWB; 'R' -> pWR; 'Q' -> pWQ; 'K' -> pWK
-        'p' -> pBP; 'n' -> pBN; 'b' -> pBB; 'r' -> pBR; 'q' -> pBQ; 'k' -> pBK
-        else -> null
-    }
 
     var draggingFrom by remember { mutableIntStateOf(-1) }
     var dragOffset by remember { mutableStateOf(Offset.Zero) }
@@ -198,21 +252,7 @@ fun ChessBoardCanvas(
         }
     }
 
-    // Cancel any active drag immediately if board changes underneath the user
-    LaunchedEffect(board) {
-        draggingFrom = -1
-    }
-
-    // Trigger external illegal/wrong flash if requested
-    LaunchedEffect(wrongMoveFlashSq) {
-        if (wrongMoveFlashSq >= 0) {
-            flashSq = wrongMoveFlashSq
-            flashToken++
-            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-        }
-    }
-
-    // Compute displayed board (if pendingMove is active for Task 20 confirm-move)
+    // Compute displayed board (if pendingMove is active for confirm-move)
     val displayBoard = remember(board, pendingMove, pendingPromoChar) {
         if (pendingMove == null || board.length != 64) board
         else {
@@ -221,6 +261,77 @@ fun ChessBoardCanvas(
                 val uci = sqToUci(pf) + sqToUci(pt) + (pendingPromoChar?.lowercaseChar()?.toString() ?: "")
                 applyUciToBoard(board, uci)
             } else board
+        }
+    }
+
+    // Deterministic cancel-safe move animation state
+    var prevBoard by remember { mutableStateOf(displayBoard) }
+    var activeTransition by remember { mutableStateOf<BoardTransition?>(null) }
+    val slideProgress = remember { Animatable(1f) }
+    var slideToken by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(displayBoard, motionPrefs.moveAnimationsEnabled, inCheckSq) {
+        draggingFrom = -1
+        val old = prevBoard
+        prevBoard = displayBoard
+        val transition = computeSingleMoveTransition(old, displayBoard)
+        if (transition != null) {
+            // Subtle offline sound feedback (independent from animation toggle)
+            when {
+                inCheckSq in 0..63 -> BoardSoundPlayer.play(BoardSoundPlayer.Kind.CHECK, soundPrefs.soundEnabled)
+                transition.isCapture -> BoardSoundPlayer.play(BoardSoundPlayer.Kind.CAPTURE, soundPrefs.soundEnabled)
+                else -> BoardSoundPlayer.play(BoardSoundPlayer.Kind.MOVE, soundPrefs.soundEnabled)
+            }
+            if (motionPrefs.moveAnimationsEnabled) {
+                val token = ++slideToken
+                activeTransition = transition
+                slideProgress.snapTo(0f)
+                slideProgress.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing),
+                )
+                if (slideToken == token) {
+                    activeTransition = null
+                }
+            } else {
+                slideToken++
+                activeTransition = null
+                slideProgress.snapTo(1f)
+            }
+        } else {
+            // Multi-square change (load/reset/jump): cancel immediately to prevent ghost pieces
+            slideToken++
+            activeTransition = null
+            slideProgress.snapTo(1f)
+        }
+    }
+
+    // Subtle ambient pulse for check square and hint ring (only created when enabled)
+    val ambientPulse = if (motionPrefs.ambientAnimationsEnabled && (inCheckSq in 0..63 || hintSq in 0..63)) {
+        val infinite = rememberInfiniteTransition(label = "board_ambient")
+        val p by infinite.animateFloat(
+            initialValue = 0.72f,
+            targetValue = 1.0f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 900, easing = LinearEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "check_hint_pulse",
+        )
+        p
+    } else {
+        1.0f
+    }
+
+    // Trigger external illegal/wrong flash if requested
+    LaunchedEffect(wrongMoveFlashSq) {
+        if (wrongMoveFlashSq >= 0) {
+            flashSq = wrongMoveFlashSq
+            flashToken++
+            BoardSoundPlayer.play(BoardSoundPlayer.Kind.ILLEGAL, soundPrefs.soundEnabled)
+            if (soundPrefs.hapticsEnabled) {
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            }
         }
     }
 
@@ -259,9 +370,12 @@ fun ChessBoardCanvas(
     fun triggerIllegalFeedback(from: Int, to: Int, startPos: Offset?, boardPx: Float) {
         flashSq = to
         flashToken++
-        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        BoardSoundPlayer.play(BoardSoundPlayer.Kind.ILLEGAL, soundPrefs.soundEnabled)
+        if (soundPrefs.hapticsEnabled) {
+            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        }
         onIllegalAttempt(from, to)
-        if (startPos != null && from in 0..63 && from < displayBoard.length && displayBoard[from] != '.') {
+        if (motionPrefs.moveAnimationsEnabled && startPos != null && from in 0..63 && from < displayBoard.length && displayBoard[from] != '.') {
             val cs = boardPx / 8f
             val tl = rectTopLeft(from, cs)
             val dest = Offset(tl.x + cs / 2f, tl.y + cs / 2f)
@@ -269,7 +383,7 @@ fun ChessBoardCanvas(
             snapBackPiece = displayBoard[from]
             scope.launch {
                 snapBackPos.snapTo(startPos)
-                snapBackPos.animateTo(dest, animationSpec = tween(durationMillis = 150))
+                snapBackPos.animateTo(dest, animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing))
                 snapBackFrom = -1
             }
         }
@@ -302,6 +416,9 @@ fun ChessBoardCanvas(
                         if (!isDragging && hasPiece && canStartDrag(startSq)) {
                             val dist = (curPos - down.position).getDistance()
                             if (dist > touchSlop) {
+                                // Immediately cancel any in-flight slide animation on drag start
+                                slideToken++
+                                activeTransition = null
                                 isDragging = true
                                 draggingFrom = startSq
                                 dragOffset = curPos
@@ -328,7 +445,6 @@ fun ChessBoardCanvas(
                             }
                         }
                     } else {
-                        // Simple tap
                         if (selectedSq in 0..63 && selectedSq != startSq && isMoveAllowed != null && !isMoveAllowed(selectedSq, startSq)) {
                             val tappingOwn = hasPiece && canStartDrag(startSq)
                             if (tappingOwn) {
@@ -365,9 +481,12 @@ fun ChessBoardCanvas(
                         val c = Offset(tl.x + cs / 2f, tl.y + cs / 2f)
                         drawRect(
                             brush = Brush.radialGradient(
-                                colors = listOf(dangerColor.copy(alpha = 0.78f), dangerColor.copy(alpha = 0.0f)),
+                                colors = listOf(
+                                    dangerColor.copy(alpha = 0.82f * ambientPulse),
+                                    dangerColor.copy(alpha = 0.0f),
+                                ),
                                 center = c,
-                                radius = cs * 0.65f,
+                                radius = cs * (0.62f + 0.08f * ambientPulse),
                             ),
                             topLeft = tl,
                             size = Size(cs, cs),
@@ -376,7 +495,7 @@ fun ChessBoardCanvas(
                     if (sq == selectedSq) {
                         drawRect(color = boardSelect.copy(alpha = 0.42f), topLeft = tl, size = Size(cs, cs))
                     } else if (sq == hintSq) {
-                        drawRect(color = boardHint.copy(alpha = 0.42f), topLeft = tl, size = Size(cs, cs))
+                        drawRect(color = boardHint.copy(alpha = 0.42f * ambientPulse), topLeft = tl, size = Size(cs, cs))
                     } else if (sq in marks) {
                         drawRect(color = warningColor.copy(alpha = 0.36f), topLeft = tl, size = Size(cs, cs))
                     }
@@ -426,11 +545,26 @@ fun ChessBoardCanvas(
                 }
             }
 
-            // Draw stationary cburnett vector pieces
             val piecePad = cs * 0.04f
             val pieceSize = cs - piecePad * 2f
+            val trans = activeTransition
+            val animDestSquares = trans?.destSquares ?: emptySet()
+
+            // Captured piece fade-out during slide
+            if (trans != null && trans.capturedSq in 0..63 && trans.capturedPiece != '.') {
+                val capPainter = painterFor(trans.capturedPiece)
+                val fadeAlpha = (1f - slideProgress.value * 1.4f).coerceIn(0f, 1f)
+                if (capPainter != null && fadeAlpha > 0.01f) {
+                    val tl = rectTopLeft(trans.capturedSq, cs)
+                    translate(left = tl.x + piecePad, top = tl.y + piecePad) {
+                        with(capPainter) { draw(size = Size(pieceSize, pieceSize), alpha = fadeAlpha) }
+                    }
+                }
+            }
+
+            // Draw stationary pieces
             for (sq in 0 until 64) {
-                if (sq == draggingFrom || sq == snapBackFrom || sq >= displayBoard.length) continue
+                if (sq == draggingFrom || sq == snapBackFrom || sq in animDestSquares || sq >= displayBoard.length) continue
                 val pc = displayBoard[sq]
                 val painter = painterFor(pc) ?: continue
                 val tl = rectTopLeft(sq, cs)
@@ -439,17 +573,35 @@ fun ChessBoardCanvas(
                 }
             }
 
-            for (ar in arrows) {
-                if (ar.from in 0..63 && ar.to in 0..63 && ar.from != ar.to) {
-                    val fTl = rectTopLeft(ar.from, cs)
-                    val tTl = rectTopLeft(ar.to, cs)
-                    drawBoardArrow(
-                        start = Offset(fTl.x + cs / 2f, fTl.y + cs / 2f),
-                        end = Offset(tTl.x + cs / 2f, tTl.y + cs / 2f),
-                        cs = cs,
-                        color = parseHexColor(ar.color, accentColor).copy(alpha = 0.86f)
-                    )
+            // Draw sliding animated piece(s)
+            if (trans != null) {
+                val t = slideProgress.value
+                trans.slides.forEach { slide ->
+                    val painter = painterFor(slide.piece) ?: return@forEach
+                    val fTl = rectTopLeft(slide.from, cs)
+                    val tTl = rectTopLeft(slide.to, cs)
+                    val x = fTl.x + (tTl.x - fTl.x) * t + piecePad
+                    val y = fTl.y + (tTl.y - fTl.y) * t + piecePad
+                    translate(left = x, top = y) {
+                        with(painter) { draw(size = Size(pieceSize, pieceSize)) }
+                    }
                 }
+            }
+
+            // Draw typed, deduplicated, z-ordered arrows
+            for ((ar, kind) in visibleArrows) {
+                val layerStyle = ArrowLayerRegistry.styleFor(kind)
+                val baseColor = layerStyle.colorResolver?.invoke(themeTokens)
+                    ?: parseHexColor(ar.color, accentColor)
+                val fTl = rectTopLeft(ar.from, cs)
+                val tTl = rectTopLeft(ar.to, cs)
+                drawBoardArrow(
+                    start = Offset(fTl.x + cs / 2f, fTl.y + cs / 2f),
+                    end = Offset(tTl.x + cs / 2f, tTl.y + cs / 2f),
+                    cs = cs,
+                    color = baseColor.copy(alpha = layerStyle.alpha),
+                    style = layerStyle,
+                )
             }
 
             if (badgeSq in 0..63 && badgeText.isNotEmpty()) {
@@ -512,20 +664,55 @@ fun MiniBoardPreview(palette: BoardPalette, modifier: Modifier = Modifier) {
     }
 }
 
-private fun DrawScope.drawBoardArrow(start: Offset, end: Offset, cs: Float, color: Color) {
+/** Compact 2x2 live piece set preview rendering Knight + Queen on the active board palette. */
+@Composable
+fun MiniPieceSetPreview(
+    pieceSet: PieceSet,
+    palette: BoardPalette,
+    modifier: Modifier = Modifier,
+) {
+    val painters = rememberPiecePainters(pieceSet)
+    Canvas(modifier = modifier.clip(RoundedCornerShape(CoachDimens.RadiusSm))) {
+        val cs = min(size.width, size.height) / 2f
+        val samples = listOf('K' to palette.light, 'n' to palette.dark, 'q' to palette.dark, 'P' to palette.light)
+        samples.forEachIndexed { idx, (pc, bg) ->
+            val r = idx / 2
+            val c = idx % 2
+            drawRect(color = bg, topLeft = Offset(c * cs, r * cs), size = Size(cs, cs))
+            painters[pc]?.let { painter ->
+                val pad = cs * 0.06f
+                translate(left = c * cs + pad, top = r * cs + pad) {
+                    with(painter) { draw(size = Size(cs - pad * 2f, cs - pad * 2f)) }
+                }
+            }
+        }
+    }
+}
+
+private fun DrawScope.drawBoardArrow(
+    start: Offset,
+    end: Offset,
+    cs: Float,
+    color: Color,
+    style: ArrowLayerStyle,
+) {
     val angle = atan2((end.y - start.y).toDouble(), (end.x - start.x).toDouble())
-    val headLen = cs * 0.34f
-    val headHalf = cs * 0.20f
+    val headLen = cs * style.headLenRatio
+    val headHalf = cs * style.headHalfRatio
     val shaftEnd = Offset(
         end.x - (headLen * 0.72f * cos(angle)).toFloat(),
         end.y - (headLen * 0.72f * sin(angle)).toFloat()
     )
+    val dashEffect = if (style.dashed) {
+        PathEffect.dashPathEffect(floatArrayOf(cs * 0.16f, cs * 0.12f), 0f)
+    } else null
     drawLine(
         color = color,
         start = start,
         end = shaftEnd,
-        strokeWidth = cs * 0.13f,
-        cap = StrokeCap.Round
+        strokeWidth = cs * style.strokeWidthRatio,
+        cap = StrokeCap.Round,
+        pathEffect = dashEffect,
     )
     val left = Offset(
         end.x - (headLen * cos(angle) - headHalf * sin(angle)).toFloat(),
@@ -550,6 +737,7 @@ fun PromotionPickerDialog(
     onSelect: (Char) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val painters = rememberPiecePainters(LocalPieceSet.current)
     val options = listOf('q' to "Queen", 'r' to "Rook", 'b' to "Bishop", 'n' to "Knight")
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -560,7 +748,7 @@ fun PromotionPickerDialog(
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 options.forEach { (code, name) ->
                     val ch = if (isWhite) code.uppercaseChar() else code
-                    val resId = pieceDrawableRes(ch)
+                    val painter = painters[ch]
                     val tileBg = if (isWhite) Color(0xFF47505A) else Color(0xFFE6E3DC)
                     Column(
                         modifier = Modifier
@@ -577,9 +765,9 @@ fun PromotionPickerDialog(
                             modifier = Modifier.size(48.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                                if (resId != 0) {
+                                if (painter != null) {
                                     Image(
-                                        painter = painterResource(resId),
+                                        painter = painter,
                                         contentDescription = name,
                                         modifier = Modifier.size(40.dp)
                                     )

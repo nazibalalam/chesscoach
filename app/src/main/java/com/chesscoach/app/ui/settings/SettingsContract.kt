@@ -64,8 +64,8 @@ fun rememberSettingsBinding(
                 vm.updateSettings { s -> s.copy(boardPaletteId = boardId) }
             }
             override fun onRestartEngine() {
-                vm.startEngines()
-                vm.showToast("Engine refreshed")
+                vm.applyAndRestartEngines()
+                vm.showToast("Stockfish settings applied")
             }
             override fun onExportBackup() = onExportBackup()
             override fun onImportBackup() = onImportBackup()

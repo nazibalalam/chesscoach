@@ -284,7 +284,9 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
                 NativeBridge.nativeInit(app.filesDir.absolutePath)
                 NativeBridge.nativeSetSettings(
                     saved.depth, saved.oppElo,
-                    saved.liveCoaching, saved.showArrows, saved.explainTerms
+                    saved.liveCoaching, saved.showArrows, saved.explainTerms,
+                    saved.multiPv, saved.searchTimeMs, saved.oppMs,
+                    saved.threads, saved.hashMb, saved.limitStrength
                 )
                 NativeBridge.nativeSetLevel(saved.level)
 
@@ -420,10 +422,14 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
     // ---- Engine Lifecycle
     fun startEngines() {
         viewModelScope.launch(coachDispatcher) {
+            if (!File(stockfishPath).exists()) {
+                _engineError.value = "Chess engine is unavailable on this device. Please reinstall the app or tap Retry."
+                return@launch
+            }
             val res = JSONObject(NativeBridge.nativeStartEngines(stockfishPath))
             val ok = res.optBoolean("ok", false)
             _engineName.value = res.optString("engineName")
-            _engineError.value = if (ok) null else res.optString("error", "Failed to start chess engine")
+            _engineError.value = if (ok) null else res.optString("error", "Failed to start Stockfish")
             withContext(stateDispatcher) {
                 BridgeParser.parseSnapshot(NativeBridge.nativeSnapshot())?.let(::applySnapshot)
             }
@@ -452,13 +458,30 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(stateDispatcher) {
             val st = JSONObject(NativeBridge.nativeEngineStatus())
             if (!st.optBoolean("coachReady", false) || !st.optBoolean("oppReady", false)) {
-                startEngines()
+                if (File(stockfishPath).exists()) startEngines()
             } else if (reviewInterruptedByPause) {
                 reviewInterruptedByPause = false
                 runFullReview()
             } else {
                 maybeRequestOpponentMove()
             }
+        }
+    }
+
+    fun applyAndRestartEngines() {
+        viewModelScope.launch {
+            val current = settingsStore.current()
+            _settings.value = current
+            withContext(stateDispatcher) {
+                NativeBridge.nativeSetSettings(
+                    current.depth, current.oppElo,
+                    current.liveCoaching, current.showArrows, current.explainTerms,
+                    current.multiPv, current.searchTimeMs, current.oppMs,
+                    current.threads, current.hashMb, current.limitStrength
+                )
+                NativeBridge.nativeSetLevel(current.level)
+            }
+            startEngines()
         }
     }
 
@@ -471,7 +494,9 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
             withContext(stateDispatcher) {
                 NativeBridge.nativeSetSettings(
                     next.depth, next.oppElo,
-                    next.liveCoaching, next.showArrows, next.explainTerms
+                    next.liveCoaching, next.showArrows, next.explainTerms,
+                    next.multiPv, next.searchTimeMs, next.oppMs,
+                    next.threads, next.hashMb, next.limitStrength
                 )
                 NativeBridge.nativeSetLevel(next.level)
                 BridgeParser.parseSnapshot(NativeBridge.nativeSnapshot())?.let(::applySnapshot)
@@ -511,9 +536,10 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
 
         val id = newUuid()
         val elo = _settings.value.oppElo
+        val strengthLabel = if (_settings.value.limitStrength) "$elo" else "Full"
         val title = when {
-            playMode && humanColor == 0 -> "White vs Stockfish ($elo)"
-            playMode && humanColor == 1 -> "Black vs Stockfish ($elo)"
+            playMode && humanColor == 0 -> "White vs Stockfish ($strengthLabel)"
+            playMode && humanColor == 1 -> "Black vs Stockfish ($strengthLabel)"
             else -> "Analysis"
         }
 
@@ -1161,12 +1187,19 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun showThreats() {
+        val snap = _snapshot.value
+        if (!snap.coachReady) {
+            _toast.value = "Stockfish is not running yet."
+            return
+        }
+        val sid = snap.sessionId
         _hint.value = null
         _posAnalysis.value = null
         _playPanelTab.value = PlayPanelTab.COACH
-        viewModelScope.launch(stateDispatcher) {
+        _threatsHtml.value = "Calculating threats with Stockfish…"
+        viewModelScope.launch(coachDispatcher) {
             val o = JSONObject(NativeBridge.nativeGetThreats())
-            if (!o.optBoolean("ok", false)) return@launch
+            if (!o.optBoolean("ok", false) || !isCurrentSession(sid)) return@launch
             o.optJSONObject("snapshot")?.let { BridgeParser.parseSnapshot(it.toString())?.let(::applySnapshot) }
             _threatsHtml.value = o.optString("html")
         }
@@ -1202,6 +1235,9 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
             if (o.optBoolean("cancelled", false) || !isCurrentSession(sid)) {
                 _askLoading.value = false
                 return@launch
+            }
+            o.optJSONObject("snapshot")?.let {
+                BridgeParser.parseSnapshot(it.toString())?.let(::applySnapshot)
             }
             val ans: AskAnswerDto = BridgeParser.parseAskAnswer(json)
             _askLoading.value = false
@@ -1298,7 +1334,7 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
             _toast.value = "That isn't a PGN"
             return
         }
-        if (com.chesscoach.app.engine.looksLikeFen(trimmed)) {
+        if (com.chesscoach.app.ui.components.looksLikeFen(trimmed)) {
             loadFen(trimmed)
             return
         }
@@ -1390,7 +1426,9 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
                     _settings.value = nextSettings
                     NativeBridge.nativeSetSettings(
                         nextSettings.depth, nextSettings.oppElo,
-                        nextSettings.liveCoaching, nextSettings.showArrows, nextSettings.explainTerms
+                        nextSettings.liveCoaching, nextSettings.showArrows, nextSettings.explainTerms,
+                        nextSettings.multiPv, nextSettings.searchTimeMs, nextSettings.oppMs,
+                        nextSettings.threads, nextSettings.hashMb, nextSettings.limitStrength
                     )
                     NativeBridge.nativeSetLevel(nextSettings.level)
                     val (d, _) = drillStore.load()

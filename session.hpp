@@ -25,6 +25,7 @@ struct SessionArrow {
 	int from = 0;
 	int to = 0;
 	std::string color; // hex, e.g. "#2f9e44"
+	std::string kind = "suggestion"; // "suggestion", "threat", "mistake", "hint", "preview", "book", "custom"
 };
 
 struct HintResult {
@@ -187,11 +188,14 @@ class ManagedEngine {
 		}
 	}
 
-	void configureOpponentElo(int elo) {
+	void configureOpponentElo(int elo, bool limitStrength = true) {
 		std::lock_guard<std::mutex> lk(mu_);
 		std::string err;
 		if (!ensureAliveLocked(err)) return;
-		if (elo >= 1320) {
+		if (!limitStrength) {
+			eng_->option("UCI_LimitStrength", "false");
+			eng_->option("Skill Level", "20");
+		} else if (elo >= 1320) {
 			eng_->option("Skill Level", "20");
 			eng_->option("UCI_LimitStrength", "true");
 			eng_->option("UCI_Elo", std::to_string(std::min(3190, elo)));
@@ -259,11 +263,14 @@ class Session {
 	enum class Mode { Free = 0, Play = 1 };
 
 	// Settings
-	int depth = 12;      // lighter mobile default; desktop passes 15
-	int threads = 2;
-	int hashMb = 64;     // lighter mobile default; desktop passes 128
-	int oppMs = 450;
-	int oppElo = 1400;
+	int depth = 12;          // lighter mobile default; desktop passes 15
+	int threads = 1;         // lite-single default (configurable 1..4)
+	int hashMb = 32;         // lite-single default (configurable 16..256)
+	int oppMs = 450;         // opponent move time ms (100..3000)
+	int oppElo = 1400;       // 800..3190
+	int multiPv = 3;         // analysis candidate lines (1..5)
+	int searchTimeMs = 0;    // 0 = use depth; >0 = movetime ms
+	bool limitStrength = true;
 	Level level = Level::Beginner;
 	bool liveCoaching = true;
 	bool showArrows = true;
@@ -291,6 +298,7 @@ class Session {
 	int hintLevel = 0;
 	int hintSq = -1;
 	std::vector<SessionArrow> extraArrows;
+	std::vector<SessionArrow> threatArrows; // Strictly Stockfish-verified threat arrows
 
 	// Line preview
 	bool previewing = false;
@@ -338,6 +346,7 @@ class Session {
 		hintLevel = 0;
 		hintSq = -1;
 		extraArrows.clear();
+		threatArrows.clear();
 		previewing = false;
 		prevPos.clear();
 		prevMv.clear();
@@ -465,6 +474,7 @@ class Session {
 		hintLevel = 0;
 		hintSq = -1;
 		extraArrows.clear();
+		threatArrows.clear();
 		if (user || atEnd) cursor = (int)moves.size();
 		Status st = pos.back().status();
 		if (st != Status::Ongoing) {
@@ -496,6 +506,7 @@ class Session {
 		hintLevel = 0;
 		hintSq = -1;
 		extraArrows.clear();
+		threatArrows.clear();
 		return true;
 	}
 
@@ -504,6 +515,7 @@ class Session {
 		c = std::max(0, std::min((int)moves.size(), c));
 		if (c != cursor) {
 			extraArrows.clear();
+			threatArrows.clear();
 			hintSq = -1;
 			hintLevel = 0;
 		}
@@ -605,15 +617,23 @@ class Session {
 		prevIdx = 0;
 	}
 
-	// ---- active arrows / eval
+	// ---- active arrows / eval (100% Stockfish-verified)
 	std::vector<SessionArrow> currentArrows() const {
 		std::vector<SessionArrow> out;
 		if (previewing || !showArrows) return out;
+		for (const auto &a : threatArrows) out.push_back(a);
 		if (cursor > 0 && cursor <= (int)has.size() && has[cursor - 1]) {
 			const Review &r = reviews[cursor - 1];
 			if (showBestArrow && !r.isBest && r.drop >= 5 && !r.best.null()) {
-				out.push_back({r.m.from, r.m.to, "#c0392b"});
-				out.push_back({r.best.from, r.best.to, "#2f9e44"});
+				out.push_back({r.m.from, r.m.to, "#c0392b", "mistake"});
+				out.push_back({r.best.from, r.best.to, "#2f9e44", "suggestion"});
+			}
+			// Show Stockfish's #1 opponent reply as a dashed threat arrow on flagged moves.
+			if (r.drop >= 5 && !r.afterPv.empty() && cursor < (int)pos.size()) {
+				Move reply;
+				if (findLegal(pos[cursor], r.afterPv[0], reply) && reply.from != reply.to) {
+					out.push_back({reply.from, reply.to, "#e67700", "threat"});
+				}
 			}
 		}
 		for (const auto &a : extraArrows) out.push_back(a);
@@ -702,12 +722,61 @@ class Session {
 	}
 
 	std::vector<SessionArrow> computeThreatsArrows() {
-		extraArrows.clear();
-		const Position &P = currentPosition();
-		for (const auto &t : threatsAgainst(P, P.stm, 3)) {
-			extraArrows.push_back({t.m.from, t.m.to, "#c0392b"});
+		// Never fabricate non-Stockfish threat arrows; return only Stockfish-verified ones.
+		return threatArrows;
+	}
+
+	std::vector<SessionArrow> applyThreatArrowsFromAnalysis(
+	    const Position &P,
+	    const Analysis &cur,
+	    const Analysis &nullAn,
+	    bool hasNull) {
+		threatArrows.clear();
+		if (P.inCheck()) {
+			if (!cur.lines.empty() && !cur.lines[0].pv.empty()) {
+				Move bm;
+				if (findLegal(P, cur.lines[0].pv[0], bm) && bm.from != bm.to) {
+					threatArrows.push_back({bm.from, bm.to, "#2f9e44", "suggestion"});
+				}
+			}
+			return threatArrows;
 		}
-		return extraArrows;
+		if (!hasNull || nullAn.lines.empty() || nullAn.lines[0].pv.empty()) return threatArrows;
+		Position nullPos;
+		if (!makeNullMove(P, nullPos)) return threatArrows;
+		Score curForMe = cur.lines.empty() ? Score{} : cur.lines[0].score;
+		for (size_t i = 0; i < nullAn.lines.size() && i < 3; i++) {
+			const auto &ln = nullAn.lines[i];
+			if (ln.pv.empty()) continue;
+			bool mateThreat = ln.score.mate && ln.score.v > 0;
+			double swing = winPct(curForMe) - winPct(ln.score.neg());
+			int cpSwing = std::max(0, std::min(2000, curForMe.cp() - ln.score.neg().cp()));
+			if (i == 0 && (mateThreat || swing >= 6.0 || cpSwing >= 100)) {
+				Move tm;
+				if (findLegal(nullPos, ln.pv[0], tm) && tm.from != tm.to) {
+					threatArrows.push_back({tm.from, tm.to, "#e67700", "threat"});
+				}
+			} else if (i > 0 && (mateThreat || swing >= 8.0)) {
+				Move tm;
+				if (findLegal(nullPos, ln.pv[0], tm) && tm.from != tm.to) {
+					threatArrows.push_back({tm.from, tm.to, "#e67700", "threat"});
+				}
+			}
+		}
+		return threatArrows;
+	}
+
+	void setExtraArrowsFromUcis(const Position &P, const std::vector<std::string> &ucis, const std::string &kind, bool isNullSide = false) {
+		extraArrows.clear();
+		Position ref = P;
+		if (isNullSide && !makeNullMove(P, ref)) return;
+		static const char *suggCols[] = {"#2f9e44", "#2d6cdf", "#4bb8a6", "#8a63d2", "#9a9a9a"};
+		for (size_t i = 0; i < ucis.size(); i++) {
+			Move m;
+			if (!findLegal(ref, ucis[i], m) || m.from == m.to) continue;
+			std::string col = (kind == "threat") ? "#e67700" : (kind == "mistake" ? "#c0392b" : suggCols[std::min<size_t>(i, 4)]);
+			extraArrows.push_back({m.from, m.to, col, kind});
+		}
 	}
 
 	HintResult buildHintFromAnalysis(const Position &P, const Analysis &a) {
@@ -716,22 +785,24 @@ class Session {
 		if (a.lines.empty() || a.lines[0].pv.empty() || !findLegal(P, a.lines[0].pv[0], b)) {
 			return hr;
 		}
+		int d = a.lines[0].depth;
+		std::string dTag = d > 0 ? " (Stockfish d" + std::to_string(d) + ")" : "";
 		if (hintLevel == 0) {
 			hintLevel = 1;
 			hintSq = b.from;
 			hr.level = 1;
 			hr.highlightSq = b.from;
-			hr.reason = std::string("Look at your ") + pieceName(typeOf(P.b[b.from])) + " on " + sqName(b.from) + ". Press Hint again to see the move.";
+			hr.reason = std::string("Look at your ") + pieceName(typeOf(P.b[b.from])) + " on " + sqName(b.from) + dTag + ". Press Hint again to see Stockfish's move.";
 		} else {
 			hintLevel = 2;
 			hintSq = -1;
 			hr.level = 2;
 			hr.san = P.san(b);
-			hr.evalText = fmtEval(whitePov(a.lines[0].score, P.stm));
-			auto d = describeMove(P, b);
-			if (!d.empty()) hr.reason = "It " + joinAnd(d) + ".";
+			hr.evalText = fmtEval(whitePov(a.lines[0].score, P.stm)) + (d > 0 ? " · d" + std::to_string(d) : "");
+			auto desc = describeMove(P, b);
+			hr.reason = (!desc.empty() ? "It " + joinAnd(desc) + "." : "Top Stockfish choice in this position.");
 			hr.line = pvLine(P, a.lines[0].pv, 7);
-			hr.arrows.push_back({b.from, b.to, "#2f9e44"});
+			hr.arrows.push_back({b.from, b.to, "#2f9e44", "hint"});
 			extraArrows = hr.arrows;
 		}
 		return hr;
@@ -745,7 +816,8 @@ class Session {
 			return out;
 		}
 		Score s = a.lines[0].score;
-		out.evalText = fmtEval(whitePov(s, P.stm));
+		int d = a.lines[0].depth;
+		out.evalText = fmtEval(whitePov(s, P.stm)) + (d > 0 ? " · d" + std::to_string(d) : "");
 		out.words = evalWords(winPct(s), colorName(P.stm), colorName(1 - P.stm));
 		for (int c = 0; c < 2; c++) {
 			for (int q : loosePieces(P, c)) {
@@ -753,7 +825,7 @@ class Session {
 				else out.pressureBlack.push_back(pieceOn(P, q));
 			}
 		}
-		static const char *cols[] = {"#2f9e44", "#2d6cdf", "#9a9a9a"};
+		static const char *cols[] = {"#2f9e44", "#2d6cdf", "#4bb8a6", "#8a63d2", "#9a9a9a"};
 		extraArrows.clear();
 		for (size_t i = 0; i < a.lines.size(); i++) {
 			Move m;
@@ -765,10 +837,10 @@ class Session {
 			ln.evalText = fmtEval(ln.scoreWhite);
 			ln.pvText = pvLine(P, a.lines[i].pv, 6);
 			ln.pv = a.lines[i].pv;
-			auto d = describeMove(P, m);
-			if (!d.empty()) ln.idea = "It " + joinAnd(d) + ".";
+			auto desc = firstN(describeMove(P, m), 2);
+			if (!desc.empty()) ln.idea = "It " + joinAnd(desc) + ".";
 			out.lines.push_back(ln);
-			SessionArrow ar{m.from, m.to, cols[std::min<size_t>(i, 2)]};
+			SessionArrow ar{m.from, m.to, cols[std::min<size_t>(i, 4)], "suggestion"};
 			out.arrows.push_back(ar);
 			extraArrows.push_back(ar);
 		}

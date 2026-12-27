@@ -1,6 +1,11 @@
 package com.chesscoach.app.ui.settings
 
 import android.os.Build
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -25,11 +30,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.AltRoute
+import androidx.compose.material.icons.automirrored.outlined.VolumeUp
+import androidx.compose.material.icons.outlined.Animation
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.School
-import androidx.compose.material.icons.outlined.SportsEsports
 import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -50,7 +58,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -62,7 +72,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.chesscoach.app.ui.components.ArrowPreferences
+import com.chesscoach.app.ui.components.BoardSoundPlayer
+import com.chesscoach.app.ui.components.LocalMotionPreferences
 import com.chesscoach.app.ui.components.MiniBoardPreview
+import com.chesscoach.app.ui.components.MiniPieceSetPreview
+import com.chesscoach.app.ui.components.MotionPreferences
+import com.chesscoach.app.ui.components.PieceSet
+import com.chesscoach.app.ui.components.SoundPreferences
 import com.chesscoach.app.ui.studio.StudioBadge
 import com.chesscoach.app.ui.studio.StudioButton
 import com.chesscoach.app.ui.studio.StudioButtonVariant
@@ -99,6 +116,21 @@ fun SettingsScreen(
     val st = state.settings
     val currentAccent = AccentOption.fromId(st.accentId)
     val currentBoard = BoardPalette.fromId(st.boardPaletteId)
+    val currentPieceSet = PieceSet.fromId(st.pieceSet)
+    val arrowPrefs = ArrowPreferences(
+        masterEnabled = st.showArrows,
+        showSuggestions = st.showSuggestionArrows,
+        showThreats = st.showThreatArrows,
+        showMistakes = st.showMistakeArrows,
+    )
+    val motionPrefs = MotionPreferences(
+        moveAnimationsEnabled = st.moveAnimationsEnabled,
+        ambientAnimationsEnabled = st.ambientAnimationsEnabled,
+    )
+    val soundPrefs = SoundPreferences(
+        soundEnabled = st.soundEnabled,
+        hapticsEnabled = st.hapticsEnabled,
+    )
     val activeThemeId = state.activeThemeId
     val context = LocalContext.current
     val systemDark = isSystemInDarkTheme()
@@ -127,13 +159,21 @@ fun SettingsScreen(
     }
 
     var eloDraft by remember(st.oppElo) { mutableFloatStateOf(st.oppElo.toFloat()) }
+    var depthDraft by remember(st.depth) { mutableFloatStateOf(st.depth.toFloat()) }
+    var engineExpanded by remember { mutableStateOf(false) }
+    var arrowsExpanded by remember { mutableStateOf(false) }
+    var motionExpanded by remember { mutableStateOf(false) }
+    var soundExpanded by remember { mutableStateOf(false) }
+    var appearanceExpanded by remember { mutableStateOf(false) }
+    var dataExpanded by remember { mutableStateOf(false) }
     var showImportConfirm by remember { mutableStateOf(false) }
+    val strengthLabel = if (st.limitStrength) "${st.oppElo} Elo" else "Full SF"
 
     StudioScaffold(
         topBar = {
             StudioTopBar(
                 title = "Settings",
-                subtitle = "${levelLabel(st.level)} · ${st.oppElo} Elo · ${spec.label}",
+                subtitle = "${levelLabel(st.level)} · $strengthLabel · ${currentPieceSet.label}",
                 onBack = actions::onBack,
                 backTestTag = "settings_back_button",
             )
@@ -147,11 +187,11 @@ fun SettingsScreen(
                 contentPadding = PaddingValues(horizontal = StudioMetrics.SpaceMd, vertical = StudioMetrics.SpaceMd),
                 verticalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceMd),
             ) {
-                // 1. Coaching
+                // 1. Coaching basics (compact & always visible)
                 item(key = "coaching") {
                     SettingsGroupCard(
                         title = "Coaching",
-                        subtitle = "Tailor feedback depth and hints",
+                        subtitle = "Tailor feedback depth and live review",
                         icon = Icons.Outlined.School,
                     ) {
                         StudioSegmentedControl(
@@ -165,20 +205,15 @@ fun SettingsScreen(
                             subtitle = "Evaluate each move automatically as you play",
                             checked = st.liveCoaching,
                             onChange = { actions.onUpdateSettings { s -> s.copy(liveCoaching = it) } },
-                        )
-                        StudioDivider()
-                        SettingsToggleRow(
-                            title = "Show coaching arrows",
-                            subtitle = "Highlight stronger moves directly on the board",
-                            checked = st.showArrows,
-                            onChange = { actions.onUpdateSettings { s -> s.copy(showArrows = it) } },
+                            testTag = "settings_toggle_live_coaching",
                         )
                         StudioDivider()
                         SettingsToggleRow(
                             title = "Explain chess terms",
-                            subtitle = "Include glossary tips inside move explanations",
+                            subtitle = "Include clickable glossary tips in coach cards",
                             checked = st.explainTerms,
                             onChange = { actions.onUpdateSettings { s -> s.copy(explainTerms = it) } },
+                            testTag = "settings_toggle_explain_terms",
                         )
                         StudioDivider()
                         SettingsToggleRow(
@@ -186,64 +221,33 @@ fun SettingsScreen(
                             subtitle = "Ask for confirmation before submitting moves",
                             checked = st.confirmMove,
                             onChange = { actions.onUpdateSettings { s -> s.copy(confirmMove = it) } },
+                            testTag = "settings_toggle_confirm_move",
                         )
                     }
                 }
 
-                // 2. Opponent
-                item(key = "opponent") {
-                    val rounded = ((eloDraft / 100f).toInt() * 100).coerceIn(800, 3000)
-                    SettingsGroupCard(
-                        title = "Opponent",
-                        subtitle = "Adjust computer strength for practice games",
-                        icon = Icons.Outlined.SportsEsports,
+                // 2. Stockfish Engine (collapsed by default)
+                item(key = "stockfish_engine") {
+                    val roundedElo = ((eloDraft / 50f).toInt() * 50).coerceIn(800, 3190)
+                    val roundedDepth = depthDraft.toInt().coerceIn(8, 22)
+                    val searchSummary = if (st.searchTimeMs > 0) {
+                        if (st.searchTimeMs >= 1000 && st.searchTimeMs % 1000 == 0) "${st.searchTimeMs / 1000}s"
+                        else "${st.searchTimeMs}ms"
+                    } else {
+                        "d${st.depth}"
+                    }
+
+                    CollapsibleSettingsCard(
+                        title = "Stockfish Engine",
+                        summary = "lite-single · $strengthLabel · ${st.multiPv} PV · $searchSummary",
+                        icon = Icons.Outlined.Memory,
+                        expanded = engineExpanded,
+                        onToggle = { engineExpanded = !engineExpanded },
+                        testTag = "settings_stockfish_header",
                     ) {
+                        // Status strip
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text("Target strength", style = MaterialTheme.typography.bodyMedium, color = c.textPrimary)
-                            StudioBadge(text = "$rounded Elo", highlighted = true)
-                        }
-                        Slider(
-                            value = eloDraft,
-                            onValueChange = { eloDraft = it },
-                            onValueChangeFinished = {
-                                val next = ((eloDraft / 100f).toInt() * 100).coerceIn(800, 3000)
-                                actions.onUpdateSettings { s -> s.copy(oppElo = next) }
-                            },
-                            valueRange = 800f..3000f,
-                            colors = SliderDefaults.colors(
-                                thumbColor = c.accent,
-                                activeTrackColor = c.accent,
-                                inactiveTrackColor = c.surfaceHigh,
-                            ),
-                        )
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("800", style = MaterialTheme.typography.labelSmall, color = c.textMuted)
-                            Text("1900", style = MaterialTheme.typography.labelSmall, color = c.textMuted)
-                            Text("3000", style = MaterialTheme.typography.labelSmall, color = c.textMuted)
-                        }
-                    }
-                }
-
-                // 3. Analysis
-                item(key = "analysis") {
-                    SettingsGroupCard(
-                        title = "Analysis",
-                        subtitle = "Search depth for game reviews and hints",
-                        icon = Icons.Outlined.Memory,
-                    ) {
-                        StudioSegmentedControl(
-                            items = listOf(10 to "Quick", 12 to "Standard", 16 to "Deep"),
-                            selected = st.depth,
-                            onSelect = { d -> actions.onUpdateSettings { s -> s.copy(depth = d) } },
-                        )
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = StudioMetrics.SpaceXs),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -259,16 +263,219 @@ fun SettingsScreen(
                                         .background(if (state.engineReady) c.accent else c.warning),
                                 )
                                 Text(
-                                    text = state.engineName.ifBlank { "ChessCoach Core" } +
-                                        if (state.engineReady) " · Ready" else " · Starting…",
+                                    text = state.engineName.ifBlank { "Stockfish lite-single" } +
+                                        if (state.engineReady) " · Ready" else " · Waiting for engine",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = c.textSecondary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
+                            StudioBadge(
+                                text = if (state.engineReady) "Active" else "Offline",
+                                highlighted = state.engineReady,
+                            )
+                        }
+
+                        Spacer(Modifier.height(StudioMetrics.SpaceSm))
+
+                        // Sub-group A: Opponent Strength
+                        SettingsSubHeader("OPPONENT STRENGTH")
+                        SettingsToggleRow(
+                            title = "Limit opponent strength (Elo)",
+                            subtitle = "Turn off to play against full-strength Stockfish",
+                            checked = st.limitStrength,
+                            onChange = { actions.onUpdateSettings { s -> s.copy(limitStrength = it) } },
+                            testTag = "settings_toggle_limit_strength",
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                "Target Elo",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = if (st.limitStrength) c.textPrimary else c.textMuted,
+                            )
+                            StudioBadge(
+                                text = if (st.limitStrength) "$roundedElo Elo" else "Max (Full)",
+                                highlighted = st.limitStrength,
+                            )
+                        }
+                        Slider(
+                            value = eloDraft,
+                            enabled = st.limitStrength,
+                            onValueChange = { eloDraft = it },
+                            onValueChangeFinished = {
+                                val next = ((eloDraft / 50f).toInt() * 50).coerceIn(800, 3190)
+                                actions.onUpdateSettings { s -> s.copy(oppElo = next) }
+                            },
+                            valueRange = 800f..3190f,
+                            colors = SliderDefaults.colors(
+                                thumbColor = c.accent,
+                                activeTrackColor = c.accent,
+                                inactiveTrackColor = c.surfaceHigh,
+                                disabledThumbColor = c.textMuted,
+                                disabledActiveTrackColor = c.textMuted.copy(alpha = 0.4f),
+                            ),
+                            modifier = Modifier.testTag("settings_elo_slider"),
+                        )
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("800", style = MaterialTheme.typography.labelSmall, color = c.textMuted)
+                            Text("2000", style = MaterialTheme.typography.labelSmall, color = c.textMuted)
+                            Text("3190", style = MaterialTheme.typography.labelSmall, color = c.textMuted)
+                        }
+                        Spacer(Modifier.height(StudioMetrics.SpaceXs))
+                        Text("Opponent move time", style = MaterialTheme.typography.bodySmall, color = c.textSecondary)
+                        StudioSegmentedControl(
+                            items = listOf(150 to "0.15s", 450 to "0.45s", 1000 to "1s", 2000 to "2s", 3000 to "3s"),
+                            selected = listOf(150, 450, 1000, 2000, 3000).minByOrNull { kotlin.math.abs(it - st.oppMs) } ?: 450,
+                            onSelect = { ms -> actions.onUpdateSettings { s -> s.copy(oppMs = ms) } },
+                            modifier = Modifier.testTag("settings_opp_time"),
+                        )
+
+                        Spacer(Modifier.height(StudioMetrics.SpaceSm))
+                        StudioDivider()
+                        Spacer(Modifier.height(StudioMetrics.SpaceSm))
+
+                        // Sub-group B: Analysis & MultiPV
+                        SettingsSubHeader("ANALYSIS & MULTIPV")
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("Candidate lines (MultiPV)", style = MaterialTheme.typography.bodyMedium, color = c.textPrimary)
+                            StudioBadge(text = "${st.multiPv} ${if (st.multiPv == 1) "line" else "lines"}", highlighted = true)
+                        }
+                        StudioSegmentedControl(
+                            items = listOf(1 to "1", 2 to "2", 3 to "3", 4 to "4", 5 to "5"),
+                            selected = st.multiPv,
+                            onSelect = { n -> actions.onUpdateSettings { s -> s.copy(multiPv = n) } },
+                            modifier = Modifier.testTag("settings_multipv"),
+                        )
+
+                        Spacer(Modifier.height(StudioMetrics.SpaceXs))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("Search time limit", style = MaterialTheme.typography.bodyMedium, color = c.textPrimary)
+                            StudioBadge(
+                                text = if (st.searchTimeMs == 0) "Use depth" else "${st.searchTimeMs}ms",
+                                highlighted = st.searchTimeMs > 0,
+                            )
+                        }
+                        StudioSegmentedControl(
+                            items = listOf(0 to "Depth", 250 to "0.25s", 500 to "0.5s", 1000 to "1s", 2000 to "2s", 5000 to "5s"),
+                            selected = listOf(0, 250, 500, 1000, 2000, 5000).minByOrNull { kotlin.math.abs(it - st.searchTimeMs) } ?: 0,
+                            onSelect = { ms -> actions.onUpdateSettings { s -> s.copy(searchTimeMs = ms) } },
+                            modifier = Modifier.testTag("settings_search_time"),
+                        )
+
+                        Spacer(Modifier.height(StudioMetrics.SpaceXs))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                "Analysis depth",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = if (st.searchTimeMs == 0) c.textPrimary else c.textMuted,
+                            )
+                            StudioBadge(
+                                text = "Depth $roundedDepth",
+                                highlighted = st.searchTimeMs == 0,
+                            )
+                        }
+                        StudioSegmentedControl(
+                            items = listOf(10 to "Quick 10", 12 to "Std 12", 16 to "Deep 16", 20 to "Max 20"),
+                            selected = st.depth,
+                            onSelect = { d ->
+                                depthDraft = d.toFloat()
+                                actions.onUpdateSettings { s -> s.copy(depth = d) }
+                            },
+                            modifier = Modifier.testTag("settings_depth_presets"),
+                        )
+                        Slider(
+                            value = depthDraft,
+                            onValueChange = { depthDraft = it },
+                            onValueChangeFinished = {
+                                val next = depthDraft.toInt().coerceIn(8, 22)
+                                actions.onUpdateSettings { s -> s.copy(depth = next) }
+                            },
+                            valueRange = 8f..22f,
+                            steps = 13,
+                            colors = SliderDefaults.colors(
+                                thumbColor = c.accent,
+                                activeTrackColor = c.accent,
+                                inactiveTrackColor = c.surfaceHigh,
+                            ),
+                            modifier = Modifier.testTag("settings_depth_slider"),
+                        )
+                        if (st.searchTimeMs > 0) {
+                            Text(
+                                "Search time limit overrides fixed depth during reviews and analysis.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = c.textMuted,
+                            )
+                        }
+
+                        Spacer(Modifier.height(StudioMetrics.SpaceSm))
+                        StudioDivider()
+                        Spacer(Modifier.height(StudioMetrics.SpaceSm))
+
+                        // Sub-group C: Performance
+                        SettingsSubHeader("PERFORMANCE (LITE-SINGLE)")
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("CPU threads", style = MaterialTheme.typography.bodyMedium, color = c.textPrimary)
+                            StudioBadge(text = "${st.threads}")
+                        }
+                        StudioSegmentedControl(
+                            items = listOf(1 to "1", 2 to "2", 3 to "3", 4 to "4"),
+                            selected = st.threads,
+                            onSelect = { t -> actions.onUpdateSettings { s -> s.copy(threads = t) } },
+                            modifier = Modifier.testTag("settings_threads"),
+                        )
+
+                        Spacer(Modifier.height(StudioMetrics.SpaceXs))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("Hash memory", style = MaterialTheme.typography.bodyMedium, color = c.textPrimary)
+                            StudioBadge(text = "${st.hashMb} MB")
+                        }
+                        StudioSegmentedControl(
+                            items = listOf(16 to "16", 32 to "32", 64 to "64", 128 to "128", 256 to "256"),
+                            selected = st.hashMb,
+                            onSelect = { mb -> actions.onUpdateSettings { s -> s.copy(hashMb = mb) } },
+                            modifier = Modifier.testTag("settings_hash_mb"),
+                        )
+
+                        Spacer(Modifier.height(StudioMetrics.SpaceSm))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                "Threads & Hash apply after restarting Stockfish.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = c.textMuted,
+                                modifier = Modifier.weight(1f).padding(end = StudioMetrics.SpaceSm),
+                            )
                             StudioButton(
-                                label = "Restart",
+                                label = "Apply & Restart",
+                                variant = StudioButtonVariant.Primary,
                                 compact = true,
                                 modifier = Modifier.testTag("settings_restart_engine"),
                                 onClick = actions::onRestartEngine,
@@ -277,13 +484,199 @@ fun SettingsScreen(
                     }
                 }
 
-                // 4. Appearance (declarative live ThemeSpec previews + invariant board skins)
-                item(key = "appearance") {
-                    SettingsGroupCard(
-                        title = "Appearance",
-                        subtitle = "Same compact layout across every theme and board skin",
-                        icon = Icons.Outlined.Palette,
+                // 3. Coaching Arrows (collapsed by default)
+                item(key = "coaching_arrows") {
+                    CollapsibleSettingsCard(
+                        title = "Coaching Arrows",
+                        summary = arrowPrefs.summaryLabel(),
+                        icon = Icons.AutoMirrored.Outlined.AltRoute,
+                        expanded = arrowsExpanded,
+                        onToggle = { arrowsExpanded = !arrowsExpanded },
+                        testTag = "settings_arrows_header",
                     ) {
+                        SettingsToggleRow(
+                            title = "Show coaching arrows",
+                            subtitle = "Master switch for all tactical and coaching overlays",
+                            checked = st.showArrows,
+                            onChange = { actions.onUpdateSettings { s -> s.copy(showArrows = it) } },
+                            testTag = "settings_toggle_show_arrows",
+                        )
+                        StudioDivider()
+                        SettingsToggleRow(
+                            title = "Suggestion & best move arrows",
+                            subtitle = "Solid arrows highlighting recommended moves and hints",
+                            checked = st.showSuggestionArrows,
+                            enabled = st.showArrows,
+                            onChange = { actions.onUpdateSettings { s -> s.copy(showSuggestionArrows = it) } },
+                            testTag = "settings_toggle_suggestion_arrows",
+                        )
+                        StudioDivider()
+                        SettingsToggleRow(
+                            title = "Tactical threat arrows (dashed)",
+                            subtitle = "Dashed warning arrows underneath solid suggestions",
+                            checked = st.showThreatArrows,
+                            enabled = st.showArrows,
+                            onChange = { actions.onUpdateSettings { s -> s.copy(showThreatArrows = it) } },
+                            testTag = "settings_toggle_threat_arrows",
+                        )
+                        StudioDivider()
+                        SettingsToggleRow(
+                            title = "Played mistake arrows",
+                            subtitle = "Mark blunders and inaccuracies directly on the board",
+                            checked = st.showMistakeArrows,
+                            enabled = st.showArrows,
+                            onChange = { actions.onUpdateSettings { s -> s.copy(showMistakeArrows = it) } },
+                            testTag = "settings_toggle_mistake_arrows",
+                        )
+                        Text(
+                            "Threat arrows use a dashed warning style drawn below solid suggestion arrows so lines stay clear.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = c.textMuted,
+                            modifier = Modifier.padding(top = StudioMetrics.Space2xs),
+                        )
+                    }
+                }
+
+                // 4. Motion & Animations (collapsed by default)
+                item(key = "motion_animations") {
+                    CollapsibleSettingsCard(
+                        title = "Motion & Animations",
+                        summary = motionPrefs.summaryLabel(),
+                        icon = Icons.Outlined.Animation,
+                        expanded = motionExpanded,
+                        onToggle = { motionExpanded = !motionExpanded },
+                        testTag = "settings_motion_header",
+                    ) {
+                        SettingsToggleRow(
+                            title = "Move & eval bar animations",
+                            subtitle = "Piece slides, castling glide, capture fade, and eval bar motion",
+                            checked = st.moveAnimationsEnabled,
+                            onChange = { actions.onUpdateSettings { s -> s.copy(moveAnimationsEnabled = it) } },
+                            testTag = "settings_toggle_move_animations",
+                        )
+                        StudioDivider()
+                        SettingsToggleRow(
+                            title = "Ambient effects & pulse",
+                            subtitle = "Check/hint breathing pulse, thinking shimmer, and smooth expanders",
+                            checked = st.ambientAnimationsEnabled,
+                            onChange = { actions.onUpdateSettings { s -> s.copy(ambientAnimationsEnabled = it) } },
+                            testTag = "settings_toggle_ambient_animations",
+                        )
+                    }
+                }
+
+                // 5. Sound & Haptics (collapsed by default)
+                item(key = "sound_haptics") {
+                    CollapsibleSettingsCard(
+                        title = "Sound & Haptics",
+                        summary = soundPrefs.summaryLabel(),
+                        icon = Icons.AutoMirrored.Outlined.VolumeUp,
+                        expanded = soundExpanded,
+                        onToggle = { soundExpanded = !soundExpanded },
+                        testTag = "settings_sound_header",
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceSm),
+                        ) {
+                            Box(modifier = Modifier.weight(1f)) {
+                                SettingsToggleRow(
+                                    title = "Move & alert sounds",
+                                    subtitle = "Offline synthesized clicks for moves, captures, and checks",
+                                    checked = st.soundEnabled,
+                                    onChange = { actions.onUpdateSettings { s -> s.copy(soundEnabled = it) } },
+                                    testTag = "settings_toggle_sound",
+                                )
+                            }
+                            StudioButton(
+                                label = "Test",
+                                variant = StudioButtonVariant.Secondary,
+                                compact = true,
+                                modifier = Modifier.testTag("settings_test_sound"),
+                                onClick = { BoardSoundPlayer.play(BoardSoundPlayer.Kind.MOVE, true) },
+                            )
+                        }
+                        StudioDivider()
+                        SettingsToggleRow(
+                            title = "Haptic feedback",
+                            subtitle = "Subtle vibration on illegal moves and key alerts",
+                            checked = st.hapticsEnabled,
+                            onChange = { actions.onUpdateSettings { s -> s.copy(hapticsEnabled = it) } },
+                            testTag = "settings_toggle_haptics",
+                        )
+                    }
+                }
+
+                // 6. Appearance & Pieces (collapsed by default)
+                item(key = "appearance") {
+                    CollapsibleSettingsCard(
+                        title = "Appearance & Pieces",
+                        summary = "${spec.label} · ${currentPieceSet.label} · ${currentBoard.label}",
+                        icon = Icons.Outlined.Palette,
+                        expanded = appearanceExpanded,
+                        onToggle = { appearanceExpanded = !appearanceExpanded },
+                        testTag = "settings_appearance_header",
+                    ) {
+                        Text("Piece set", style = MaterialTheme.typography.labelLarge, color = c.textSecondary)
+                        Column(verticalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceSm)) {
+                            PieceSet.allowed.chunked(2).forEach { pair ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceSm),
+                                ) {
+                                    pair.forEach { ps ->
+                                        val selected = ps == currentPieceSet
+                                        Row(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 68.dp)
+                                                .studioSurface(
+                                                    role = if (selected) SurfaceRole.AccentSoft else SurfaceRole.Raised,
+                                                    shape = RoundedCornerShape(spec.shapes.md),
+                                                    borderWidth = if (selected) 1.5.dp else StudioMetrics.Hairline,
+                                                    overrideBorderColor = if (selected) c.accent else c.border,
+                                                )
+                                                .clickable {
+                                                    actions.onUpdateSettings { s -> s.copy(pieceSet = ps.id) }
+                                                }
+                                                .padding(StudioMetrics.SpaceSm)
+                                                .testTag("piece_set_tile_${ps.id}"),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceSm),
+                                        ) {
+                                            MiniPieceSetPreview(
+                                                pieceSet = ps,
+                                                palette = currentBoard,
+                                                modifier = Modifier.size(48.dp),
+                                            )
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    ps.label,
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    color = if (selected) c.accent else c.textPrimary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                                Text(
+                                                    ps.subtitle,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = c.textMuted,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                        }
+                                    }
+                                    if (pair.size == 1) Spacer(Modifier.weight(1f))
+                                }
+                            }
+                        }
+
+                        Spacer(Modifier.height(StudioMetrics.SpaceXs))
+                        StudioDivider()
+                        Spacer(Modifier.height(StudioMetrics.SpaceXs))
+
                         Text("Theme skin", style = MaterialTheme.typography.labelLarge, color = c.textSecondary)
                         Column(verticalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceSm)) {
                             allThemeSpecs.chunked(2).forEach { pair ->
@@ -403,12 +796,15 @@ fun SettingsScreen(
                     }
                 }
 
-                // 5. Data
+                // 7. Data & Backup (collapsed by default)
                 item(key = "data") {
-                    SettingsGroupCard(
-                        title = "Data",
-                        subtitle = "Back up or restore saved games, drills, and settings",
+                    CollapsibleSettingsCard(
+                        title = "Data & Backup",
+                        summary = "Export or restore local data",
                         icon = Icons.Outlined.Storage,
+                        expanded = dataExpanded,
+                        onToggle = { dataExpanded = !dataExpanded },
+                        testTag = "settings_data_header",
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -429,7 +825,7 @@ fun SettingsScreen(
                     }
                 }
 
-                // 6. About
+                // 8. About
                 item(key = "about") {
                     SettingsGroupCard(
                         title = "About",
@@ -646,6 +1042,91 @@ private fun ThemePreviewTile(
 }
 
 @Composable
+private fun CollapsibleSettingsCard(
+    title: String,
+    summary: String,
+    icon: ImageVector,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    testTag: String,
+    content: @Composable () -> Unit,
+) {
+    val spec = LocalThemeSpec.current
+    val c = spec.colors
+    val ambientEnabled = LocalMotionPreferences.current.ambientAnimationsEnabled
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = if (ambientEnabled) tween(durationMillis = 180) else tween(durationMillis = 0),
+        label = "settings_chevron_rotation",
+    )
+
+    StudioCard(role = SurfaceRole.Surface, padding = StudioMetrics.SpaceLg) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceMd),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = StudioMetrics.MinTouchTarget)
+                .clickable(onClick = onToggle)
+                .testTag(testTag),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .studioSurface(
+                        role = SurfaceRole.AccentSoft,
+                        shape = RoundedCornerShape(spec.shapes.sm),
+                        borderWidth = StudioMetrics.Hairline,
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(icon, contentDescription = null, tint = c.accent, modifier = Modifier.size(StudioMetrics.IconSm))
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleSmall, color = c.textPrimary)
+                Text(
+                    summary,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = c.textMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Icon(
+                imageVector = Icons.Outlined.ExpandMore,
+                contentDescription = if (expanded) "Collapse $title" else "Expand $title",
+                tint = c.textSecondary,
+                modifier = Modifier
+                    .size(StudioMetrics.IconSm)
+                    .rotate(chevronRotation),
+            )
+        }
+
+        if (ambientEnabled) {
+            AnimatedVisibility(
+                visible = expanded,
+                enter = expandVertically(animationSpec = tween(durationMillis = 200)),
+                exit = shrinkVertically(animationSpec = tween(durationMillis = 160)),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceXs)) {
+                    Spacer(Modifier.height(StudioMetrics.SpaceSm))
+                    StudioDivider()
+                    Spacer(Modifier.height(StudioMetrics.Space2xs))
+                    content()
+                }
+            }
+        } else if (expanded) {
+            Column(verticalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceXs)) {
+                Spacer(Modifier.height(StudioMetrics.SpaceSm))
+                StudioDivider()
+                Spacer(Modifier.height(StudioMetrics.Space2xs))
+                content()
+            }
+        }
+    }
+}
+
+@Composable
 private fun SettingsGroupCard(
     title: String,
     subtitle: String,
@@ -684,19 +1165,36 @@ private fun SettingsGroupCard(
 }
 
 @Composable
+private fun SettingsSubHeader(title: String) {
+    val c = LocalThemeSpec.current.colors
+    Text(
+        text = title,
+        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+        color = c.accent,
+        modifier = Modifier.padding(bottom = StudioMetrics.Space2xs),
+    )
+}
+
+@Composable
 private fun SettingsToggleRow(
     title: String,
     subtitle: String,
     checked: Boolean,
     onChange: (Boolean) -> Unit,
+    enabled: Boolean = true,
+    testTag: String? = null,
 ) {
     val c = LocalThemeSpec.current.colors
+    val rowModifier = Modifier
+        .fillMaxWidth()
+        .heightIn(min = StudioMetrics.MinTouchTarget)
+        .alpha(if (enabled) 1f else 0.48f)
+        .clickable(enabled = enabled) { onChange(!checked) }
+        .padding(vertical = StudioMetrics.Space2xs)
+        .let { if (testTag != null) it.testTag(testTag) else it }
+
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = StudioMetrics.MinTouchTarget)
-            .clickable { onChange(!checked) }
-            .padding(vertical = StudioMetrics.Space2xs),
+        modifier = rowModifier,
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -708,6 +1206,7 @@ private fun SettingsToggleRow(
         }
         Switch(
             checked = checked,
+            enabled = enabled,
             onCheckedChange = onChange,
             colors = SwitchDefaults.colors(
                 checkedThumbColor = c.onAccent,
@@ -734,15 +1233,21 @@ fun LicensesDialog(onDismiss: () -> Unit) {
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceSm),
             ) {
+                Text("Stockfish lite-single (GPLv3)", style = MaterialTheme.typography.titleSmall, color = c.textPrimary)
+                Text(
+                    "Chess Coach bundles Stockfish lite-single (compiled natively as libstockfish.so from nmrugg/stockfish.js with LITE_NET=yes) licensed under the GNU General Public License v3.0. Distributing an APK containing Stockfish requires making the corresponding source code available under a GPLv3-compatible license.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = c.textSecondary,
+                )
                 Text("Chess Coach 2.0 Core", style = MaterialTheme.typography.titleSmall, color = c.textPrimary)
                 Text(
-                    "Built with Kotlin, Jetpack Compose, AndroidX DataStore, and the embedded offline Chess Coach alpha-beta coaching engine.",
+                    "Built with Kotlin, Jetpack Compose, AndroidX DataStore, and the native C++17 Chess Coach coaching core.",
                     style = MaterialTheme.typography.bodySmall,
                     color = c.textSecondary,
                 )
                 Text("Chess Pieces & Attribution", style = MaterialTheme.typography.titleSmall, color = c.textPrimary)
                 Text(
-                    "Board piece vector artwork uses the open-source cburnett chess piece set. Original desktop/native core architecture credits the ChessCoach GPLv3 project.",
+                    "Board piece vector artwork uses the open-source cburnett chess piece set.",
                     style = MaterialTheme.typography.bodySmall,
                     color = c.textSecondary,
                 )

@@ -4,7 +4,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.FolderOpen
-import androidx.compose.material.icons.outlined.MenuBook
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Quiz
 import androidx.compose.material.icons.outlined.UploadFile
@@ -72,7 +72,7 @@ object FeatureRegistry {
             id = "learn",
             title = "Learn",
             subtitle = "Guided curriculum",
-            icon = Icons.Outlined.MenuBook,
+            icon = Icons.AutoMirrored.Outlined.MenuBook,
             badgeProvider = { b ->
                 if (b.lessonsTotal > 0) "${b.lessonsDone}/${b.lessonsTotal}" to false else null to false
             },

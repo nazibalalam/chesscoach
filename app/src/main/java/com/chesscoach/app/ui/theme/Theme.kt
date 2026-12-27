@@ -349,6 +349,10 @@ fun ChessCoachTheme(
     preset: ThemePreset = ThemePreset.OBSIDIAN_STUDIO,
     accent: AccentOption = AccentOption.EMERALD,
     board: BoardPalette = BoardPalette.FOREST,
+    pieceSet: com.chesscoach.app.ui.components.PieceSet = com.chesscoach.app.ui.components.PieceSet.CLASSIC,
+    arrowPrefs: com.chesscoach.app.ui.components.ArrowPreferences = com.chesscoach.app.ui.components.ArrowPreferences(),
+    motionPrefs: com.chesscoach.app.ui.components.MotionPreferences = com.chesscoach.app.ui.components.MotionPreferences(),
+    soundPrefs: com.chesscoach.app.ui.components.SoundPreferences = com.chesscoach.app.ui.components.SoundPreferences(),
     specOverride: ThemeSpec? = null,
     content: @Composable () -> Unit,
 ) {
@@ -394,6 +398,10 @@ fun ChessCoachTheme(
         LocalThemeSpec provides spec,
         LocalBoardPalette provides board,
         LocalCoachPalette provides palette,
+        com.chesscoach.app.ui.components.LocalPieceSet provides pieceSet,
+        com.chesscoach.app.ui.components.LocalArrowPreferences provides arrowPrefs,
+        com.chesscoach.app.ui.components.LocalMotionPreferences provides motionPrefs,
+        com.chesscoach.app.ui.components.LocalSoundPreferences provides soundPrefs,
     ) {
         MaterialTheme(
             colorScheme = scheme,

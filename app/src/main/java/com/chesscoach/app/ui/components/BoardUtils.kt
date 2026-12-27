@@ -75,3 +75,34 @@ fun moveLabelForPly(ply: Int, san: String): String {
 
 fun isFlaggedCls(cls: String): Boolean =
     cls == "Inaccuracy" || cls == "Mistake" || cls == "Blunder"
+
+/**
+ * Lightweight FEN detector for routing pasted text to FEN import vs PGN import.
+ * Strict legality parsing is performed by the native C++17 core.
+ */
+fun looksLikeFen(text: String): Boolean {
+    val t = text
+        .replace('\uFEFF', ' ')
+        .replace('\u00A0', ' ')
+        .replace(Regex("[\u200B-\u200D\u2060]"), "")
+        .trim()
+    if (t.isEmpty() || t.contains('\n') || t.startsWith("[")) return false
+    val parts = t.split(Regex("\\s+")).filter { it.isNotEmpty() }
+    if (parts.isEmpty() || parts.size > 6) return false
+    val ranks = parts[0].split('/')
+    if (ranks.size != 8) return false
+    for (rank in ranks) {
+        var count = 0
+        for (ch in rank) {
+            when (ch) {
+                in '1'..'8' -> count += ch - '0'
+                in "pnbrqkPNBRQK" -> count += 1
+                else -> return false
+            }
+        }
+        if (count != 8) return false
+    }
+    if (parts.size >= 2 && parts[1] != "w" && parts[1] != "b") return false
+    return true
+}
+

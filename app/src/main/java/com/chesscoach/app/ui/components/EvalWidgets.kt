@@ -1,5 +1,8 @@
 package com.chesscoach.app.ui.components
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -16,6 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -46,7 +50,13 @@ fun VerticalEvalBar(
     modifier: Modifier = Modifier,
 ) {
     val label = evalText.ifBlank { "0.0" }
-    val whiteFrac = (winPctWhite.toFloat() / 100f).coerceIn(0.05f, 0.95f)
+    val rawWhiteFrac = (winPctWhite.toFloat() / 100f).coerceIn(0.05f, 0.95f)
+    val animate = LocalMotionPreferences.current.moveAnimationsEnabled
+    val whiteFrac by animateFloatAsState(
+        targetValue = rawWhiteFrac,
+        animationSpec = tween(durationMillis = if (animate) 280 else 0, easing = FastOutSlowInEasing),
+        label = "vertical_eval_bar",
+    )
     val blackFrac = 1f - whiteFrac
     val whiteSide = Color(0xFFEEEBE4)
     val blackSide = Color(0xFF23272C)
@@ -111,7 +121,13 @@ fun HorizontalEvalBar(
     modifier: Modifier = Modifier,
 ) {
     val label = evalText.ifBlank { "0.0" }
-    val whiteFrac = (winPctWhite.toFloat() / 100f).coerceIn(0.05f, 0.95f)
+    val rawWhiteFrac = (winPctWhite.toFloat() / 100f).coerceIn(0.05f, 0.95f)
+    val animate = LocalMotionPreferences.current.moveAnimationsEnabled
+    val whiteFrac by animateFloatAsState(
+        targetValue = rawWhiteFrac,
+        animationSpec = tween(durationMillis = if (animate) 280 else 0, easing = FastOutSlowInEasing),
+        label = "horizontal_eval_bar",
+    )
     val whiteSide = Color(0xFFEEEBE4)
     val blackSide = Color(0xFF23272C)
     val barShape = RoundedCornerShape(LocalThemeSpec.current.shapes.sm)

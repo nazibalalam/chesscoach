@@ -61,7 +61,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.chesscoach.app.engine.looksLikeFen
+import com.chesscoach.app.ui.components.looksLikeFen
 import com.chesscoach.app.ui.components.StackedChoiceRow
 import com.chesscoach.app.ui.home.HomeScreen
 import com.chesscoach.app.ui.home.HomeUiState
@@ -111,6 +111,21 @@ class MainActivity : ComponentActivity() {
             val preset = ThemePreset.fromId(settings.themePreset)
             val accent = AccentOption.fromId(settings.accentId)
             val board = BoardPalette.fromId(settings.boardPaletteId)
+            val pieceSet = com.chesscoach.app.ui.components.PieceSet.fromId(settings.pieceSet)
+            val arrowPrefs = com.chesscoach.app.ui.components.ArrowPreferences(
+                masterEnabled = settings.showArrows,
+                showSuggestions = settings.showSuggestionArrows,
+                showThreats = settings.showThreatArrows,
+                showMistakes = settings.showMistakeArrows,
+            )
+            val motionPrefs = com.chesscoach.app.ui.components.MotionPreferences(
+                moveAnimationsEnabled = settings.moveAnimationsEnabled,
+                ambientAnimationsEnabled = settings.ambientAnimationsEnabled,
+            )
+            val soundPrefs = com.chesscoach.app.ui.components.SoundPreferences(
+                soundEnabled = settings.soundEnabled,
+                hapticsEnabled = settings.hapticsEnabled,
+            )
             val spec = rememberResolvedThemeSpec(preset.id, accent)
 
             SideEffect {
@@ -126,6 +141,10 @@ class MainActivity : ComponentActivity() {
                 preset = preset,
                 accent = accent,
                 board = board,
+                pieceSet = pieceSet,
+                arrowPrefs = arrowPrefs,
+                motionPrefs = motionPrefs,
+                soundPrefs = soundPrefs,
                 specOverride = spec,
             ) {
                 ChessCoachApp(

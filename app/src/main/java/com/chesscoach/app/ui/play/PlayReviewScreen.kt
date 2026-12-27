@@ -24,7 +24,7 @@ import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Cached
 import androidx.compose.material.icons.filled.FirstPage
-import androidx.compose.material.icons.filled.LastPage
+import androidx.compose.material.icons.automirrored.filled.LastPage
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.DropdownMenu
@@ -306,6 +306,17 @@ fun PlayReviewScreen(
             }
         }
 
+        // Subtle thinking shimmer bar when Stockfish is calculating
+        if (state.engineThinking && com.chesscoach.app.ui.components.LocalMotionPreferences.current.ambientAnimationsEnabled) {
+            LinearProgressIndicator(
+                color = c.accent,
+                trackColor = c.inset,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(2.dp),
+            )
+        }
+
         // Status strip (turn / check / Assisted / Focus / live who's winning / Retry opponent)
         val (winLabel, winSide) = remember(snap.evalText, snap.evalWinPct, state.liveEvaluating) {
             whoIsWinningLabel(snap.evalText, snap.evalWinPct, state.liveEvaluating)
@@ -383,7 +394,7 @@ fun PlayReviewScreen(
                             legalTargets = state.legalFromSelected.map { it.to }.toSet(),
                             hintSq = snap.hintSq,
                             inCheckSq = snap.inCheckSq,
-                            arrows = if (snap.showArrows) snap.arrows else emptyList(),
+                            arrows = snap.arrows,
                             badgeSq = snap.badgeSq,
                             badgeText = snap.badgeText,
                             badgeColor = snap.badgeColor,
@@ -496,7 +507,7 @@ fun PlayReviewScreen(
                             onClick = { actions.onGoToPly(snap.totalPlies) },
                             enabled = snap.cursor < snap.totalPlies,
                             contentDescription = "End of game",
-                            icon = Icons.Default.LastPage,
+                            icon = Icons.AutoMirrored.Filled.LastPage,
                         )
                         StudioIconButton(
                             onClick = actions::onUndo,

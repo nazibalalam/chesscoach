@@ -480,13 +480,12 @@ inline Review reviewMove(const Position &P, const Move &m, const Analysis &befor
 	for (auto &t : threatsAgainst(P, P.stm)) r.threatsBefore.push_back(t.text);
 	for (auto &t : threatsAgainst(A, P.stm)) r.threatsAfter.push_back(t.text);
 
-	// ---- alternatives (other strong moves from the multi-PV search)
+	// ---- alternatives (all candidate lines returned by Stockfish MultiPV)
 	for (size_t i = 0; i < before.lines.size(); i++) {
 		auto &l = before.lines[i];
 		Move am;
 		if (l.pv.empty() || !findLegal(P, l.pv[0], am) || am == m) continue;
 		double w = winPct(l.score);
-		if (r.wpBest - w > 8 && i > 0) continue;
 		AltLine a;
 		a.move = am;
 		a.san = P.san(am);
@@ -643,13 +642,27 @@ inline Analysis evalPosition(Engine &e, const Position &p, int depth, int ms, in
 	return e.analyse(p.fen(), depth, ms, mpv);
 }
 
+// Pass the turn (null move) so Stockfish can compute the opponent's real threat.
+inline bool makeNullMove(const Position &p, Position &out) {
+	if (p.inCheck()) return false;
+	Position n = p;
+	n.stm = 1 - p.stm;
+	n.ep = -1;
+	n.half = p.half + 1;
+	if (p.stm == BLACK) n.full = p.full + 1;
+	if (n.inCheck()) return false;
+	out = n;
+	return true;
+}
+
 // Review one move. Brilliant/Great candidates are verified with a deeper search before they are awarded.
-inline Review reviewOne(const Position &P, const Move &m, const AnalyseFn &an, int depth, const Voice &v, const ReviewCtx &ctx = ReviewCtx{}) {
+inline Review reviewOne(const Position &P, const Move &m, const AnalyseFn &an, int depth, const Voice &v, const ReviewCtx &ctx = ReviewCtx{}, int mpv = 3) {
+	int k = std::max(1, std::min(5, mpv));
 	Position A = P.after(m);
-	Review r = reviewMove(P, m, an(P, depth, 3), an(A, depth, 3), v, ctx);
+	Review r = reviewMove(P, m, an(P, depth, k), an(A, depth, k), v, ctx);
 	if (r.cls == CLS_BRILLIANT || r.cls == CLS_GREAT) {
 		int d2 = std::min(depth + 4, 24);
-		Review r2 = reviewMove(P, m, an(P, d2, 3), an(A, d2, 3), v, ctx);
+		Review r2 = reviewMove(P, m, an(P, d2, k), an(A, d2, k), v, ctx);
 		r2.confirmed = true;
 		r = r2;
 	}
@@ -662,19 +675,20 @@ struct GameReview {
 };
 
 inline GameReview reviewGame(const std::vector<Position> &ps, const std::vector<Move> &mv, const AnalyseFn &an, int depth, const std::function<Voice(size_t)> &voiceOf,
-                             const std::function<void(size_t, size_t)> &progress = nullptr, const std::function<bool()> &cancelled = nullptr) {
+                             const std::function<void(size_t, size_t)> &progress = nullptr, const std::function<bool()> &cancelled = nullptr, int mpv = 3) {
+	int k = std::max(1, std::min(5, mpv));
 	GameReview g;
 	for (size_t i = 0; i < mv.size(); i++) {
 		if (cancelled && cancelled()) return g;
 		ReviewCtx ctx;
 		if (i > 0) { ctx.hasPrev = true; ctx.prev = mv[i - 1]; ctx.prevWasCapture = capturedType(ps[i - 1], mv[i - 1]) != 0; }
-		Review r = reviewOne(ps[i], mv[i], an, depth, voiceOf(i), ctx);
+		Review r = reviewOne(ps[i], mv[i], an, depth, voiceOf(i), ctx, k);
 		r.ply = (int)i;
 		g.reviews.push_back(r);
 		if (progress) progress(i + 1, mv.size());
 	}
 	for (size_t i = 0; i < ps.size(); i++) {
-		Analysis a = an(ps[i], depth, 3);
+		Analysis a = an(ps[i], depth, k);
 		g.evalWhite.push_back(whitePov(a.lines.empty() ? Score{} : a.lines[0].score, ps[i].stm));
 	}
 	return g;

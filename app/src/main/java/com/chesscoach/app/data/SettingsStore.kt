@@ -16,32 +16,42 @@ import org.json.JSONObject
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "chesscoach_settings")
 
 data class CoachSettings(
-    val depth: Int = 12,          // Quick=10, Standard=12, Deep=16
-    val threads: Int = 2,         // Fixed for mobile (Task 8)
-    val hashMb: Int = 64,         // Fixed for mobile (Task 8)
-    val oppMs: Int = 450,         // Fixed for mobile (Task 8)
-    val oppElo: Int = 1400,
-    val level: Int = 0,           // 0 Beginner, 1 Intermediate, 2 Advanced
+    val depth: Int = 12,               // 8..22 (presets: Quick=10, Standard=12, Deep=16, Max=20)
+    val threads: Int = 1,              // 1..4 (lite-single defaults to 1)
+    val hashMb: Int = 32,              // 16, 32, 64, 128, 256 MB
+    val oppMs: Int = 450,              // 100..5000 ms
+    val oppElo: Int = 1400,            // 800..3190
+    val limitStrength: Boolean = true, // false = full Stockfish strength
+    val multiPv: Int = 3,              // 1..5 candidate lines
+    val searchTimeMs: Int = 0,         // 0 = use depth, else 100..10000 ms per move
+    val level: Int = 0,                // 0 Beginner, 1 Intermediate, 2 Advanced
     val liveCoaching: Boolean = true,
     val showArrows: Boolean = true,
+    val showSuggestionArrows: Boolean = true,
+    val showThreatArrows: Boolean = true,
+    val showMistakeArrows: Boolean = true,
     val explainTerms: Boolean = true,
-    val confirmMove: Boolean = false, // Task 20: Play mode only, default off
+    val confirmMove: Boolean = false,  // Play mode only, default off
+    val moveAnimationsEnabled: Boolean = true,
+    val ambientAnimationsEnabled: Boolean = true,
+    val soundEnabled: Boolean = true,
+    val hapticsEnabled: Boolean = true,
+    val pieceSet: String = "classic",  // classic, modern_flat, high_contrast, bold_classic
     val themePreset: String = "slate_dark",
     val accentId: String = "emerald",
     val boardPaletteId: String = "forest",
-    val dismissedSuggestedLevel: Int = -1,  // Task 11
+    val dismissedSuggestedLevel: Int = -1,
 ) {
     fun normalized(): CoachSettings = copy(
-        depth = when {
-            depth <= 10 -> 10
-            depth <= 14 -> 12
-            else -> 16
-        },
-        threads = 2,
-        hashMb = 64,
-        oppMs = 450,
-        oppElo = oppElo.coerceIn(800, 3000),
+        depth = depth.coerceIn(8, 22),
+        threads = threads.coerceIn(1, 4),
+        hashMb = normalizeHashMb(hashMb),
+        oppMs = oppMs.coerceIn(100, 5000),
+        oppElo = oppElo.coerceIn(800, 3190),
+        multiPv = multiPv.coerceIn(1, 5),
+        searchTimeMs = if (searchTimeMs <= 0) 0 else searchTimeMs.coerceIn(100, 10000),
         level = level.coerceIn(0, 2),
+        pieceSet = com.chesscoach.app.ui.components.PieceSet.fromId(pieceSet).id,
         themePreset = com.chesscoach.app.ui.theme.ThemePreset.fromId(themePreset).id,
         accentId = com.chesscoach.app.ui.theme.AccentOption.fromId(accentId).id,
         boardPaletteId = com.chesscoach.app.ui.theme.BoardPalette.fromId(boardPaletteId).id,
@@ -49,12 +59,26 @@ data class CoachSettings(
 
     fun toJson(): JSONObject = JSONObject().apply {
         put("depth", depth)
+        put("threads", threads)
+        put("hashMb", hashMb)
+        put("oppMs", oppMs)
         put("oppElo", oppElo)
+        put("limitStrength", limitStrength)
+        put("multiPv", multiPv)
+        put("searchTimeMs", searchTimeMs)
         put("level", level)
         put("liveCoaching", liveCoaching)
         put("showArrows", showArrows)
+        put("showSuggestionArrows", showSuggestionArrows)
+        put("showThreatArrows", showThreatArrows)
+        put("showMistakeArrows", showMistakeArrows)
         put("explainTerms", explainTerms)
         put("confirmMove", confirmMove)
+        put("moveAnimationsEnabled", moveAnimationsEnabled)
+        put("ambientAnimationsEnabled", ambientAnimationsEnabled)
+        put("soundEnabled", soundEnabled)
+        put("hapticsEnabled", hapticsEnabled)
+        put("pieceSet", pieceSet)
         put("themePreset", themePreset)
         put("accentId", accentId)
         put("boardPaletteId", boardPaletteId)
@@ -62,17 +86,33 @@ data class CoachSettings(
     }
 
     companion object {
+        val allowedHashSizes = listOf(16, 32, 64, 128, 256)
+
+        private fun normalizeHashMb(value: Int): Int =
+            allowedHashSizes.minByOrNull { kotlin.math.abs(it - value) } ?: 32
+
         fun fromJson(o: JSONObject): CoachSettings = CoachSettings(
             depth = o.optInt("depth", 12),
-            threads = 2,
-            hashMb = 64,
-            oppMs = 450,
+            threads = o.optInt("threads", 1),
+            hashMb = o.optInt("hashMb", 32),
+            oppMs = o.optInt("oppMs", 450),
             oppElo = o.optInt("oppElo", 1400),
+            limitStrength = o.optBoolean("limitStrength", true),
+            multiPv = o.optInt("multiPv", 3),
+            searchTimeMs = o.optInt("searchTimeMs", 0),
             level = o.optInt("level", 0),
             liveCoaching = o.optBoolean("liveCoaching", true),
             showArrows = o.optBoolean("showArrows", true),
+            showSuggestionArrows = o.optBoolean("showSuggestionArrows", true),
+            showThreatArrows = o.optBoolean("showThreatArrows", true),
+            showMistakeArrows = o.optBoolean("showMistakeArrows", true),
             explainTerms = o.optBoolean("explainTerms", true),
             confirmMove = o.optBoolean("confirmMove", false),
+            moveAnimationsEnabled = o.optBoolean("moveAnimationsEnabled", true),
+            ambientAnimationsEnabled = o.optBoolean("ambientAnimationsEnabled", true),
+            soundEnabled = o.optBoolean("soundEnabled", true),
+            hapticsEnabled = o.optBoolean("hapticsEnabled", true),
+            pieceSet = o.optString("pieceSet", "classic"),
             themePreset = o.optString("themePreset", "slate_dark"),
             accentId = o.optString("accentId", "emerald"),
             boardPaletteId = o.optString("boardPaletteId", "forest"),
@@ -84,12 +124,26 @@ data class CoachSettings(
 class SettingsStore(private val context: Context) {
     private object Keys {
         val DEPTH = intPreferencesKey("depth")
+        val THREADS = intPreferencesKey("threads")
+        val HASH_MB = intPreferencesKey("hash_mb")
+        val OPP_MS = intPreferencesKey("opp_ms")
         val OPP_ELO = intPreferencesKey("opp_elo")
+        val LIMIT_STRENGTH = booleanPreferencesKey("limit_strength")
+        val MULTI_PV = intPreferencesKey("multi_pv")
+        val SEARCH_TIME_MS = intPreferencesKey("search_time_ms")
         val LEVEL = intPreferencesKey("level")
         val LIVE_COACHING = booleanPreferencesKey("live_coaching")
         val SHOW_ARROWS = booleanPreferencesKey("show_arrows")
+        val SHOW_SUGGESTION_ARROWS = booleanPreferencesKey("show_suggestion_arrows")
+        val SHOW_THREAT_ARROWS = booleanPreferencesKey("show_threat_arrows")
+        val SHOW_MISTAKE_ARROWS = booleanPreferencesKey("show_mistake_arrows")
         val EXPLAIN_TERMS = booleanPreferencesKey("explain_terms")
         val CONFIRM_MOVE = booleanPreferencesKey("confirm_move")
+        val MOVE_ANIMATIONS = booleanPreferencesKey("move_animations")
+        val AMBIENT_ANIMATIONS = booleanPreferencesKey("ambient_animations")
+        val SOUND_ENABLED = booleanPreferencesKey("sound_enabled")
+        val HAPTICS_ENABLED = booleanPreferencesKey("haptics_enabled")
+        val PIECE_SET = stringPreferencesKey("piece_set")
         val THEME_PRESET = stringPreferencesKey("theme_preset")
         val ACCENT_ID = stringPreferencesKey("accent_id")
         val BOARD_PALETTE_ID = stringPreferencesKey("board_palette_id")
@@ -98,15 +152,26 @@ class SettingsStore(private val context: Context) {
 
     private fun readFrom(p: Preferences): CoachSettings = CoachSettings(
         depth = p[Keys.DEPTH] ?: 12,
-        threads = 2,
-        hashMb = 64,
-        oppMs = 450,
+        threads = p[Keys.THREADS] ?: 1,
+        hashMb = p[Keys.HASH_MB] ?: 32,
+        oppMs = p[Keys.OPP_MS] ?: 450,
         oppElo = p[Keys.OPP_ELO] ?: 1400,
+        limitStrength = p[Keys.LIMIT_STRENGTH] ?: true,
+        multiPv = p[Keys.MULTI_PV] ?: 3,
+        searchTimeMs = p[Keys.SEARCH_TIME_MS] ?: 0,
         level = p[Keys.LEVEL] ?: 0,
         liveCoaching = p[Keys.LIVE_COACHING] ?: true,
         showArrows = p[Keys.SHOW_ARROWS] ?: true,
+        showSuggestionArrows = p[Keys.SHOW_SUGGESTION_ARROWS] ?: true,
+        showThreatArrows = p[Keys.SHOW_THREAT_ARROWS] ?: true,
+        showMistakeArrows = p[Keys.SHOW_MISTAKE_ARROWS] ?: true,
         explainTerms = p[Keys.EXPLAIN_TERMS] ?: true,
         confirmMove = p[Keys.CONFIRM_MOVE] ?: false,
+        moveAnimationsEnabled = p[Keys.MOVE_ANIMATIONS] ?: true,
+        ambientAnimationsEnabled = p[Keys.AMBIENT_ANIMATIONS] ?: true,
+        soundEnabled = p[Keys.SOUND_ENABLED] ?: true,
+        hapticsEnabled = p[Keys.HAPTICS_ENABLED] ?: true,
+        pieceSet = p[Keys.PIECE_SET] ?: "classic",
         themePreset = p[Keys.THEME_PRESET] ?: "slate_dark",
         accentId = p[Keys.ACCENT_ID] ?: "emerald",
         boardPaletteId = p[Keys.BOARD_PALETTE_ID] ?: "forest",
@@ -121,12 +186,26 @@ class SettingsStore(private val context: Context) {
         context.dataStore.edit { p ->
             val next = transform(readFrom(p)).normalized()
             p[Keys.DEPTH] = next.depth
+            p[Keys.THREADS] = next.threads
+            p[Keys.HASH_MB] = next.hashMb
+            p[Keys.OPP_MS] = next.oppMs
             p[Keys.OPP_ELO] = next.oppElo
+            p[Keys.LIMIT_STRENGTH] = next.limitStrength
+            p[Keys.MULTI_PV] = next.multiPv
+            p[Keys.SEARCH_TIME_MS] = next.searchTimeMs
             p[Keys.LEVEL] = next.level
             p[Keys.LIVE_COACHING] = next.liveCoaching
             p[Keys.SHOW_ARROWS] = next.showArrows
+            p[Keys.SHOW_SUGGESTION_ARROWS] = next.showSuggestionArrows
+            p[Keys.SHOW_THREAT_ARROWS] = next.showThreatArrows
+            p[Keys.SHOW_MISTAKE_ARROWS] = next.showMistakeArrows
             p[Keys.EXPLAIN_TERMS] = next.explainTerms
             p[Keys.CONFIRM_MOVE] = next.confirmMove
+            p[Keys.MOVE_ANIMATIONS] = next.moveAnimationsEnabled
+            p[Keys.AMBIENT_ANIMATIONS] = next.ambientAnimationsEnabled
+            p[Keys.SOUND_ENABLED] = next.soundEnabled
+            p[Keys.HAPTICS_ENABLED] = next.hapticsEnabled
+            p[Keys.PIECE_SET] = next.pieceSet
             p[Keys.THEME_PRESET] = next.themePreset
             p[Keys.ACCENT_ID] = next.accentId
             p[Keys.BOARD_PALETTE_ID] = next.boardPaletteId

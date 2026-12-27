@@ -6,6 +6,9 @@ plugins {
 android {
     namespace = "com.chesscoach.app"
     compileSdk = 36
+    // Recommended NDK r28+ for native 16 KB page-size alignment defaults.
+    // CMakeLists.txt also sets -Wl,-z,max-page-size=16384 for NDK r27 compatibility.
+    ndkVersion = "28.0.12674087"
 
     defaultConfig {
         applicationId = "com.aistudio.chesscoach.kpmzxr"
@@ -13,6 +16,17 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "2.0.0"
+
+        ndk {
+            abiFilters += listOf("arm64-v8a")
+        }
+
+        externalNativeBuild {
+            cmake {
+                cppFlags += listOf("-std=c++17", "-O2", "-fexceptions", "-frtti")
+                arguments += listOf("-DANDROID_STL=c++_shared")
+            }
+        }
     }
 
     signingConfigs {
@@ -49,7 +63,20 @@ android {
         buildConfig = true
     }
 
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
+    }
+
     packaging {
+        jniLibs {
+            // Required on Android 10+ (API 29+) so bundled libstockfish.so is extracted
+            // to applicationInfo.nativeLibraryDir and can be executed via fork/execv.
+            useLegacyPackaging = true
+            keepDebugSymbols += setOf("**/libstockfish.so")
+        }
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }

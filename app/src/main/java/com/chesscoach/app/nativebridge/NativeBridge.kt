@@ -1,28 +1,36 @@
 package com.chesscoach.app.nativebridge
 
-import com.chesscoach.app.engine.KotlinBridgeCore
-
 /**
- * Pure-Kotlin gateway to [KotlinBridgeCore].
- * Preserves the exact API surface used by ChessCoachViewModel so the app runs
- * natively on Android with zero NDK/C++ binary dependency.
+ * Thin JNI gateway to libchesscoach_native.so (backed by bundled Stockfish via UCI).
+ * Engine-backed calls run on dedicated coach/opponent dispatchers;
+ * all state/UI/navigation/lesson/puzzle calls run on the non-blocking state dispatcher.
  */
 object NativeBridge {
-    private val core = KotlinBridgeCore()
-
-    fun setReviewProgressListener(listener: ((Int, Int) -> Unit)?) {
-        core.setReviewProgressListener(listener)
+    init {
+        System.loadLibrary("chesscoach_native")
     }
 
-    fun nativeInit(filesDir: String) = core.init(filesDir)
-    fun nativeReloadProgress(): String = core.reloadProgressJson()
-    fun nativeStartEngines(stockfishPath: String): String = core.startEngines(stockfishPath)
-    fun nativeStopEngines() = core.stopEngines()
-    fun nativeEngineStatus(): String = core.engineStatusJson()
+    @Volatile
+    private var reviewProgressListener: ((Int, Int) -> Unit)? = null
 
-    fun nativeSnapshot(): String = core.snapshotJson()
-    fun nativeExportGame(): String = core.exportGameJson()
-    fun nativeNewGame(
+    fun setReviewProgressListener(listener: ((Int, Int) -> Unit)?) {
+        reviewProgressListener = listener
+    }
+
+    @Suppress("unused") // Called from C++ JNI during nativeRunFullReview
+    private fun onReviewProgress(current: Int, total: Int) {
+        reviewProgressListener?.invoke(current, total)
+    }
+
+    external fun nativeInit(filesDir: String)
+    external fun nativeReloadProgress(): String
+    external fun nativeStartEngines(stockfishPath: String): String
+    external fun nativeStopEngines()
+    external fun nativeEngineStatus(): String
+
+    external fun nativeSnapshot(): String
+    external fun nativeExportGame(): String
+    external fun nativeNewGame(
         gameId: String,
         title: String,
         playMode: Boolean,
@@ -30,9 +38,8 @@ object NativeBridge {
         elo: Int,
         assisted: Boolean,
         excludedFromProgress: Boolean
-    ): String = core.newGameJson(gameId, title, playMode, humanColor, elo, assisted, excludedFromProgress)
-
-    fun nativeStartFromPosition(
+    ): String
+    external fun nativeStartFromPosition(
         gameId: String,
         title: String,
         fen: String,
@@ -40,9 +47,8 @@ object NativeBridge {
         elo: Int,
         assisted: Boolean,
         excludedFromProgress: Boolean
-    ): String = core.startFromPositionJson(gameId, title, fen, humanColor, elo, assisted, excludedFromProgress)
-
-    fun nativeRestoreGame(
+    ): String
+    external fun nativeRestoreGame(
         gameId: String,
         title: String,
         mode: String,
@@ -60,90 +66,79 @@ object NativeBridge {
         blackName: String,
         eventName: String,
         cursorPly: Int
-    ): String = core.restoreGameJson(
-        gameId, title, mode, humanColor, analyseAs, startFen, uciMoves,
-        result, resigned, isVariation, branchPly, assisted, excludedFromProgress,
-        whiteName, blackName, eventName, cursorPly
-    )
-
-    fun nativeSetGameMeta(
+    ): String
+    external fun nativeSetGameMeta(
         gameId: String,
         title: String,
         assisted: Boolean,
         excludedFromProgress: Boolean
-    ): String = core.setGameMetaJson(gameId, title, assisted, excludedFromProgress)
-
-    fun nativeSetSettings(
+    ): String
+    external fun nativeSetSettings(
         depth: Int,
         oppElo: Int,
         liveCoaching: Boolean,
         showArrows: Boolean,
-        explainTerms: Boolean
-    ): String = core.setSettingsJson(depth, oppElo, liveCoaching, showArrows, explainTerms)
+        explainTerms: Boolean,
+        multiPv: Int,
+        searchTimeMs: Int,
+        oppMs: Int,
+        threads: Int,
+        hashMb: Int,
+        limitStrength: Boolean
+    ): String
+    external fun nativeSetLevel(level: Int): String
 
-    fun nativeSetLevel(level: Int): String = core.setLevelJson(level)
+    external fun nativeLegalMovesFrom(sq: Int): String
+    external fun nativeLegalMovesForFenAndMoves(startFen: String, uciMoves: Array<String>): String
+    external fun nativeApplyUciMove(uci: String, user: Boolean): String
+    external fun nativeResign(): String
+    external fun nativeUndo(): String
+    external fun nativeGoTo(ply: Int): String
+    external fun nativeStepBack(): String
+    external fun nativeStepFwd(): String
+    external fun nativeFlip(): String
+    external fun nativeToggleBestArrow(): String
 
-    fun nativeLegalMovesFrom(sq: Int): String = core.legalMovesFromJson(sq)
-    fun nativeLegalMovesForFenAndMoves(startFen: String, uciMoves: Array<String>): String =
-        core.legalMovesForFenAndMovesJson(startFen, uciMoves)
+    external fun nativeStartPreview(kind: String, ply: Int, altIndex: Int): String
+    external fun nativeStepPreview(delta: Int): String
+    external fun nativeEndPreview(): String
 
-    fun nativeApplyUciMove(uci: String, user: Boolean): String = core.applyUciMoveJson(uci, user)
-    fun nativeResign(): String = core.resignJson()
-    fun nativeUndo(): String = core.undoJson()
-    fun nativeGoTo(ply: Int): String = core.goToJson(ply)
-    fun nativeStepBack(): String = core.stepBackJson()
-    fun nativeStepFwd(): String = core.stepFwdJson()
-    fun nativeFlip(): String = core.flipJson()
-    fun nativeToggleBestArrow(): String = core.toggleBestArrowJson()
+    external fun nativeCancelActiveWork()
+    external fun nativeCheckSafetyNet(prevFen: String, userUci: String): String
+    external fun nativeGetThreatsAgainst(fen: String, victimColor: Int): String
 
-    fun nativeStartPreview(kind: String, ply: Int, altIndex: Int): String =
-        core.startPreviewJson(kind, ply, altIndex)
-    fun nativeStepPreview(delta: Int): String = core.stepPreviewJson(delta)
-    fun nativeEndPreview(): String = core.endPreviewJson()
+    external fun nativeRequestOpponentMove(sessionId: Int): String
+    external fun nativeReviewPly(sessionId: Int, ply: Int): String
+    external fun nativeRunFullReview(sessionId: Int): String
+    external fun nativeGetHint(sessionId: Int): String
+    external fun nativeAnalyzePosition(sessionId: Int): String
+    external fun nativeGetThreats(): String
+    external fun nativeGetSummary(): String
 
-    fun nativeCancelActiveWork() = core.cancelActiveWork()
-    fun nativeCheckSafetyNet(prevFen: String, userUci: String): String =
-        core.checkSafetyNetJson(prevFen, userUci)
-    fun nativeGetThreatsAgainst(fen: String, victimColor: Int): String =
-        core.getThreatsAgainstJson(fen, victimColor)
+    external fun nativeLoadPgn(gameId: String, title: String, pgnText: String, asSide: Int): String
+    external fun nativeLoadFen(gameId: String, title: String, fen: String): String
+    external fun nativeExportPgn(annotated: Boolean): String
 
-    fun nativeRequestOpponentMove(sessionId: Int): String = core.requestOpponentMoveJson(sessionId)
-    fun nativeReviewPly(sessionId: Int, ply: Int): String = core.reviewPlyJson(sessionId, ply)
-    fun nativeRunFullReview(sessionId: Int): String = core.runFullReviewJson(sessionId)
-    fun nativeGetHint(sessionId: Int): String = core.getHintJson(sessionId)
-    fun nativeAnalyzePosition(sessionId: Int): String = core.analyzePositionJson(sessionId)
-    fun nativeGetThreats(): String = core.getThreatsJson()
-    fun nativeGetSummary(): String = core.getSummaryJson()
+    external fun nativeGetLessons(): String
+    external fun nativeGetLessonDetail(id: String): String
+    external fun nativeCompleteLesson(id: String): String
 
-    fun nativeLoadPgn(gameId: String, title: String, pgnText: String, asSide: Int): String =
-        core.loadPgnJson(gameId, title, pgnText, asSide)
-    fun nativeLoadFen(gameId: String, title: String, fen: String): String =
-        core.loadFenJson(gameId, title, fen)
-    fun nativeExportPgn(annotated: Boolean): String = core.exportPgnJson(annotated)
-
-    fun nativeGetLessons(): String = core.getLessonsJson()
-    fun nativeGetLessonDetail(id: String): String = core.getLessonDetailJson(id)
-    fun nativeCompleteLesson(id: String): String = core.completeLessonJson(id)
-
-    fun nativeGetPuzzleThemes(): String = core.getPuzzleThemesJson()
-    fun nativePickPuzzle(theme: String, excludeId: String): String =
-        core.pickPuzzleJson(theme, excludeId)
-    fun nativeGetMistakePuzzles(): String = core.getMistakePuzzlesJson()
-    fun nativeRecordPuzzleResult(
+    external fun nativeGetPuzzleThemes(): String
+    external fun nativePickPuzzle(theme: String, excludeId: String): String
+    external fun nativeGetMistakePuzzles(): String
+    external fun nativeRecordPuzzleResult(
         id: String,
         themes: Array<String>,
         solved: Boolean,
         rating: Int,
         hintsUsed: Int
-    ): String = core.recordPuzzleResultJson(id, themes, solved, rating, hintsUsed)
+    ): String
 
-    fun nativeGenerateQuiz(kind: String, count: Int): String = core.generateQuizJson(kind, count)
-    fun nativeRecordQuizResult(kind: String, score: Int, total: Int): String =
-        core.recordQuizResultJson(kind, score, total)
+    external fun nativeGenerateQuiz(kind: String, count: Int): String
+    external fun nativeRecordQuizResult(kind: String, score: Int, total: Int): String
 
-    fun nativeAskNeedsEngine(question: String): Boolean = core.askNeedsEngine(question)
-    fun nativeAskCoach(sessionId: Int, question: String): String =
-        core.askCoachJson(sessionId, question)
-    fun nativeGetProgress(): String = core.getProgressJson()
-    fun nativeSaveProgress(): String = core.saveProgressJson()
+    external fun nativeAskNeedsEngine(question: String): Boolean
+    external fun nativeAskCoach(sessionId: Int, question: String): String
+    external fun nativeGetProgress(): String
+    external fun nativeSaveProgress(): String
 }
