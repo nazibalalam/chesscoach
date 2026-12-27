@@ -9,6 +9,7 @@ Stockfish
 Copyright (C) 2004-2025 The Stockfish developers
 Website: https://stockfishchess.org/
 Source:  https://github.com/official-stockfish/Stockfish
+Lite NNUE Build: https://github.com/nmrugg/stockfish.js (LITE_NET=yes, nn-61e7af4bb97d.nnue)
 License: GNU General Public License, version 3 (GPL-3.0-or-later)
 
 This program uses Stockfish under the terms of the GNU General Public License
@@ -17,7 +18,7 @@ license is available at: https://www.gnu.org/licenses/gpl-3.0.html
 
 Because Stockfish is executed as a separate process via the UCI protocol, the
 corresponding source code for the exact Stockfish build packaged in this app
-(including any build script or modifications in android/scripts/build_stockfish_arm64.sh)
+(including the build script in scripts/build_stockfish_arm64.sh)
 must be made available alongside any public distribution of the APK or AAB.
 
 WARRANTY DISCLAIMER

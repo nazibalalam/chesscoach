@@ -1,17 +1,13 @@
 # Chess Coach 2.0
 
-A chess coach that **teaches** instead of just printing engine numbers. It uses Stockfish for analysis and your own
-rules engine for explanations, and every claim it makes (a piece "hangs", a move "sacrifices", a threat exists) is
-verified by static exchange evaluation or by replaying the engine's line - nothing is guessed.
+A chess coach that **teaches** instead of just printing engine numbers. It uses the bundled **Stockfish `lite-single`** engine (`nn-61e7af4bb97d.nnue`, ~2.3 MB) for evaluation, MultiPV alternatives, threats, and Q&A, paired with a C++17 rules & pedagogy layer so tactical claims and explanations stay grounded in Stockfish analysis.
 
-* `android/` - Native Kotlin + Jetpack Compose Android app wrapping the shared C++17 core (`*.hpp`) via CMake/NDK/JNI and bundled `libstockfish.so`
+* `app/` - Native Kotlin + Jetpack Compose Android app wrapping the shared C++17 core (`*.hpp`) via CMake/NDK/JNI and bundled `app/src/main/jniLibs/arm64-v8a/libstockfish.so`
 * `*.hpp` (repo root) - Shared C++17 chess rules, tactics, opening book, coaching explanations, lessons, puzzles, quizzes, and session engine
-
-The desktop Qt6 GUI, CLI, and separate React web preview (`src/`) have been removed. `android/` remains a separate Gradle subproject referencing the root C++17 headers directly so Android builds and shared core tests stay cleanly isolated.
 
 ## Build & Verify
 
-See [`android/README.md`](android/README.md) for Android Studio, local NDK/Stockfish build instructions, and GitHub Actions APK builds (`.github/workflows/build-android.yml`).
+Build the Android APK via Gradle (`./gradlew assembleDebug`) or GitHub Actions (`.github/workflows/build-android.yml`). See `scripts/build_stockfish_arm64.sh` and `NOTICE_GPLv3.txt` for how the bundled `arm64-v8a` Stockfish `lite-single` binary was built.
 
 To run the shared C++17 core test suite without an Android SDK:
 
@@ -56,11 +52,10 @@ When you open a PGN, the app asks which side you played; games you only analyse 
 
 `board.hpp` rules, SAN/PGN, SEE - `uci.hpp` engine - `tactics.hpp` threats, motifs, sacrifice detection - `book.hpp` openings -
 `knowledge.hpp` glossary & themes - `coach.hpp` classification & explanations - `puzzles*.hpp`, `quiz.hpp`, `lessons.hpp`,
-`progress.hpp`, `ask.hpp`, `report.hpp`, `session.hpp` teaching content & session logic - `android/` native Android app & JNI bridge -
-`tools/` puzzle mining and verification - `tests/` core C++ test suite.
+`progress.hpp`, `ask.hpp`, `report.hpp`, `session.hpp` teaching content & session logic - `app/` native Android app & JNI bridge -
+`scripts/` Stockfish build script - `tools/` puzzle mining and verification - `tests/` core C++ test suite.
 
 ## Honest limits
 
-The coach is as good as the engine depth you give it (Settings -> depth; 15+ recommended, Brilliant/Great are re-checked 4 plies deeper).
-Static threat detection ignores pins on recapturing pieces, so a few "threat" notes are conservative suggestions rather than proof;
-claims about lost material always come from the engine's line. Opening theory covers mainstream lines only; a move outside the book is not necessarily bad.
+The coach is as good as the Stockfish depth/time settings you configure (Settings -> Stockfish Engine; Brilliant/Great moves are re-checked deeper).
+Opening theory covers mainstream lines only; a move outside the book is not necessarily bad.
