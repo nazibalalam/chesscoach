@@ -870,8 +870,8 @@ class BridgeCore {
 		defaultDepth_ = std::max(6, std::min(24, depth));
 		defaultOppElo_ = std::max(800, std::min(3190, oppElo));
 		defaultMultiPv_ = std::max(1, std::min(5, multiPv));
-		defaultSearchTimeMs_ = searchTimeMs <= 0 ? 0 : std::max(100, std::min(10000, searchTimeMs));
-		defaultOppMs_ = std::max(100, std::min(5000, oppMs));
+		defaultSearchTimeMs_ = searchTimeMs <= 0 ? 0 : std::max(100, std::min(15000, searchTimeMs));
+		defaultOppMs_ = std::max(100, std::min(15000, oppMs));
 		defaultThreads_ = std::max(1, std::min(4, threads));
 		defaultHashMb_ = std::max(16, std::min(256, hashMb));
 		defaultLimitStrength_ = limitStrength;
@@ -1443,7 +1443,7 @@ class BridgeCore {
 			bool hasNull = false;
 			Position nullPos;
 			if (makeNullMove(P, nullPos)) {
-				int threatDepth = std::max(8, dp - 1);
+				int threatDepth = dp;
 				int threatMs = stMs > 0 ? std::max(150, stMs) : 0;
 				nullAn = coachEng_.analyseCached(nullPos, threatDepth, std::min(mpvCfg, 3), threatMs);
 				hasNull = true;
@@ -1846,7 +1846,7 @@ class BridgeCore {
 						bool hasNull = false;
 						Position nullPos;
 						if (makeNullMove(P, nullPos)) {
-							int threatDepth = std::max(8, dp - 1);
+							int threatDepth = dp;
 							int threatMs = stMs > 0 ? std::max(150, stMs) : 0;
 							nullAn = coachEng_.analyseCached(nullPos, threatDepth, std::min(mpvCfg, 3), threatMs);
 							hasNull = true;

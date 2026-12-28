@@ -19,17 +19,17 @@ data class CoachSettings(
     val depth: Int = 12,               // 8..22 (presets: Quick=10, Standard=12, Deep=16, Max=20)
     val threads: Int = 1,              // 1..4 (lite-single defaults to 1)
     val hashMb: Int = 32,              // 16, 32, 64, 128, 256 MB
-    val oppMs: Int = 450,              // 100..5000 ms
+    val oppMs: Int = 450,              // 100..15000 ms (synced with cvcDelayMs)
     val oppElo: Int = 1400,            // 800..3190
     val limitStrength: Boolean = true, // false = full Stockfish strength
     val whiteElo: Int = 1400,          // 800..3190 (per-side White CPU Elo)
     val blackElo: Int = 1400,          // 800..3190 (per-side Black CPU Elo)
     val whiteLimitStrength: Boolean = true,
     val blackLimitStrength: Boolean = true,
-    val cvcAutoPlay: Boolean = true,   // Auto-advance computer turns when enabled
-    val cvcDelayMs: Int = 1200,        // 0..10000 ms custom delay between CvC moves
+    val cvcAutoPlay: Boolean = true,   // Auto-advance computer turns in CvC
+    val cvcDelayMs: Int = 450,         // 100..15000 ms (synced with oppMs)
     val multiPv: Int = 3,              // 1..5 candidate lines
-    val searchTimeMs: Int = 0,         // 0 = use depth, else 100..10000 ms per move
+    val searchTimeMs: Int = 0,         // 0 = use depth, else 100..15000 ms per move
     val level: Int = 0,                // 0 Beginner, 1 Intermediate, 2 Advanced
     val liveCoaching: Boolean = true,
     val showArrows: Boolean = true,
@@ -52,13 +52,13 @@ data class CoachSettings(
         depth = depth.coerceIn(8, 22),
         threads = threads.coerceIn(1, 4),
         hashMb = normalizeHashMb(hashMb),
-        oppMs = oppMs.coerceIn(100, 5000),
+        oppMs = oppMs.coerceIn(100, 15000),
         oppElo = oppElo.coerceIn(800, 3190),
         whiteElo = whiteElo.coerceIn(800, 3190),
         blackElo = blackElo.coerceIn(800, 3190),
-        cvcDelayMs = normalizeDelayMs(cvcDelayMs),
+        cvcDelayMs = oppMs.coerceIn(100, 15000),
         multiPv = multiPv.coerceIn(1, 5),
-        searchTimeMs = if (searchTimeMs <= 0) 0 else searchTimeMs.coerceIn(100, 10000),
+        searchTimeMs = if (searchTimeMs <= 0) 0 else searchTimeMs.coerceIn(100, 15000),
         level = level.coerceIn(0, 2),
         pieceSet = com.chesscoach.app.ui.components.PieceSet.fromId(pieceSet).id,
         themePreset = com.chesscoach.app.ui.theme.ThemePreset.fromId(themePreset).id,
@@ -102,19 +102,18 @@ data class CoachSettings(
 
     companion object {
         val allowedHashSizes = listOf(16, 32, 64, 128, 256)
-        val allowedCvcDelays = listOf(0, 400, 1200, 2500, 5000)
+        val allowedCvcDelays = listOf(150, 450, 1000, 2000, 5000, 10000, 15000)
 
         private fun normalizeHashMb(value: Int): Int =
             allowedHashSizes.minByOrNull { kotlin.math.abs(it - value) } ?: 32
 
-        private fun normalizeDelayMs(value: Int): Int =
-            value.coerceIn(0, 10000)
-
-        fun fromJson(o: JSONObject): CoachSettings = CoachSettings(
+        fun fromJson(o: JSONObject): CoachSettings {
+            val loadedOppMs = o.optInt("oppMs", o.optInt("cvcDelayMs", 450)).coerceIn(100, 15000)
+            return CoachSettings(
             depth = o.optInt("depth", 12),
             threads = o.optInt("threads", 1),
             hashMb = o.optInt("hashMb", 32),
-            oppMs = o.optInt("oppMs", 450),
+            oppMs = loadedOppMs,
             oppElo = o.optInt("oppElo", 1400),
             limitStrength = o.optBoolean("limitStrength", true),
             whiteElo = o.optInt("whiteElo", o.optInt("oppElo", 1400)),
@@ -122,7 +121,7 @@ data class CoachSettings(
             whiteLimitStrength = o.optBoolean("whiteLimitStrength", o.optBoolean("limitStrength", true)),
             blackLimitStrength = o.optBoolean("blackLimitStrength", o.optBoolean("limitStrength", true)),
             cvcAutoPlay = o.optBoolean("cvcAutoPlay", true),
-            cvcDelayMs = o.optInt("cvcDelayMs", 1200),
+            cvcDelayMs = loadedOppMs,
             multiPv = o.optInt("multiPv", 3),
             searchTimeMs = o.optInt("searchTimeMs", 0),
             level = o.optInt("level", 0),
@@ -142,7 +141,8 @@ data class CoachSettings(
             accentId = o.optString("accentId", "emerald"),
             boardPaletteId = o.optString("boardPaletteId", "forest"),
             dismissedSuggestedLevel = o.optInt("dismissedSuggestedLevel", -1),
-        ).normalized()
+            ).normalized()
+        }
     }
 }
 
@@ -193,7 +193,7 @@ class SettingsStore(private val context: Context) {
         whiteLimitStrength = p[Keys.WHITE_LIMIT_STRENGTH] ?: (p[Keys.LIMIT_STRENGTH] ?: true),
         blackLimitStrength = p[Keys.BLACK_LIMIT_STRENGTH] ?: (p[Keys.LIMIT_STRENGTH] ?: true),
         cvcAutoPlay = p[Keys.CVC_AUTO_PLAY] ?: true,
-        cvcDelayMs = p[Keys.CVC_DELAY_MS] ?: 1200,
+        cvcDelayMs = p[Keys.OPP_MS] ?: (p[Keys.CVC_DELAY_MS] ?: 450),
         multiPv = p[Keys.MULTI_PV] ?: 3,
         searchTimeMs = p[Keys.SEARCH_TIME_MS] ?: 0,
         level = p[Keys.LEVEL] ?: 0,
@@ -221,7 +221,14 @@ class SettingsStore(private val context: Context) {
 
     suspend fun update(transform: (CoachSettings) -> CoachSettings) {
         context.dataStore.edit { p ->
-            val next = transform(readFrom(p)).normalized()
+            val prev = readFrom(p)
+            val raw = transform(prev)
+            val syncedMs = when {
+                raw.cvcDelayMs != prev.cvcDelayMs -> raw.cvcDelayMs
+                raw.oppMs != prev.oppMs -> raw.oppMs
+                else -> raw.oppMs
+            }.coerceIn(100, 15000)
+            val next = raw.copy(oppMs = syncedMs, cvcDelayMs = syncedMs).normalized()
             p[Keys.DEPTH] = next.depth
             p[Keys.THREADS] = next.threads
             p[Keys.HASH_MB] = next.hashMb

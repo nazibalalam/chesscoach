@@ -667,9 +667,19 @@ inline Review reviewMove(const Position &P, const Move &m, const Analysis &befor
 		cls = CLS_MISS;
 	}
 	// Priority 7: Tricky (loss in [3, 12], no new forced mate, >= 2 opp replies, 2nd reply >= 25 worse, best reply not obvious)
-	if (cls.empty() && trickyFn && !r.isBest && d >= 3.0 && d <= 12.0 && !r.newForcedMate && A.legal().size() >= 2) {
-		if (trickyFn(P, m, A, trickyDepth, &trickyRefutation, &trickyGap)) {
-			cls = CLS_TRICKY;
+	// When the regular analysis was constrained (shallower depth or time limit below trickyDepth),
+	// widen the pre-screen so trickyFn can still verify borderline moves at full unconstrained depth.
+	{
+		int beforeD = before.lines.empty() ? 0 : before.lines[0].depth;
+		int afterD = after.lines.empty() ? 0 : after.lines[0].depth;
+		bool constrained = (beforeD > 0 && beforeD < trickyDepth) || (afterD > 0 && afterD < trickyDepth);
+		bool candidate = constrained
+		                     ? (!r.isBest && d >= 0.5 && d <= 20.0)
+		                     : (!r.isBest && d >= 3.0 && d <= 12.0 && !r.newForcedMate);
+		if (cls.empty() && trickyFn && candidate && A.legal().size() >= 2) {
+			if (trickyFn(P, m, A, trickyDepth, &trickyRefutation, &trickyGap)) {
+				cls = CLS_TRICKY;
+			}
 		}
 	}
 	// Priority 8: Blunder (loss > 20 or new forced mate)

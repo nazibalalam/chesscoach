@@ -70,7 +70,7 @@ fun NewGameModal(
     initialBlackElo: Int = 1400,
     initialWhiteLimitStrength: Boolean = true,
     initialBlackLimitStrength: Boolean = true,
-    initialDelayMs: Int = 1200,
+    initialDelayMs: Int = 450,
     onDelayChange: (Int) -> Unit = {},
     onSetSafetyNet: (Boolean) -> Unit,
     onDismiss: () -> Unit,
@@ -97,7 +97,7 @@ fun NewGameModal(
     var blackElo by remember { mutableIntStateOf(initialBlackElo.coerceIn(800, 3190)) }
     var whiteLimitStrength by remember { mutableStateOf(initialWhiteLimitStrength) }
     var blackLimitStrength by remember { mutableStateOf(initialBlackLimitStrength) }
-    var delayMs by remember { mutableIntStateOf(initialDelayMs.coerceIn(0, 10000)) }
+    var delayMs by remember { mutableIntStateOf(initialDelayMs.coerceIn(100, 15000)) }
 
     val activePreset = MatchPreset.entries.firstOrNull {
         it.wEng == whiteIsEngine && it.bEng == blackIsEngine

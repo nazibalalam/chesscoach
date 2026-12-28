@@ -624,7 +624,7 @@ fun PlayReviewScreen(
                             )
                             Spacer(Modifier.weight(1f))
                             StudioButton(
-                                label = "Delay: $speedLabel",
+                                label = "Time: $speedLabel",
                                 compact = true,
                                 modifier = Modifier.testTag("cvc_speed_button"),
                                 onClick = { showDelayDialog = true },

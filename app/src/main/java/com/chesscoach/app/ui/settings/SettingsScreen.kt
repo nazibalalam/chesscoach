@@ -10,6 +10,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -40,6 +41,8 @@ import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.School
 import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
@@ -72,6 +75,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
+import com.chesscoach.app.data.CoachSettings
+import com.chesscoach.app.ui.play.formatDelayLabel
 import com.chesscoach.app.ui.components.ArrowPreferences
 import com.chesscoach.app.ui.components.BoardSoundPlayer
 import com.chesscoach.app.ui.components.LocalMotionPreferences
@@ -159,6 +165,7 @@ fun SettingsScreen(
     }
 
     var eloDraft by remember(st.oppElo) { mutableFloatStateOf(st.oppElo.toFloat()) }
+    var oppMsDraft by remember(st.oppMs) { mutableFloatStateOf(st.oppMs.toFloat()) }
     var depthDraft by remember(st.depth) { mutableFloatStateOf(st.depth.toFloat()) }
     var engineExpanded by remember { mutableStateOf(false) }
     var arrowsExpanded by remember { mutableStateOf(false) }
@@ -228,8 +235,9 @@ fun SettingsScreen(
 
                 // 2. Stockfish Engine (collapsed by default)
                 item(key = "stockfish_engine") {
-                    val roundedElo = ((eloDraft / 50f).toInt() * 50).coerceIn(800, 3190)
-                    val roundedDepth = depthDraft.toInt().coerceIn(8, 22)
+                    val roundedElo = ((eloDraft / 50f).roundToInt() * 50).coerceIn(800, 3190)
+                    val roundedOppMs = ((oppMsDraft / 100f).roundToInt() * 100).coerceIn(100, 15000)
+                    val roundedDepth = depthDraft.roundToInt().coerceIn(8, 22)
                     val searchSummary = if (st.searchTimeMs > 0) {
                         if (st.searchTimeMs >= 1000 && st.searchTimeMs % 1000 == 0) "${st.searchTimeMs / 1000}s"
                         else "${st.searchTimeMs}ms"
@@ -308,7 +316,7 @@ fun SettingsScreen(
                             enabled = st.limitStrength,
                             onValueChange = { eloDraft = it },
                             onValueChangeFinished = {
-                                val next = ((eloDraft / 50f).toInt() * 50).coerceIn(800, 3190)
+                                val next = ((eloDraft / 50f).roundToInt() * 50).coerceIn(800, 3190)
                                 actions.onUpdateSettings { s -> s.copy(oppElo = next) }
                             },
                             valueRange = 800f..3190f,
@@ -327,13 +335,66 @@ fun SettingsScreen(
                             Text("3190", style = MaterialTheme.typography.labelSmall, color = c.textMuted)
                         }
                         Spacer(Modifier.height(StudioMetrics.SpaceXs))
-                        Text("Opponent move time", style = MaterialTheme.typography.bodySmall, color = c.textSecondary)
-                        StudioSegmentedControl(
-                            items = listOf(150 to "0.15s", 450 to "0.45s", 1000 to "1s", 2000 to "2s", 3000 to "3s"),
-                            selected = listOf(150, 450, 1000, 2000, 3000).minByOrNull { kotlin.math.abs(it - st.oppMs) } ?: 450,
-                            onSelect = { ms -> actions.onUpdateSettings { s -> s.copy(oppMs = ms) } },
-                            modifier = Modifier.testTag("settings_opp_time"),
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("Opponent move time (up to 15s)", style = MaterialTheme.typography.bodySmall, color = c.textSecondary)
+                            StudioBadge(text = formatDelayLabel(roundedOppMs), highlighted = true)
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .testTag("settings_opp_time"),
+                            horizontalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceXs),
+                        ) {
+                            CoachSettings.allowedCvcDelays.forEach { preset ->
+                                val selected = roundedOppMs == preset
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = {
+                                        oppMsDraft = preset.toFloat()
+                                        actions.onUpdateSettings { s -> s.copy(oppMs = preset, cvcDelayMs = preset) }
+                                    },
+                                    label = { Text(formatDelayLabel(preset), style = MaterialTheme.typography.labelMedium) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        containerColor = c.inset,
+                                        labelColor = c.textSecondary,
+                                        selectedContainerColor = c.accentSoft,
+                                        selectedLabelColor = c.accent,
+                                    ),
+                                    border = FilterChipDefaults.filterChipBorder(
+                                        enabled = true,
+                                        selected = selected,
+                                        borderColor = c.border,
+                                        selectedBorderColor = c.accent,
+                                    ),
+                                )
+                            }
+                        }
+                        Slider(
+                            value = oppMsDraft.coerceIn(100f, 15000f),
+                            onValueChange = { oppMsDraft = it },
+                            onValueChangeFinished = {
+                                val next = ((oppMsDraft / 100f).roundToInt() * 100).coerceIn(100, 15000)
+                                oppMsDraft = next.toFloat()
+                                actions.onUpdateSettings { s -> s.copy(oppMs = next, cvcDelayMs = next) }
+                            },
+                            valueRange = 100f..15000f,
+                            colors = SliderDefaults.colors(
+                                thumbColor = c.accent,
+                                activeTrackColor = c.accent,
+                                inactiveTrackColor = c.surfaceHigh,
+                            ),
+                            modifier = Modifier.testTag("settings_opp_time_slider"),
                         )
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("0.1s", style = MaterialTheme.typography.labelSmall, color = c.textMuted)
+                            Text("7.5s", style = MaterialTheme.typography.labelSmall, color = c.textMuted)
+                            Text("15s", style = MaterialTheme.typography.labelSmall, color = c.textMuted)
+                        }
 
                         Spacer(Modifier.height(StudioMetrics.SpaceSm))
                         StudioDivider()
@@ -404,7 +465,8 @@ fun SettingsScreen(
                             value = depthDraft,
                             onValueChange = { depthDraft = it },
                             onValueChangeFinished = {
-                                val next = depthDraft.toInt().coerceIn(8, 22)
+                                val next = depthDraft.roundToInt().coerceIn(8, 22)
+                                depthDraft = next.toFloat()
                                 actions.onUpdateSettings { s -> s.copy(depth = next) }
                             },
                             valueRange = 8f..22f,

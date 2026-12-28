@@ -62,15 +62,14 @@ internal enum class MatchPreset(val label: String, val wEng: Boolean, val bEng: 
 }
 
 internal fun formatDelayLabel(ms: Int): String {
-    val clamped = ms.coerceIn(0, 10000)
-    if (clamped == 0) return "0s"
+    val clamped = ms.coerceIn(100, 15000)
     if (clamped % 1000 == 0) return "${clamped / 1000}s"
     if (clamped % 100 == 0) return String.format(Locale.US, "%.1fs", clamped / 1000.0)
     return String.format(Locale.US, "%.2fs", clamped / 1000.0)
 }
 
 internal fun formatDelayInput(ms: Int): String {
-    val clamped = ms.coerceIn(0, 10000)
+    val clamped = ms.coerceIn(100, 15000)
     return when {
         clamped % 1000 == 0 -> "${clamped / 1000}"
         clamped % 100 == 0 -> String.format(Locale.US, "%.1f", clamped / 1000.0)
@@ -96,7 +95,7 @@ internal fun CvcDelayControls(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                "Move delay (CvC)",
+                "Computer move time",
                 style = MaterialTheme.typography.titleSmall,
                 color = c.textPrimary,
             )
@@ -124,7 +123,7 @@ internal fun CvcDelayControls(
                     },
                     label = {
                         Text(
-                            if (preset == 0) "Instant" else formatDelayLabel(preset),
+                            formatDelayLabel(preset),
                             style = MaterialTheme.typography.labelMedium,
                         )
                     },
@@ -145,29 +144,29 @@ internal fun CvcDelayControls(
             }
         }
 
-        // Fine-grained slider (0s .. 10s in 100ms steps)
+        // Fine-grained slider (0.1s .. 15s in 100ms steps)
         Column {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text("0s", style = MaterialTheme.typography.labelSmall, color = c.textMuted)
+                Text("0.1s", style = MaterialTheme.typography.labelSmall, color = c.textMuted)
                 Text(
                     formatDelayLabel(delayMs),
                     style = MaterialTheme.typography.labelMedium.copy(fontFamily = MonoFontFamily),
                     color = c.accent,
                 )
-                Text("10s", style = MaterialTheme.typography.labelSmall, color = c.textMuted)
+                Text("15s", style = MaterialTheme.typography.labelSmall, color = c.textMuted)
             }
             Slider(
-                value = delayMs.toFloat(),
+                value = delayMs.coerceIn(100, 15000).toFloat(),
                 onValueChange = { raw ->
-                    val stepped = ((raw / 100f).roundToInt() * 100).coerceIn(0, 10000)
+                    val stepped = ((raw / 100f).roundToInt() * 100).coerceIn(100, 15000)
                     textError = null
                     textDraft = formatDelayInput(stepped)
                     onDelayChange(stepped)
                 },
-                valueRange = 0f..10000f,
+                valueRange = 100f..15000f,
                 modifier = Modifier.testTag("${testTagPrefix}_slider"),
                 colors = SliderDefaults.colors(
                     thumbColor = c.accent,
@@ -184,18 +183,18 @@ internal fun CvcDelayControls(
                 textDraft = raw
                 val trimmed = raw.trim()
                 if (trimmed.isEmpty()) {
-                    textError = "Enter 0.0 to 10.0"
+                    textError = "Enter 0.1 to 15.0"
                 } else {
                     val parsed = trimmed.toDoubleOrNull()
-                    if (parsed == null || parsed < 0.0 || parsed > 10.0) {
-                        textError = "Enter a value between 0 and 10 seconds"
+                    if (parsed == null || parsed < 0.1 || parsed > 15.0) {
+                        textError = "Enter a value between 0.1 and 15 seconds"
                     } else {
                         textError = null
-                        onDelayChange((parsed * 1000.0).roundToInt().coerceIn(0, 10000))
+                        onDelayChange((parsed * 1000.0).roundToInt().coerceIn(100, 15000))
                     }
                 }
             },
-            label = { Text("Custom seconds (0–10)") },
+            label = { Text("Custom seconds (0.1–15)") },
             suffix = { Text("s", color = c.textMuted) },
             isError = textError != null,
             supportingText = textError?.let { msg -> { Text(msg, color = c.danger) } },
@@ -227,7 +226,7 @@ fun CvcDelayDialog(
 ) {
     val spec = LocalThemeSpec.current
     val c = spec.colors
-    var draftDelayMs by remember(initialDelayMs) { mutableIntStateOf(initialDelayMs.coerceIn(0, 10000)) }
+    var draftDelayMs by remember(initialDelayMs) { mutableIntStateOf(initialDelayMs.coerceIn(100, 15000)) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -246,7 +245,7 @@ fun CvcDelayDialog(
                 verticalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceSm),
             ) {
                 Text(
-                    "Set the pause between automatic moves in Computer vs Computer games.",
+                    "Thinking time given to each computer per move (up to 15s). Syncs with Opponent move time in Settings.",
                     style = MaterialTheme.typography.bodySmall,
                     color = c.textSecondary,
                 )
@@ -307,7 +306,7 @@ fun MatchModeModal(
     var whiteLimitStrength by remember { mutableStateOf(initialWhiteLimitStrength) }
     var blackLimitStrength by remember { mutableStateOf(initialBlackLimitStrength) }
     var safetyNet by remember { mutableStateOf(safetyNetEnabled) }
-    var delayMs by remember { mutableIntStateOf(initialDelayMs.coerceIn(0, 10000)) }
+    var delayMs by remember { mutableIntStateOf(initialDelayMs.coerceIn(100, 15000)) }
 
     val activePreset = MatchPreset.entries.firstOrNull {
         it.wEng == whiteIsEngine && it.bEng == blackIsEngine

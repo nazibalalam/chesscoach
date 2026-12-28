@@ -270,7 +270,7 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
     private val _autoPlayEngines = MutableStateFlow(true)
     val autoPlayEngines: StateFlow<Boolean> = _autoPlayEngines.asStateFlow()
 
-    private val _engineDelayMs = MutableStateFlow(1200)
+    private val _engineDelayMs = MutableStateFlow(450)
     val engineDelayMs: StateFlow<Int> = _engineDelayMs.asStateFlow()
 
     private val _customMoveForEngine = MutableStateFlow(false)
@@ -306,7 +306,7 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
             val saved = settingsStore.settingsFlow.first().normalized()
             _settings.value = saved
             _autoPlayEngines.value = saved.cvcAutoPlay
-            _engineDelayMs.value = saved.cvcDelayMs
+            _engineDelayMs.value = saved.oppMs
             withContext(stateDispatcher) {
                 copyOpeningAssetsIfNeeded(app)
                 NativeBridge.nativeInit(app.filesDir.absolutePath)
@@ -548,6 +548,7 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
             settingsStore.update(transform)
             val next = settingsStore.current()
             _settings.value = next
+            _engineDelayMs.value = next.oppMs
             withContext(stateDispatcher) {
                 NativeBridge.nativeSetSettings(
                     next.depth, next.oppElo,
@@ -726,9 +727,9 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun setEngineDelayMs(delayMs: Int) {
-        val clamped = delayMs.coerceIn(0, 10000)
+        val clamped = delayMs.coerceIn(100, 15000)
         _engineDelayMs.value = clamped
-        updateSettings { it.copy(cvcDelayMs = clamped) }
+        updateSettings { it.copy(oppMs = clamped, cvcDelayMs = clamped) }
     }
 
     fun cycleEngineDelayMs() {
@@ -1150,10 +1151,7 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
                 reviewPlyOnce(sid, ply, force = true)
             }
             if (shouldAutoPlayEngineTurn(finalSnap)) {
-                maybeRequestOpponentMove(
-                    manual = false,
-                    delayBeforeMoveMs = if (finalSnap.isCvC) _engineDelayMs.value.toLong() else 0L,
-                )
+                maybeRequestOpponentMove(manual = false, delayBeforeMoveMs = 0L)
             }
         }
     }
@@ -1266,10 +1264,7 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
                             reviewPlyOnce(sid, updated.totalPlies - 1, force = true)
                         }
                         if (shouldAutoPlayEngineTurn(updated)) {
-                            maybeRequestOpponentMove(
-                                manual = false,
-                                delayBeforeMoveMs = if (updated.isCvC) _engineDelayMs.value.toLong() else 0L,
-                            )
+                            maybeRequestOpponentMove(manual = false, delayBeforeMoveMs = 0L)
                         }
                     }
                 }
@@ -1916,6 +1911,7 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
                     NativeBridge.nativeReloadProgress()
                     val nextSettings = settingsStore.current()
                     _settings.value = nextSettings
+                    _engineDelayMs.value = nextSettings.oppMs
                     NativeBridge.nativeSetSettings(
                         nextSettings.depth, nextSettings.oppElo,
                         nextSettings.liveCoaching, nextSettings.showArrows, nextSettings.explainTerms,
