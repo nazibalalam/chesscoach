@@ -32,10 +32,15 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -58,11 +63,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.chesscoach.app.ui.components.looksLikeFen
 import com.chesscoach.app.ui.components.StackedChoiceRow
+import com.chesscoach.app.ui.studio.StudioDivider
 import com.chesscoach.app.ui.home.HomeScreen
 import com.chesscoach.app.ui.home.HomeUiState
 import com.chesscoach.app.ui.navigation.AppModal
@@ -542,38 +549,82 @@ private fun ChessCoachApp(
     // Single centralized typed modal host
     when (val activeModal = navigator.modal) {
         is AppModal.ChooseSide -> {
+            val isFen = looksLikeFen(activeModal.pgnText)
             AlertDialog(
                 onDismissRequest = { navigator.dismissModal() },
                 containerColor = c.surfaceRaised,
                 shape = RoundedCornerShape(spec.shapes.lg),
                 title = {
                     Text(
-                        "Which side did you play?",
+                        if (isFen) "Open FEN position" else "How should we open this game?",
                         style = MaterialTheme.typography.titleMedium,
                         color = c.textPrimary,
                     )
                 },
                 text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceSm)) {
+                    Column(
+                        modifier = Modifier.verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceSm),
+                    ) {
                         Text(
-                            "Only games where you choose your side count toward recurring weaknesses and progress.",
+                            if (isFen) "Analyse the position or continue playing from it."
+                            else "Review and analyse, or continue playing from the end position.",
                             style = MaterialTheme.typography.bodySmall,
                             color = c.textSecondary,
                         )
-                        StackedChoiceRow("I played White", "Track mistakes as White", highlighted = true) {
-                            navigator.dismissModal()
-                            openRoute(AppRoute.PlayReview)
-                            vm.loadPgn(activeModal.pgnText, 0)
+                        Text(
+                            if (isFen) "Analyse" else "Review & analyse",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = c.textMuted,
+                        )
+                        if (isFen) {
+                            StackedChoiceRow("Analyse position", "Open in free analysis board", highlighted = true) {
+                                navigator.dismissModal()
+                                openRoute(AppRoute.PlayReview)
+                                vm.loadFen(activeModal.pgnText)
+                            }
+                        } else {
+                            StackedChoiceRow("I played White", "Track mistakes as White", highlighted = true) {
+                                navigator.dismissModal()
+                                openRoute(AppRoute.PlayReview)
+                                vm.loadPgn(activeModal.pgnText, 0)
+                            }
+                            StackedChoiceRow("I played Black", "Track mistakes as Black") {
+                                navigator.dismissModal()
+                                openRoute(AppRoute.PlayReview)
+                                vm.loadPgn(activeModal.pgnText, 1)
+                            }
+                            StackedChoiceRow("Neither (just analyse)", "Neutral review without affecting stats") {
+                                navigator.dismissModal()
+                                openRoute(AppRoute.PlayReview)
+                                vm.loadPgn(activeModal.pgnText, -1)
+                            }
                         }
-                        StackedChoiceRow("I played Black", "Track mistakes as Black") {
+                        StudioDivider()
+                        Text(
+                            if (isFen) "Continue playing as" else "Continue playing from end",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = c.textMuted,
+                        )
+                        StackedChoiceRow("PvP (both human)", "Play both sides on this device") {
                             navigator.dismissModal()
                             openRoute(AppRoute.PlayReview)
-                            vm.loadPgn(activeModal.pgnText, 1)
+                            vm.loadPgnAndContinue(activeModal.pgnText, whiteIsEngine = false, blackIsEngine = false)
                         }
-                        StackedChoiceRow("Neither (just analyse)", "Neutral review without affecting stats") {
+                        StackedChoiceRow("PvC (White vs CPU)", "You play White against Stockfish") {
                             navigator.dismissModal()
                             openRoute(AppRoute.PlayReview)
-                            vm.loadPgn(activeModal.pgnText, -1)
+                            vm.loadPgnAndContinue(activeModal.pgnText, whiteIsEngine = false, blackIsEngine = true)
+                        }
+                        StackedChoiceRow("CvP (Black vs CPU)", "You play Black against Stockfish") {
+                            navigator.dismissModal()
+                            openRoute(AppRoute.PlayReview)
+                            vm.loadPgnAndContinue(activeModal.pgnText, whiteIsEngine = true, blackIsEngine = false)
+                        }
+                        StackedChoiceRow("CvC (CPU vs CPU)", "Watch Stockfish play both sides") {
+                            navigator.dismissModal()
+                            openRoute(AppRoute.PlayReview)
+                            vm.loadPgnAndContinue(activeModal.pgnText, whiteIsEngine = true, blackIsEngine = true)
                         }
                     }
                 },
@@ -650,13 +701,7 @@ private fun ChessCoachApp(
                             vm.showToast("Paste a PGN or FEN first")
                             return@TextButton
                         }
-                        if (looksLikeFen(text)) {
-                            navigator.dismissModal()
-                            openRoute(AppRoute.PlayReview)
-                            vm.loadFen(text)
-                        } else {
-                            navigator.showModal(AppModal.ChooseSide(text))
-                        }
+                        navigator.showModal(AppModal.ChooseSide(text))
                     }) {
                         Text("Import", color = c.accent, fontWeight = FontWeight.SemiBold)
                     }
@@ -670,6 +715,7 @@ private fun ChessCoachApp(
         }
 
         AppModal.SetFen -> {
+            var fenMode by remember { mutableStateOf("analyse") }
             AlertDialog(
                 onDismissRequest = { navigator.dismissModal() },
                 containerColor = c.surfaceRaised,
@@ -682,33 +728,87 @@ private fun ChessCoachApp(
                     )
                 },
                 text = {
-                    OutlinedTextField(
-                        value = fenInput,
-                        onValueChange = { fenInput = it },
-                        placeholder = { Text("Paste FEN string", color = c.textMuted) },
-                        singleLine = true,
-                        shape = RoundedCornerShape(spec.shapes.md),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = c.accent,
-                            unfocusedBorderColor = c.border,
-                            focusedTextColor = c.textPrimary,
-                            unfocusedTextColor = c.textPrimary,
-                            focusedContainerColor = c.inset,
-                            unfocusedContainerColor = c.inset,
-                        ),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceSm)) {
+                        OutlinedTextField(
+                            value = fenInput,
+                            onValueChange = { fenInput = it },
+                            placeholder = { Text("Paste FEN string", color = c.textMuted) },
+                            singleLine = true,
+                            shape = RoundedCornerShape(spec.shapes.md),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = c.accent,
+                                unfocusedBorderColor = c.border,
+                                focusedTextColor = c.textPrimary,
+                                unfocusedTextColor = c.textPrimary,
+                                focusedContainerColor = c.inset,
+                                unfocusedContainerColor = c.inset,
+                            ),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Text(
+                            "Open as",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = c.textMuted,
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceXs),
+                        ) {
+                            listOf(
+                                "analyse" to "Analyse",
+                                "pvp" to "PvP",
+                                "pvc" to "PvC",
+                                "cvp" to "CvP",
+                                "cvc" to "CvC",
+                            ).forEach { (id, label) ->
+                                val selected = fenMode == id
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = { fenMode = id },
+                                    label = { Text(label, style = MaterialTheme.typography.labelMedium) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        containerColor = c.inset,
+                                        labelColor = c.textSecondary,
+                                        selectedContainerColor = c.accentSoft,
+                                        selectedLabelColor = c.accent,
+                                    ),
+                                    border = FilterChipDefaults.filterChipBorder(
+                                        enabled = true,
+                                        selected = selected,
+                                        borderColor = c.border,
+                                        selectedBorderColor = c.accent,
+                                    ),
+                                    modifier = Modifier.testTag("fen_mode_chip_$id"),
+                                )
+                            }
+                        }
+                    }
                 },
                 confirmButton = {
-                    TextButton(onClick = {
-                        val f = fenInput.trim().replace("\n", " ")
-                        navigator.dismissModal()
-                        if (f.isNotEmpty()) {
-                            openRoute(AppRoute.PlayReview)
-                            vm.loadFen(f)
-                        }
-                    }) {
-                        Text("Load", color = c.accent, fontWeight = FontWeight.SemiBold)
+                    TextButton(
+                        onClick = {
+                            val f = fenInput.trim().replace("\n", " ")
+                            navigator.dismissModal()
+                            if (f.isNotEmpty()) {
+                                openRoute(AppRoute.PlayReview)
+                                when (fenMode) {
+                                    "pvp" -> vm.loadFenAndContinue(f, whiteIsEngine = false, blackIsEngine = false)
+                                    "pvc" -> vm.loadFenAndContinue(f, whiteIsEngine = false, blackIsEngine = true)
+                                    "cvp" -> vm.loadFenAndContinue(f, whiteIsEngine = true, blackIsEngine = false)
+                                    "cvc" -> vm.loadFenAndContinue(f, whiteIsEngine = true, blackIsEngine = true)
+                                    else -> vm.loadFen(f)
+                                }
+                            }
+                        },
+                        modifier = Modifier.testTag("fen_load_button"),
+                    ) {
+                        Text(
+                            if (fenMode == "analyse") "Load" else "Continue",
+                            color = c.accent,
+                            fontWeight = FontWeight.SemiBold,
+                        )
                     }
                 },
                 dismissButton = {

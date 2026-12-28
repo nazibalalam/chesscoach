@@ -266,12 +266,27 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
     private val _showGamesSheet = MutableStateFlow(false)
     val showGamesSheet: StateFlow<Boolean> = _showGamesSheet.asStateFlow()
 
-    // Computer playback controls (CvC / CvP / PvC)
+    // Computer playback controls (pause/delay apply to CvC only; custom move applies to PvC/CvP/CvC)
     private val _autoPlayEngines = MutableStateFlow(true)
     val autoPlayEngines: StateFlow<Boolean> = _autoPlayEngines.asStateFlow()
 
     private val _engineDelayMs = MutableStateFlow(1200)
     val engineDelayMs: StateFlow<Int> = _engineDelayMs.asStateFlow()
+
+    private val _customMoveForEngine = MutableStateFlow(false)
+    val customMoveForEngine: StateFlow<Boolean> = _customMoveForEngine.asStateFlow()
+
+    private fun shouldAutoPlayEngineTurn(snap: SessionSnapshot): Boolean {
+        if (!snap.isEngineTurn || snap.gameOver || snap.cursor != snap.totalPlies) return false
+        if (_customMoveForEngine.value) return false
+        return if (snap.isCvC) _autoPlayEngines.value else true
+    }
+
+    private fun lastMoverIsEngine(snap: SessionSnapshot): Boolean {
+        if (snap.totalPlies <= 0 || snap.cursor != snap.totalPlies) return false
+        val prevSide = 1 - snap.stm
+        return if (prevSide == 0) snap.whiteIsEngine else snap.blackIsEngine
+    }
 
     private var pendingCvCDelayJob: Job? = null
 
@@ -593,6 +608,7 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
         val singleHuman = whiteIsEngine != blackIsEngine
         pendingCvCDelayJob?.cancel()
         pendingCvCDelayJob = null
+        _customMoveForEngine.value = false
         _safetyNetEnabled.value = singleHuman && safetyNet
         _showNewGameSheet.value = false
         _tab.value = AppTab.PLAY
@@ -642,7 +658,7 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
                 persistCurrentGameLocked()
                 refreshSavedGamesLocked()
                 refreshAllLegalMovesLocked()
-                if (anyEngine && snap.isEngineTurn && _autoPlayEngines.value) {
+                if (anyEngine && shouldAutoPlayEngineTurn(snap)) {
                     maybeRequestOpponentMove(manual = false)
                 }
             }
@@ -658,27 +674,134 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
             pendingCvCDelayJob = null
         } else {
             val snap = _snapshot.value
-            if (snap.isEngineTurn && !snap.gameOver && !_engineThinking.value) {
+            if (snap.isCvC && shouldAutoPlayEngineTurn(snap) && !_engineThinking.value) {
                 maybeRequestOpponentMove(manual = false)
             }
         }
     }
 
+    fun toggleCustomMoveForEngine() {
+        val snap = _snapshot.value
+        if (_customMoveForEngine.value) {
+            _customMoveForEngine.value = false
+            _selectedSq.value = -1
+            _legalFromSelected.value = emptyList()
+            if (shouldAutoPlayEngineTurn(snap)) {
+                maybeRequestOpponentMove(manual = false)
+            }
+            return
+        }
+        if (!snap.hasEngineSide || snap.gameOver || snap.cursor != snap.totalPlies) return
+        val canUndoPrevCpu = !snap.isEngineTurn && lastMoverIsEngine(snap)
+        if (!snap.isEngineTurn && !canUndoPrevCpu) return
+
+        pendingCvCDelayJob?.cancel()
+        pendingCvCDelayJob = null
+        clearOverlays()
+        _opponentError.value = null
+        _engineThinking.value = false
+        _customMoveForEngine.value = true
+        NativeBridge.nativeCancelActiveWork()
+
+        if (canUndoPrevCpu) {
+            viewModelScope.launch(stateDispatcher) {
+                BridgeParser.parseSnapshot(NativeBridge.nativeUndo())?.let { undone ->
+                    applySnapshot(undone)
+                    persistCurrentGameLocked()
+                    refreshSavedGamesLocked()
+                    refreshAllLegalMovesLocked()
+                    val sideName = if (undone.stm == 0) "White" else "Black"
+                    _toast.value = "Custom move: play for $sideName"
+                } ?: run {
+                    _customMoveForEngine.value = false
+                }
+            }
+        } else {
+            viewModelScope.launch(stateDispatcher) {
+                refreshAllLegalMovesLocked()
+                val sideName = if (snap.stm == 0) "White" else "Black"
+                _toast.value = "Custom move: play for $sideName"
+            }
+        }
+    }
+
     fun setEngineDelayMs(delayMs: Int) {
-        val clamped = CoachSettings.allowedCvcDelays.minByOrNull { kotlin.math.abs(it - delayMs) } ?: 1200
+        val clamped = delayMs.coerceIn(0, 10000)
         _engineDelayMs.value = clamped
         updateSettings { it.copy(cvcDelayMs = clamped) }
     }
 
     fun cycleEngineDelayMs() {
         val list = CoachSettings.allowedCvcDelays
-        val idx = list.indexOf(_engineDelayMs.value).coerceAtLeast(0)
-        setEngineDelayMs(list[(idx + 1) % list.size])
+        val next = list.firstOrNull { it > _engineDelayMs.value } ?: list.first()
+        setEngineDelayMs(next)
+    }
+
+    fun updateActiveControllers(
+        whiteIsEngine: Boolean,
+        blackIsEngine: Boolean,
+        whiteElo: Int,
+        blackElo: Int,
+        whiteLimitStrength: Boolean,
+        blackLimitStrength: Boolean,
+        safetyNet: Boolean = _safetyNetEnabled.value,
+    ) {
+        val isCvC = whiteIsEngine && blackIsEngine
+        val singleHuman = whiteIsEngine != blackIsEngine
+        val wElo = whiteElo.coerceIn(800, 3190)
+        val bElo = blackElo.coerceIn(800, 3190)
+
+        pendingCvCDelayJob?.cancel()
+        pendingCvCDelayJob = null
+        _customMoveForEngine.value = false
+        _safetyNetEnabled.value = singleHuman && safetyNet
+        _opponentError.value = null
+        _engineThinking.value = false
+        clearOverlays()
+        updateSettings {
+            it.copy(
+                whiteElo = wElo,
+                blackElo = bElo,
+                whiteLimitStrength = whiteLimitStrength,
+                blackLimitStrength = blackLimitStrength,
+                oppElo = if (singleHuman) (if (whiteIsEngine) wElo else bElo) else it.oppElo,
+                limitStrength = if (singleHuman) (if (whiteIsEngine) whiteLimitStrength else blackLimitStrength) else it.limitStrength,
+            )
+        }
+
+        val modeLabel = when {
+            isCvC -> "CPU vs CPU"
+            whiteIsEngine -> "Black vs CPU"
+            blackIsEngine -> "White vs CPU"
+            else -> "Player vs Player"
+        }
+
+        NativeBridge.nativeCancelActiveWork()
+        viewModelScope.launch(stateDispatcher) {
+            val snap = BridgeParser.parseSnapshot(
+                NativeBridge.nativeConfigureControllers(
+                    whiteIsEngine, blackIsEngine,
+                    wElo, bElo,
+                    whiteLimitStrength, blackLimitStrength,
+                )
+            )
+            if (snap != null) {
+                applySnapshot(snap)
+                persistCurrentGameLocked()
+                refreshSavedGamesLocked()
+                refreshAllLegalMovesLocked()
+                _toast.value = "Mode: $modeLabel"
+                if (shouldAutoPlayEngineTurn(snap)) {
+                    maybeRequestOpponentMove(manual = false)
+                }
+            }
+        }
     }
 
     fun triggerManualEngineMove() {
         pendingCvCDelayJob?.cancel()
         pendingCvCDelayJob = null
+        _customMoveForEngine.value = false
         _opponentError.value = null
         maybeRequestOpponentMove(manual = true)
     }
@@ -686,6 +809,7 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
     fun openSavedGame(id: String) {
         pendingCvCDelayJob?.cancel()
         pendingCvCDelayJob = null
+        _customMoveForEngine.value = false
         _showGamesSheet.value = false
         _tab.value = AppTab.PLAY
         clearOverlays()
@@ -726,7 +850,7 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
             if (snap != null) {
                 applySnapshot(snap)
                 refreshAllLegalMovesLocked()
-                if (snap.isEngineTurn && _autoPlayEngines.value) {
+                if (shouldAutoPlayEngineTurn(snap)) {
                     maybeRequestOpponentMove(manual = false)
                 }
             }
@@ -804,7 +928,7 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
                 persistCurrentGameLocked()
                 refreshSavedGamesLocked()
                 refreshAllLegalMovesLocked()
-                if (!parsed.gameOver && parsed.isEngineTurn && _autoPlayEngines.value) {
+                if (shouldAutoPlayEngineTurn(parsed)) {
                     maybeRequestOpponentMove(manual = false)
                 }
             } else {
@@ -828,9 +952,11 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
     fun canStartDragOnBoard(sq: Int): Boolean {
         val snap = _snapshot.value
         if (snap.previewing || _pendingConfirmMove.value != null || _pendingSafetyWarning.value != null) return false
-        if (snap.isCvC) return false
+        val customOverride = _customMoveForEngine.value && snap.isEngineTurn && !snap.gameOver && snap.cursor == snap.totalPlies
+        if (snap.isCvC && !customOverride) return false
         val pc = snap.board.getOrNull(sq) ?: return false
         if (pc == '.') return false
+        if (customOverride) return isPieceColor(pc, snap.stm)
         return if (snap.hasEngineSide) {
             !snap.gameOver &&
                 snap.cursor == snap.totalPlies &&
@@ -845,8 +971,9 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
     fun isMoveLegalOnBoard(from: Int, to: Int): Boolean {
         val snap = _snapshot.value
         if (snap.previewing || _pendingConfirmMove.value != null || _pendingSafetyWarning.value != null) return false
-        if (snap.isCvC) return false
-        if (snap.hasEngineSide) {
+        val customOverride = _customMoveForEngine.value && snap.isEngineTurn && !snap.gameOver && snap.cursor == snap.totalPlies
+        if (snap.isCvC && !customOverride) return false
+        if (snap.hasEngineSide && !customOverride) {
             if (snap.gameOver || snap.cursor != snap.totalPlies || snap.isEngineTurn || _engineThinking.value) {
                 return false
             }
@@ -915,7 +1042,8 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
         val snap = _snapshot.value
         _selectedSq.value = -1
         _legalFromSelected.value = emptyList()
-        if (snap.whiteIsEngine != snap.blackIsEngine && _settings.value.confirmMove) {
+        val customOverride = _customMoveForEngine.value && snap.isEngineTurn
+        if (!customOverride && snap.whiteIsEngine != snap.blackIsEngine && _settings.value.confirmMove) {
             _pendingConfirmMove.value = PendingConfirmMove(
                 from = from,
                 to = to,
@@ -940,7 +1068,8 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun checkSafetyOrSubmit(prevFen: String, uci: String) {
         val snap = _snapshot.value
-        if (snap.whiteIsEngine != snap.blackIsEngine && _safetyNetEnabled.value) {
+        val customOverride = _customMoveForEngine.value && snap.isEngineTurn
+        if (!customOverride && snap.whiteIsEngine != snap.blackIsEngine && _safetyNetEnabled.value) {
             viewModelScope.launch(stateDispatcher) {
                 val res = JSONObject(NativeBridge.nativeCheckSafetyNet(prevFen, uci))
                 if (res.optBoolean("ok", false) && res.optBoolean("warn", false)) {
@@ -974,7 +1103,9 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
         _threatsHtml.value = null
         _opponentError.value = null
 
-        val raw = NativeBridge.nativeApplyUciMove(uci, true)
+        val isCustomEngineMove = _customMoveForEngine.value && _snapshot.value.isEngineTurn
+        val raw = NativeBridge.nativeApplyUciMove(uci, !isCustomEngineMove)
+        if (isCustomEngineMove) _customMoveForEngine.value = false
         val branch = BridgeParser.parseVariationBranch(raw)
         if (branch != null) {
             // Task 4: Create a new variation copy, leaving original game untouched!
@@ -1018,8 +1149,11 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
             if (ply >= 0 && finalSnap.coachReady) {
                 reviewPlyOnce(sid, ply, force = true)
             }
-            if (finalSnap.isEngineTurn && _autoPlayEngines.value) {
-                maybeRequestOpponentMove(manual = false)
+            if (shouldAutoPlayEngineTurn(finalSnap)) {
+                maybeRequestOpponentMove(
+                    manual = false,
+                    delayBeforeMoveMs = if (finalSnap.isCvC) _engineDelayMs.value.toLong() else 0L,
+                )
             }
         }
     }
@@ -1083,12 +1217,12 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    // Task 5: Stockfish auto-move (PvC / CvP / CvC), speed delay, manual Move now, and Retry
+    // Stockfish auto-move: always auto-plays in PvC/CvP; respects pause/delay in CvC only
     fun maybeRequestOpponentMove(manual: Boolean = false, delayBeforeMoveMs: Long = 0L) {
         val snap = _snapshot.value
         if (!snap.isEngineTurn || snap.gameOver || snap.cursor != snap.totalPlies) return
         if (!snap.oppReady || _engineThinking.value) return
-        if (!manual && !_autoPlayEngines.value) return
+        if (!manual && !shouldAutoPlayEngineTurn(snap)) return
         val sid = snap.sessionId
         pendingCvCDelayJob?.cancel()
         pendingCvCDelayJob = null
@@ -1098,7 +1232,7 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
                 kotlinx.coroutines.delay(delayBeforeMoveMs)
                 pendingCvCDelayJob = null
                 val latest = _snapshot.value
-                if (isCurrentSession(sid) && latest.isEngineTurn && !latest.gameOver && _autoPlayEngines.value && !_engineThinking.value) {
+                if (isCurrentSession(sid) && shouldAutoPlayEngineTurn(latest) && !_engineThinking.value) {
                     launchOpponentMove(sid)
                 }
             }
@@ -1118,7 +1252,7 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
             val o = JSONObject(json)
             if (o.optBoolean("ok", false)) {
                 val updated = BridgeParser.parseSnapshot(json)
-                if (updated != null && isCurrentSession(sid)) {
+                if (updated != null && isCurrentSession(sid) && !_customMoveForEngine.value) {
                     withContext(stateDispatcher) {
                         applySnapshot(updated)
                         persistCurrentGameLocked()
@@ -1131,10 +1265,10 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
                         if (updated.totalPlies > 0 && updated.coachReady) {
                             reviewPlyOnce(sid, updated.totalPlies - 1, force = true)
                         }
-                        if (updated.isEngineTurn && _autoPlayEngines.value) {
+                        if (shouldAutoPlayEngineTurn(updated)) {
                             maybeRequestOpponentMove(
                                 manual = false,
-                                delayBeforeMoveMs = _engineDelayMs.value.toLong(),
+                                delayBeforeMoveMs = if (updated.isCvC) _engineDelayMs.value.toLong() else 0L,
                             )
                         }
                     }
@@ -1440,6 +1574,7 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
     fun undo() {
         pendingCvCDelayJob?.cancel()
         pendingCvCDelayJob = null
+        _customMoveForEngine.value = false
         clearOverlays()
         _opponentError.value = null
         _reviewProgress.value = null
@@ -1454,7 +1589,7 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
                 refreshSavedGamesLocked()
                 refreshAllLegalMovesLocked()
                 if (snap.cursor > 0) reviewPlyOnce(snap.sessionId, snap.cursor - 1)
-                if (snap.isEngineTurn && _autoPlayEngines.value && !snap.gameOver) {
+                if (shouldAutoPlayEngineTurn(snap)) {
                     maybeRequestOpponentMove(manual = false)
                 }
             }
@@ -1464,6 +1599,7 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
     fun goTo(ply: Int) {
         pendingCvCDelayJob?.cancel()
         pendingCvCDelayJob = null
+        _customMoveForEngine.value = false
         clearOverlays()
         viewModelScope.launch(stateDispatcher) {
             BridgeParser.parseSnapshot(NativeBridge.nativeGoTo(ply))?.let {
@@ -1477,6 +1613,7 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
     fun stepBack() {
         pendingCvCDelayJob?.cancel()
         pendingCvCDelayJob = null
+        _customMoveForEngine.value = false
         clearOverlays()
         viewModelScope.launch(stateDispatcher) {
             BridgeParser.parseSnapshot(NativeBridge.nativeStepBack())?.let {
@@ -1490,6 +1627,7 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
     fun stepFwd() {
         pendingCvCDelayJob?.cancel()
         pendingCvCDelayJob = null
+        _customMoveForEngine.value = false
         clearOverlays()
         viewModelScope.launch(stateDispatcher) {
             BridgeParser.parseSnapshot(NativeBridge.nativeStepFwd())?.let {
@@ -1551,6 +1689,7 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         val newId = newUuid()
+        _customMoveForEngine.value = false
         NativeBridge.nativeCancelActiveWork()
         viewModelScope.launch(stateDispatcher) {
             val json = NativeBridge.nativeLoadPgn(newId, "", trimmed, asSide)
@@ -1585,6 +1724,7 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
 
     fun loadFen(fen: String) {
         val newId = newUuid()
+        _customMoveForEngine.value = false
         NativeBridge.nativeCancelActiveWork()
         viewModelScope.launch(stateDispatcher) {
             val json = NativeBridge.nativeLoadFen(newId, "Custom position", fen.trim())
@@ -1603,6 +1743,146 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
                     refreshSavedGamesLocked()
                     refreshAllLegalMovesLocked()
                     if (snap.coachReady) analyzePosition()
+                }
+            } else {
+                _toast.value = o.optString("error", "Invalid FEN")
+            }
+        }
+    }
+
+    fun loadPgnAndContinue(
+        text: String,
+        whiteIsEngine: Boolean,
+        blackIsEngine: Boolean,
+        whiteElo: Int = _settings.value.whiteElo,
+        blackElo: Int = _settings.value.blackElo,
+        whiteLimitStrength: Boolean = _settings.value.whiteLimitStrength,
+        blackLimitStrength: Boolean = _settings.value.blackLimitStrength,
+    ) {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) {
+            _toast.value = "That isn't a PGN"
+            return
+        }
+        if (com.chesscoach.app.ui.components.looksLikeFen(trimmed)) {
+            loadFenAndContinue(
+                trimmed, whiteIsEngine, blackIsEngine,
+                whiteElo, blackElo, whiteLimitStrength, blackLimitStrength,
+            )
+            return
+        }
+        val wElo = whiteElo.coerceIn(800, 3190)
+        val bElo = blackElo.coerceIn(800, 3190)
+        val modeLabel = when {
+            whiteIsEngine && blackIsEngine -> "CvC"
+            whiteIsEngine -> "CvP"
+            blackIsEngine -> "PvC"
+            else -> "PvP"
+        }
+        val newId = newUuid()
+        pendingCvCDelayJob?.cancel()
+        pendingCvCDelayJob = null
+        NativeBridge.nativeCancelActiveWork()
+        viewModelScope.launch(stateDispatcher) {
+            val json = NativeBridge.nativeLoadPgn(newId, "", trimmed, -1)
+            val o = JSONObject(json)
+            if (o.optBoolean("ok", false)) {
+                val loaded = BridgeParser.parseSnapshot(json)
+                if (loaded != null && loaded.totalPlies > 0) {
+                    NativeBridge.nativeGoTo(loaded.totalPlies)
+                }
+                val finalSnap = BridgeParser.parseSnapshot(
+                    NativeBridge.nativeConfigureControllers(
+                        whiteIsEngine, blackIsEngine,
+                        wElo, bElo,
+                        whiteLimitStrength, blackLimitStrength,
+                    )
+                )
+                clearOverlays()
+                _opponentError.value = null
+                _summary.value = null
+                _askHistory.value = emptyList()
+                _playPanelTab.value = PlayPanelTab.COACH
+                _tab.value = AppTab.PLAY
+                _showNewGameSheet.value = false
+                if (finalSnap != null) {
+                    applySnapshot(finalSnap)
+                    persistCurrentGameLocked()
+                    refreshSavedGamesLocked()
+                    refreshAllLegalMovesLocked()
+                    val fullMoves = (finalSnap.totalPlies + 1) / 2
+                    _toast.value = if (finalSnap.gameOver) {
+                        "Loaded $fullMoves moves · game is already finished"
+                    } else {
+                        "Loaded $fullMoves moves · continuing as $modeLabel"
+                    }
+                    if (shouldAutoPlayEngineTurn(finalSnap)) {
+                        maybeRequestOpponentMove(manual = false)
+                    }
+                }
+            } else {
+                _toast.value = o.optString("error", "That isn't a PGN")
+            }
+        }
+    }
+
+    fun loadFenAndContinue(
+        fen: String,
+        whiteIsEngine: Boolean,
+        blackIsEngine: Boolean,
+        whiteElo: Int = _settings.value.whiteElo,
+        blackElo: Int = _settings.value.blackElo,
+        whiteLimitStrength: Boolean = _settings.value.whiteLimitStrength,
+        blackLimitStrength: Boolean = _settings.value.blackLimitStrength,
+    ) {
+        val trimmed = fen.trim()
+        if (trimmed.isEmpty()) {
+            _toast.value = "Invalid FEN"
+            return
+        }
+        val wElo = whiteElo.coerceIn(800, 3190)
+        val bElo = blackElo.coerceIn(800, 3190)
+        val modeLabel = when {
+            whiteIsEngine && blackIsEngine -> "CvC"
+            whiteIsEngine -> "CvP"
+            blackIsEngine -> "PvC"
+            else -> "PvP"
+        }
+        val newId = newUuid()
+        pendingCvCDelayJob?.cancel()
+        pendingCvCDelayJob = null
+        NativeBridge.nativeCancelActiveWork()
+        viewModelScope.launch(stateDispatcher) {
+            val json = NativeBridge.nativeLoadFen(newId, "Custom position", trimmed)
+            val o = JSONObject(json)
+            if (o.optBoolean("ok", false)) {
+                val finalSnap = BridgeParser.parseSnapshot(
+                    NativeBridge.nativeConfigureControllers(
+                        whiteIsEngine, blackIsEngine,
+                        wElo, bElo,
+                        whiteLimitStrength, blackLimitStrength,
+                    )
+                )
+                clearOverlays()
+                _opponentError.value = null
+                _summary.value = null
+                _askHistory.value = emptyList()
+                _playPanelTab.value = PlayPanelTab.COACH
+                _tab.value = AppTab.PLAY
+                _showNewGameSheet.value = false
+                if (finalSnap != null) {
+                    applySnapshot(finalSnap)
+                    persistCurrentGameLocked()
+                    refreshSavedGamesLocked()
+                    refreshAllLegalMovesLocked()
+                    _toast.value = if (finalSnap.gameOver) {
+                        "Position loaded · game is already finished"
+                    } else {
+                        "Position loaded · continuing as $modeLabel"
+                    }
+                    if (shouldAutoPlayEngineTurn(finalSnap)) {
+                        maybeRequestOpponentMove(manual = false)
+                    }
                 }
             } else {
                 _toast.value = o.optString("error", "Invalid FEN")

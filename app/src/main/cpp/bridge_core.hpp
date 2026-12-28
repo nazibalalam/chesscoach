@@ -717,7 +717,17 @@ class BridgeCore {
 		session_->tags["White"] = sideName(whiteIsEngine, wElo, whiteLimitStrength, singleHuman ? "You" : "White");
 		session_->tags["Black"] = sideName(blackIsEngine, bElo, blackLimitStrength, singleHuman ? "You" : "Black");
 		session_->tags["Event"] = isCvC ? "Computer vs Computer" : (singleHuman ? "Practice game vs Stockfish" : "Player vs Player");
+		session_->analyseAs = singleHuman ? (whiteIsEngine ? BLACK : WHITE) : -1;
 		if (isCvC) meta_.excludedFromProgress = true;
+		if (session_->pos.back().status() == Status::Ongoing && !isThreefoldRepetition(*session_)) {
+			if (meta_.resigned) {
+				meta_.resigned = false;
+				session_->gameOver = false;
+			}
+			if (!session_->gameOver) {
+				session_->result = "*";
+			}
+		}
 		{
 			std::lock_guard<std::mutex> clk(oppCfgMu_);
 			lastConfiguredOppElo_ = -1;

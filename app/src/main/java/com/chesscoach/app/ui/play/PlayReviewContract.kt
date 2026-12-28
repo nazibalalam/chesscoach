@@ -54,12 +54,21 @@ data class PlayReviewUiState(
     val safetyNetEnabled: Boolean,
     val autoPlayEngines: Boolean = true,
     val engineDelayMs: Int = 1200,
+    val customMoveForEngine: Boolean = false,
     val defaultWhiteElo: Int = 1400,
     val defaultBlackElo: Int = 1400,
     val defaultWhiteLimitStrength: Boolean = true,
     val defaultBlackLimitStrength: Boolean = true,
 ) {
     val unfinishedPlay: Boolean get() = snapshot.whiteIsEngine != snapshot.blackIsEngine && !snapshot.gameOver
+    val canOfferCustomMove: Boolean
+        get() {
+            if (!snapshot.hasEngineSide || snapshot.gameOver || snapshot.cursor != snapshot.totalPlies) return false
+            if (customMoveForEngine || snapshot.isEngineTurn) return true
+            if (snapshot.totalPlies <= 0) return false
+            val prevSide = 1 - snapshot.stm
+            return if (prevSide == 0) snapshot.whiteIsEngine else snapshot.blackIsEngine
+        }
     val currentMoveReviewed: Boolean
         get() = snapshot.cursor > 0 && snapshot.moves.getOrNull(snapshot.cursor - 1)?.reviewed == true
 }
@@ -82,9 +91,20 @@ interface PlayReviewActions {
         blackLimitStrength: Boolean,
         safetyNet: Boolean,
     )
+    fun onUpdateActiveControllers(
+        whiteIsEngine: Boolean,
+        blackIsEngine: Boolean,
+        whiteElo: Int,
+        blackElo: Int,
+        whiteLimitStrength: Boolean,
+        blackLimitStrength: Boolean,
+        safetyNet: Boolean,
+    )
     fun onToggleAutoPlay()
     fun onCycleEngineSpeed()
+    fun onSetEngineDelayMs(delayMs: Int)
     fun onManualEngineMove()
+    fun onToggleCustomMove()
     fun onSetSafetyNet(enabled: Boolean)
     fun onOpenPgnFile()
     fun onPastePgn()
@@ -134,12 +154,20 @@ interface PlayReviewActions {
     fun onHandleActionLink(action: String, arg: String)
 }
 
+fun modeBadgeLabel(snap: SessionSnapshot): String = when {
+    snap.whiteIsEngine && snap.blackIsEngine -> "CvC"
+    snap.whiteIsEngine -> "CvP"
+    snap.blackIsEngine -> "PvC"
+    else -> "PvP"
+}
+
 /** Concise status string driven by actual session snapshot. */
 fun playStatusLabel(
     snap: SessionSnapshot,
     engineThinking: Boolean,
     opponentError: String?,
     autoPlayEngines: Boolean = true,
+    customMoveForEngine: Boolean = false,
 ): String {
     if (opponentError != null) return opponentError
     if (snap.gameOver) {
@@ -154,6 +182,9 @@ fun playStatusLabel(
         }
     }
     val sideName = if (snap.stm == 0) "White" else "Black"
+    if (customMoveForEngine && snap.isEngineTurn) {
+        return "Custom move · play for $sideName"
+    }
     val eloTag = if (snap.stm == 0) {
         if (snap.whiteLimitStrength) "${snap.whiteElo}" else "Max"
     } else {
@@ -164,7 +195,7 @@ fun playStatusLabel(
     return when {
         snap.hasEngineSide && snap.cursor != snap.totalPlies -> "Move ${snap.cursor}/${snap.totalPlies}"
         snap.inCheck -> "$turn · Check"
-        snap.isEngineTurn && !autoPlayEngines -> "Paused · $sideName (CPU $eloTag)"
+        snap.isCvC && snap.isEngineTurn && !autoPlayEngines -> "Paused · $sideName (CPU $eloTag)"
         snap.isEngineTurn -> "$sideName (CPU $eloTag) turn"
         snap.hasEngineSide && snap.whiteIsEngine != snap.blackIsEngine -> "$sideName (You) to move"
         else -> turn
@@ -239,6 +270,7 @@ fun rememberPlayReviewBinding(
     val safetyNetEnabled by vm.safetyNetEnabled.collectAsState()
     val autoPlayEngines by vm.autoPlayEngines.collectAsState()
     val engineDelayMs by vm.engineDelayMs.collectAsState()
+    val customMoveForEngine by vm.customMoveForEngine.collectAsState()
     val settings by vm.settings.collectAsState()
 
     val gameMistakeCount = remember(drills, snap.gameId) {
@@ -278,6 +310,7 @@ fun rememberPlayReviewBinding(
         safetyNetEnabled = safetyNetEnabled,
         autoPlayEngines = autoPlayEngines,
         engineDelayMs = engineDelayMs,
+        customMoveForEngine = customMoveForEngine,
         defaultWhiteElo = settings.whiteElo,
         defaultBlackElo = settings.blackElo,
         defaultWhiteLimitStrength = settings.whiteLimitStrength,
@@ -308,9 +341,25 @@ fun rememberPlayReviewBinding(
                 whiteLimitStrength, blackLimitStrength,
                 safetyNet,
             )
+            override fun onUpdateActiveControllers(
+                whiteIsEngine: Boolean,
+                blackIsEngine: Boolean,
+                whiteElo: Int,
+                blackElo: Int,
+                whiteLimitStrength: Boolean,
+                blackLimitStrength: Boolean,
+                safetyNet: Boolean,
+            ) = vm.updateActiveControllers(
+                whiteIsEngine, blackIsEngine,
+                whiteElo, blackElo,
+                whiteLimitStrength, blackLimitStrength,
+                safetyNet,
+            )
             override fun onToggleAutoPlay() = vm.toggleAutoPlayEngines()
             override fun onCycleEngineSpeed() = vm.cycleEngineDelayMs()
+            override fun onSetEngineDelayMs(delayMs: Int) = vm.setEngineDelayMs(delayMs)
             override fun onManualEngineMove() = vm.triggerManualEngineMove()
+            override fun onToggleCustomMove() = vm.toggleCustomMoveForEngine()
             override fun onSetSafetyNet(enabled: Boolean) = vm.setSafetyNetEnabled(enabled)
             override fun onOpenPgnFile() = onOpenPgnFile()
             override fun onPastePgn() = onPastePgn()

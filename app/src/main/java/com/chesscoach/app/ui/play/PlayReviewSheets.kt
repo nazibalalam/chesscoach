@@ -60,13 +60,6 @@ import java.text.DateFormat
 import java.util.Date
 import kotlin.math.roundToInt
 
-private enum class MatchPreset(val label: String, val wEng: Boolean, val bEng: Boolean) {
-    PVC("PvC", false, true),
-    CVP("CvP", true, false),
-    PVP("PvP", false, false),
-    CVC("CvC", true, true),
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NewGameModal(
@@ -77,6 +70,8 @@ fun NewGameModal(
     initialBlackElo: Int = 1400,
     initialWhiteLimitStrength: Boolean = true,
     initialBlackLimitStrength: Boolean = true,
+    initialDelayMs: Int = 1200,
+    onDelayChange: (Int) -> Unit = {},
     onSetSafetyNet: (Boolean) -> Unit,
     onDismiss: () -> Unit,
     onStartConfigured: (
@@ -102,6 +97,7 @@ fun NewGameModal(
     var blackElo by remember { mutableIntStateOf(initialBlackElo.coerceIn(800, 3190)) }
     var whiteLimitStrength by remember { mutableStateOf(initialWhiteLimitStrength) }
     var blackLimitStrength by remember { mutableStateOf(initialBlackLimitStrength) }
+    var delayMs by remember { mutableIntStateOf(initialDelayMs.coerceIn(0, 10000)) }
 
     val activePreset = MatchPreset.entries.firstOrNull {
         it.wEng == whiteIsEngine && it.bEng == blackIsEngine
@@ -161,6 +157,19 @@ fun NewGameModal(
                 onLimitToggle = { blackLimitStrength = it },
                 testTagPrefix = "new_game_black",
             )
+
+            if (whiteIsEngine && blackIsEngine) {
+                StudioCard(role = SurfaceRole.Surface, padding = StudioMetrics.SpaceMd) {
+                    CvcDelayControls(
+                        delayMs = delayMs,
+                        onDelayChange = {
+                            delayMs = it
+                            onDelayChange(it)
+                        },
+                        testTagPrefix = "new_game_delay",
+                    )
+                }
+            }
 
             if (singleHuman) {
                 StudioCard(
@@ -257,7 +266,7 @@ fun NewGameModal(
 }
 
 @Composable
-private fun SideControllerCard(
+internal fun SideControllerCard(
     sideLabel: String,
     isEngine: Boolean,
     elo: Int,

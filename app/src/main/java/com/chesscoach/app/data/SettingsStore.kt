@@ -27,7 +27,7 @@ data class CoachSettings(
     val whiteLimitStrength: Boolean = true,
     val blackLimitStrength: Boolean = true,
     val cvcAutoPlay: Boolean = true,   // Auto-advance computer turns when enabled
-    val cvcDelayMs: Int = 1200,        // 400, 1200, or 2500 ms delay between CvC moves
+    val cvcDelayMs: Int = 1200,        // 0..10000 ms custom delay between CvC moves
     val multiPv: Int = 3,              // 1..5 candidate lines
     val searchTimeMs: Int = 0,         // 0 = use depth, else 100..10000 ms per move
     val level: Int = 0,                // 0 Beginner, 1 Intermediate, 2 Advanced
@@ -102,13 +102,13 @@ data class CoachSettings(
 
     companion object {
         val allowedHashSizes = listOf(16, 32, 64, 128, 256)
-        val allowedCvcDelays = listOf(400, 1200, 2500)
+        val allowedCvcDelays = listOf(0, 400, 1200, 2500, 5000)
 
         private fun normalizeHashMb(value: Int): Int =
             allowedHashSizes.minByOrNull { kotlin.math.abs(it - value) } ?: 32
 
         private fun normalizeDelayMs(value: Int): Int =
-            allowedCvcDelays.minByOrNull { kotlin.math.abs(it - value) } ?: 1200
+            value.coerceIn(0, 10000)
 
         fun fromJson(o: JSONObject): CoachSettings = CoachSettings(
             depth = o.optInt("depth", 12),

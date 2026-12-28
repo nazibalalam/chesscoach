@@ -36,7 +36,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -85,6 +87,8 @@ fun PlayReviewScreen(
     val snap = state.snapshot
 
     var showMenu by remember { mutableStateOf(false) }
+    var showModeSheet by remember { mutableStateOf(false) }
+    var showDelayDialog by remember { mutableStateOf(false) }
     var showResignConfirm by remember { mutableStateOf(false) }
     var deleteTarget by remember { mutableStateOf<SavedGameRecord?>(null) }
 
@@ -165,6 +169,12 @@ fun PlayReviewScreen(
                             containerColor = c.surfaceRaised,
                         ) {
                             DropdownMenuItem(
+                                text = { Text("Change mode / players", color = c.textPrimary) },
+                                onClick = { showMenu = false; showModeSheet = true },
+                                modifier = Modifier.testTag("menu_change_mode"),
+                            )
+                            StudioDivider()
+                            DropdownMenuItem(
                                 text = { Text("Save PGN", color = c.textPrimary) },
                                 onClick = { showMenu = false; actions.onSavePgn(false) },
                             )
@@ -239,6 +249,15 @@ fun PlayReviewScreen(
                         }
                         StudioButton(label = "Best moves", compact = true, onClick = actions::onAnalyzePosition)
                         StudioButton(label = "Threats", compact = true, onClick = actions::onShowThreats)
+                    }
+                    if (state.canOfferCustomMove) {
+                        StudioButton(
+                            label = if (state.customMoveForEngine) "Cancel custom" else "Custom move",
+                            variant = if (state.customMoveForEngine) StudioButtonVariant.Primary else StudioButtonVariant.Secondary,
+                            compact = true,
+                            modifier = Modifier.testTag("custom_move_button"),
+                            onClick = actions::onToggleCustomMove,
+                        )
                     }
                     if (state.currentMoveReviewed) {
                         StudioButton(label = "Play from here", compact = true, onClick = actions::onPlayFromHere)
@@ -331,10 +350,31 @@ fun PlayReviewScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceSm),
         ) {
+            Surface(
+                onClick = { showModeSheet = true },
+                shape = RoundedCornerShape(spec.shapes.sm),
+                color = if (snap.hasEngineSide) c.accentSoft else c.inset,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("mode_switch_chip"),
+            ) {
+                Text(
+                    text = modeBadgeLabel(snap),
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = if (snap.hasEngineSide) c.accent else c.textSecondary,
+                    modifier = Modifier.padding(horizontal = StudioMetrics.SpaceSm, vertical = 4.dp),
+                )
+            }
             Text(
-                text = playStatusLabel(snap, state.engineThinking, state.opponentError, state.autoPlayEngines),
+                text = playStatusLabel(
+                    snap,
+                    state.engineThinking,
+                    state.opponentError,
+                    state.autoPlayEngines,
+                    state.customMoveForEngine,
+                ),
                 style = MaterialTheme.typography.labelMedium,
-                color = if (state.opponentError != null) c.danger else c.textSecondary,
+                color = if (state.opponentError != null) c.danger else if (state.customMoveForEngine) c.accent else c.textSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
@@ -346,13 +386,7 @@ fun PlayReviewScreen(
                     compact = true,
                     onClick = actions::onRetryOpponentMove,
                 )
-                snap.isEngineTurn && !state.engineThinking && !snap.gameOver -> StudioButton(
-                    label = "Move now",
-                    variant = StudioButtonVariant.Primary,
-                    compact = true,
-                    modifier = Modifier.testTag("move_now_button"),
-                    onClick = actions::onManualEngineMove,
-                )
+                state.customMoveForEngine && snap.isEngineTurn -> StudioBadge(text = "Custom", highlighted = true)
                 snap.assisted -> StudioBadge(text = "Assisted", accentColor = c.warning)
                 snap.whiteIsEngine != snap.blackIsEngine && !snap.gameOver && state.activeFocus != null -> StudioBadge(
                     text = state.activeFocus.shortPrompt,
@@ -462,6 +496,36 @@ fun PlayReviewScreen(
                         }
                     }
 
+                    if (state.customMoveForEngine && snap.isEngineTurn && !snap.gameOver) {
+                        val sideName = if (snap.stm == 0) "White" else "Black"
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .studioSurface(
+                                    role = SurfaceRole.Raised,
+                                    shape = RectangleShape,
+                                    borderWidth = 0.dp,
+                                    overrideBaseColor = c.accentSoft,
+                                )
+                                .padding(horizontal = StudioMetrics.SpaceMd, vertical = StudioMetrics.SpaceXs),
+                            horizontalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceSm),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                "Custom move — play for $sideName",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = c.accent,
+                                modifier = Modifier.weight(1f),
+                            )
+                            StudioButton(
+                                label = "Let CPU move",
+                                compact = true,
+                                modifier = Modifier.testTag("cancel_custom_move_button"),
+                                onClick = actions::onToggleCustomMove,
+                            )
+                        }
+                    }
+
                     if (snap.previewing) {
                         Row(
                             modifier = Modifier
@@ -535,11 +599,7 @@ fun PlayReviewScreen(
 
                     // Slim CvC playback controls (Play/Pause, Move now, Speed)
                     if (snap.isCvC && !snap.gameOver) {
-                        val speedLabel = when (state.engineDelayMs) {
-                            400 -> "0.4s"
-                            2500 -> "2.5s"
-                            else -> "1.2s"
-                        }
+                        val speedLabel = formatDelayLabel(state.engineDelayMs)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -558,16 +618,16 @@ fun PlayReviewScreen(
                                 label = "Move now",
                                 compact = true,
                                 icon = Icons.Default.SkipNext,
-                                enabled = snap.isEngineTurn && !state.engineThinking,
+                                enabled = snap.isEngineTurn && !state.engineThinking && !state.customMoveForEngine,
                                 modifier = Modifier.testTag("cvc_move_now_button"),
                                 onClick = actions::onManualEngineMove,
                             )
                             Spacer(Modifier.weight(1f))
                             StudioButton(
-                                label = "Speed: $speedLabel",
+                                label = "Delay: $speedLabel",
                                 compact = true,
                                 modifier = Modifier.testTag("cvc_speed_button"),
-                                onClick = actions::onCycleEngineSpeed,
+                                onClick = { showDelayDialog = true },
                             )
                         }
                     }
@@ -624,6 +684,8 @@ fun PlayReviewScreen(
             initialBlackElo = state.defaultBlackElo,
             initialWhiteLimitStrength = state.defaultWhiteLimitStrength,
             initialBlackLimitStrength = state.defaultBlackLimitStrength,
+            initialDelayMs = state.engineDelayMs,
+            onDelayChange = actions::onSetEngineDelayMs,
             onSetSafetyNet = actions::onSetSafetyNet,
             onDismiss = { actions.onOpenNewGameSheet(false) },
             onStartConfigured = actions::onNewGameConfigured,
@@ -639,6 +701,36 @@ fun PlayReviewScreen(
                 actions.onOpenNewGameSheet(false)
                 actions.onOpenFen()
             },
+        )
+    }
+
+    if (showModeSheet) {
+        MatchModeModal(
+            safetyNetEnabled = state.safetyNetEnabled,
+            initialWhiteIsEngine = snap.whiteIsEngine,
+            initialBlackIsEngine = snap.blackIsEngine,
+            initialWhiteElo = if (snap.whiteIsEngine) snap.whiteElo else state.defaultWhiteElo,
+            initialBlackElo = if (snap.blackIsEngine) snap.blackElo else state.defaultBlackElo,
+            initialWhiteLimitStrength = if (snap.whiteIsEngine) snap.whiteLimitStrength else state.defaultWhiteLimitStrength,
+            initialBlackLimitStrength = if (snap.blackIsEngine) snap.blackLimitStrength else state.defaultBlackLimitStrength,
+            initialDelayMs = state.engineDelayMs,
+            onDismiss = { showModeSheet = false },
+            onApply = { wEng, bEng, wElo, bElo, wLim, bLim, safetyNet, delayMs ->
+                showModeSheet = false
+                actions.onSetEngineDelayMs(delayMs)
+                actions.onUpdateActiveControllers(wEng, bEng, wElo, bElo, wLim, bLim, safetyNet)
+            },
+        )
+    }
+
+    if (showDelayDialog) {
+        CvcDelayDialog(
+            initialDelayMs = state.engineDelayMs,
+            onApply = { delayMs ->
+                showDelayDialog = false
+                actions.onSetEngineDelayMs(delayMs)
+            },
+            onDismiss = { showDelayDialog = false },
         )
     }
 
