@@ -110,27 +110,7 @@ struct GameSummary {
 	std::vector<Recommendation> recommendations;
 };
 
-inline std::string clsHexColor(const std::string &c) {
-	if (c == "Brilliant") return "#1bc5de";
-	if (c == "Great") return "#4a90ff";
-	if (c == "Best") return "#43b860";
-	if (c == "Excellent") return "#87cf42";
-	if (c == "Good") return "#4bb8a6";
-	if (c == "Book") return "#d4a862";
-	if (c == "Inaccuracy") return "#f0be28";
-	if (c == "Mistake") return "#f28320";
-	return "#ea4b42";
-}
-
-inline std::string clsBadgeText(const std::string &c) {
-	if (c == "Brilliant") return "!!";
-	if (c == "Great") return "!";
-	if (c == "Best") return "\u2605";
-	if (c == "Excellent") return "\u2713";
-	if (c == "Book") return "\u2261";
-	if (c == "Good") return "";
-	return clsSymbol(c);
-}
+// clsHexColor and clsBadgeText are defined in coach.hpp
 
 // Thread-safe engine holder with automatic restart if Android kills Stockfish.
 class ManagedEngine {
@@ -561,7 +541,7 @@ class Session {
 	}
 
 	// ---- previews
-	void startPreview(const Position &from, const std::vector<Move> &seq) {
+	void startPreview(const Position &from, const std::vector<Move> &seq, int startIdx = 0) {
 		previewing = true;
 		prevPos.assign(1, from);
 		prevMv = seq;
@@ -572,35 +552,49 @@ class Session {
 			p = p.after(m);
 			prevPos.push_back(p);
 		}
-		prevIdx = 0;
+		prevIdx = std::max(0, std::min((int)seq.size(), startIdx));
 	}
 
-	bool startPreviewBest(int ply) {
+	bool startPreviewBest(int ply, int startIdx = 0) {
 		if (ply < 0 || ply >= (int)moves.size() || !has[ply]) return false;
 		std::vector<Move> seq;
 		playPv(pos[ply], reviews[ply].bestPv, 40, &seq);
 		if (seq.empty()) return false;
-		startPreview(pos[ply], seq);
+		startPreview(pos[ply], seq, startIdx);
 		return true;
 	}
 
-	bool startPreviewPlayed(int ply) {
+	bool startPreviewPlayed(int ply, int startIdx = 0) {
 		if (ply < 0 || ply >= (int)moves.size() || !has[ply]) return false;
 		std::vector<Move> seq{reviews[ply].m};
 		std::vector<Move> tail;
 		playPv(pos[ply].after(reviews[ply].m), reviews[ply].afterPv, 40, &tail);
 		for (const auto &m : tail) seq.push_back(m);
-		startPreview(pos[ply], seq);
+		startPreview(pos[ply], seq, startIdx);
 		return true;
 	}
 
-	bool startPreviewAlt(int ply, int altIndex) {
+	bool startPreviewAlt(int ply, int altIndex, int startIdx = 0) {
 		if (ply < 0 || ply >= (int)moves.size() || !has[ply]) return false;
 		if (altIndex < 0 || altIndex >= (int)reviews[ply].alts.size()) return false;
 		std::vector<Move> seq;
 		playPv(pos[ply], reviews[ply].alts[altIndex].pv, 40, &seq);
 		if (seq.empty()) return false;
-		startPreview(pos[ply], seq);
+		startPreview(pos[ply], seq, startIdx);
+		return true;
+	}
+
+	bool startPreviewSequence(const std::string &fen, const std::vector<std::string> &ucis, int startIdx = 0) {
+		Position from;
+		if (!fen.empty()) {
+			if (!from.setFen(fen)) return false;
+		} else {
+			from = currentPosition();
+		}
+		std::vector<Move> seq;
+		playPv(from, ucis, 40, &seq);
+		if (seq.empty()) return false;
+		startPreview(from, seq, startIdx);
 		return true;
 	}
 

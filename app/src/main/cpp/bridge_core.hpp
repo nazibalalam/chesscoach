@@ -36,6 +36,23 @@ inline int kingInCheckSq(const Position &p) {
 	return p.kingSq(p.stm);
 }
 
+inline std::string serializePvSteps(const std::vector<PvStep> &steps) {
+	std::string out = "[";
+	for (size_t i = 0; i < steps.size(); i++) {
+		if (i) out += ",";
+		const auto &st = steps[i];
+		out += J::Obj()
+		           .kv("plyOffset", st.plyOffset)
+		           .kv("moveLabel", st.moveLabel)
+		           .kv("uci", st.uci)
+		           .kv("san", st.san)
+		           .kv("note", st.note)
+		           .done();
+	}
+	out += "]";
+	return out;
+}
+
 inline std::string serializeReview(const Review &r, int ply, bool includeTerms) {
 	std::string termsJson = "[";
 	if (includeTerms && !r.terms.empty()) {
@@ -97,6 +114,8 @@ inline std::string serializeReview(const Review &r, int ply, bool includeTerms) 
 	    .kv("threatsAfter", r.threatsAfter)
 	    .kv("lesson", r.lesson)
 	    .kv("think", r.think)
+	    .kv("evalBefore", r.evalBeforeShort)
+	    .kv("evalAfter", r.evalAfterShort)
 	    .kv("evalBeforePlain", r.evalBeforePlain)
 	    .kv("evalAfterPlain", r.evalAfterPlain)
 	    .kv("openingName", r.openingName)
@@ -105,6 +124,8 @@ inline std::string serializeReview(const Review &r, int ply, bool includeTerms) 
 	    .kv("book", r.book)
 	    .kv("leftBook", r.leftBook)
 	    .kv("theoryMoves", r.theoryMoves)
+	    .kvRaw("bestSteps", serializePvSteps(r.bestSteps))
+	    .kvRaw("afterSteps", serializePvSteps(r.afterSteps))
 	    .kvRaw("terms", termsJson)
 	    .kvRaw("alts", altsJson)
 	    .done();
@@ -824,11 +845,17 @@ class BridgeCore {
 		return snapshotLocked();
 	}
 
-	std::string startPreviewJson(const std::string &kind, int ply, int altIndex) {
+	std::string startPreviewJson(const std::string &kind, int ply, int altIndex, int startIdx = 0) {
 		std::lock_guard<std::mutex> lk(stateMu_);
-		if (kind == "best") session_->startPreviewBest(ply);
-		else if (kind == "played") session_->startPreviewPlayed(ply);
-		else if (kind == "alt") session_->startPreviewAlt(ply, altIndex);
+		if (kind == "best") session_->startPreviewBest(ply, startIdx);
+		else if (kind == "played") session_->startPreviewPlayed(ply, startIdx);
+		else if (kind == "alt") session_->startPreviewAlt(ply, altIndex, startIdx);
+		return snapshotLocked();
+	}
+
+	std::string startPreviewLineJson(const std::string &fen, const std::vector<std::string> &ucis, int startIdx = 0) {
+		std::lock_guard<std::mutex> lk(stateMu_);
+		session_->startPreviewSequence(fen, ucis, startIdx);
 		return snapshotLocked();
 	}
 
@@ -1590,7 +1617,7 @@ class BridgeCore {
 		AskAnswer ans;
 		bool updatedSnap = false;
 		if (q.intent == Intent::WhyMove && hasSel && !q.hasMove) {
-			ans.html = reviewHtml(selCopy, lv);
+			ans = answerWhyReview(selCopy, lv);
 			std::lock_guard<std::mutex> lk(stateMu_);
 			if (!selCopy.isBest && !selCopy.best.null()) {
 				session_->extraArrows.clear();
@@ -1600,9 +1627,16 @@ class BridgeCore {
 			}
 		} else if (!q.needsEngine()) {
 			ans = answerStatic(q, ctx);
-			if (ans.html.empty()) ans.html = unknownHtml();
+			if (ans.html.empty()) {
+				ans.title = "Stockfish Coach";
+				ans.summary = "Ask about the best move, threats, tactics, plans, or any candidate move.";
+				ans.followUps = {"What should I play here?", "What's the threat?", "Best plan here?", "Help"};
+				ans.html = unknownHtml();
+			}
 		} else {
 			if (!coachReadyFlag_.load()) {
+				ans.title = "Engine loading";
+				ans.summary = "Stockfish is not running yet, so live evaluation is temporarily unavailable. Wait for Stockfish to finish loading or tap Retry.";
 				ans.html = "<p>Stockfish is not running yet, so I cannot evaluate this position or answer position-specific questions. Wait for Stockfish to finish loading or tap Retry.</p>";
 			} else {
 				try {
@@ -1664,7 +1698,7 @@ class BridgeCore {
 						if (sessionId > 0 && activeSessionId_.load() != sessionId) {
 							return J::Obj().kv("ok", false).kv("cancelled", true).done();
 						}
-						ans.html = reviewHtml(r, lv);
+						ans = answerWhyReview(r, lv);
 						std::lock_guard<std::mutex> lk(stateMu_);
 						session_->applySingleReview(playedPly, playedMv, r, bw, aw);
 						updatedSnap = true;
@@ -1695,6 +1729,8 @@ class BridgeCore {
 						}
 					}
 				} catch (const std::exception &e) {
+					ans.title = "Engine error";
+					ans.summary = e.what();
 					ans.html = std::string("<p>Stockfish error: ") + e.what() + "</p>";
 				}
 			}
@@ -1704,12 +1740,34 @@ class BridgeCore {
 			std::lock_guard<std::mutex> lk(stateMu_);
 			snapRaw = snapshotLocked();
 		}
+		std::string sectionsJson = "[";
+		for (size_t i = 0; i < ans.sections.size(); i++) {
+			if (i) sectionsJson += ",";
+			sectionsJson += J::Obj().kv("heading", ans.sections[i].heading).kv("items", ans.sections[i].items).done();
+		}
+		sectionsJson += "]";
+
 		auto obj = J::Obj()
 		               .kv("ok", true)
 		               .kv("html", ans.html)
 		               .kv("action", ans.action)
 		               .kv("arg", ans.arg)
-		               .kv("arrows", ans.arrows);
+		               .kv("arrows", ans.arrows)
+		               .kv("title", ans.title)
+		               .kv("badgeColor", ans.badgeColor)
+		               .kv("evalTag", ans.evalTag)
+		               .kv("evalBefore", ans.evalBefore)
+		               .kv("evalAfter", ans.evalAfter)
+		               .kv("evalBeforePlain", ans.evalBeforePlain)
+		               .kv("evalAfterPlain", ans.evalAfterPlain)
+		               .kv("wpBefore", ans.wpBefore)
+		               .kv("wpAfter", ans.wpAfter)
+		               .kv("summary", ans.summary)
+		               .kvRaw("sections", sectionsJson)
+		               .kvRaw("steps", serializePvSteps(ans.steps))
+		               .kv("previewFen", ans.previewFen)
+		               .kv("previewUcis", ans.previewUcis)
+		               .kv("followUps", ans.followUps);
 		if (!snapRaw.empty()) obj.kvRaw("snapshot", snapRaw);
 		return obj.done();
 	}

@@ -8,6 +8,8 @@ data class ArrowDto(val from: Int, val to: Int, val color: String, val kind: Str
 data class TermDto(val title: String, val text: String)
 data class AltLineDto(val index: Int, val san: String, val eval: String, val idea: String, val line: String)
 data class PreviewMoveDto(val index: Int, val label: String)
+data class PvStepDto(val plyOffset: Int, val moveLabel: String, val uci: String, val san: String, val note: String)
+data class AskSectionDto(val heading: String, val items: List<String>)
 
 data class MoveItemDto(
     val ply: Int,
@@ -59,6 +61,8 @@ data class ReviewDto(
     val threatsAfter: List<String>,
     val lesson: String,
     val think: String,
+    val evalBefore: String = "",
+    val evalAfter: String = "",
     val evalBeforePlain: String,
     val evalAfterPlain: String,
     val openingName: String,
@@ -67,6 +71,8 @@ data class ReviewDto(
     val book: Boolean,
     val leftBook: Boolean = false,
     val theoryMoves: List<String> = emptyList(),
+    val bestSteps: List<PvStepDto> = emptyList(),
+    val afterSteps: List<PvStepDto> = emptyList(),
     val terms: List<TermDto>,
     val alts: List<AltLineDto>,
 )
@@ -282,8 +288,49 @@ data class QuizQuestionDto(
     val level: Int,
 )
 
-data class AskAnswerDto(val html: String, val action: String, val arg: String, val arrows: List<String>)
-data class AskChatItem(val isUser: Boolean, val text: String, val action: String = "", val arg: String = "")
+data class AskAnswerDto(
+    val html: String,
+    val action: String,
+    val arg: String,
+    val arrows: List<String>,
+    val title: String = "",
+    val badgeColor: String = "",
+    val evalTag: String = "",
+    val evalBefore: String = "",
+    val evalAfter: String = "",
+    val evalBeforePlain: String = "",
+    val evalAfterPlain: String = "",
+    val wpBefore: Int = -1,
+    val wpAfter: Int = -1,
+    val summary: String = "",
+    val sections: List<AskSectionDto> = emptyList(),
+    val steps: List<PvStepDto> = emptyList(),
+    val previewFen: String = "",
+    val previewUcis: List<String> = emptyList(),
+    val followUps: List<String> = emptyList(),
+)
+
+data class AskChatItem(
+    val isUser: Boolean,
+    val text: String,
+    val action: String = "",
+    val arg: String = "",
+    val title: String = "",
+    val badgeColor: String = "",
+    val evalTag: String = "",
+    val evalBefore: String = "",
+    val evalAfter: String = "",
+    val evalBeforePlain: String = "",
+    val evalAfterPlain: String = "",
+    val wpBefore: Int = -1,
+    val wpAfter: Int = -1,
+    val summary: String = "",
+    val sections: List<AskSectionDto> = emptyList(),
+    val steps: List<PvStepDto> = emptyList(),
+    val previewFen: String = "",
+    val previewUcis: List<String> = emptyList(),
+    val followUps: List<String> = emptyList(),
+)
 
 data class GameRecordDto(val ts: Long, val white: String, val black: String, val result: String, val opening: String, val userColor: Int, val accuracy: Double, val moves: Int)
 data class WeaknessDto(val theme: String, val title: String, val advice: String, val lesson: String, val puzzleTheme: String, val count: Int)
@@ -314,6 +361,21 @@ object BridgeParser {
     private fun JSONArray?.toIntList(): List<Int> {
         if (this == null) return emptyList()
         return List(length()) { optInt(it) }
+    }
+
+    private fun JSONArray?.toPvSteps(): List<PvStepDto> {
+        if (this == null) return emptyList()
+        return List(length()) { i ->
+            getJSONObject(i).let {
+                PvStepDto(
+                    plyOffset = it.optInt("plyOffset", i),
+                    moveLabel = it.optString("moveLabel"),
+                    uci = it.optString("uci"),
+                    san = it.optString("san"),
+                    note = it.optString("note"),
+                )
+            }
+        }
     }
 
     fun parseReview(o: JSONObject?): ReviewDto? {
@@ -359,6 +421,8 @@ object BridgeParser {
             threatsAfter = o.optJSONArray("threatsAfter").toStringList(),
             lesson = o.optString("lesson"),
             think = o.optString("think"),
+            evalBefore = o.optString("evalBefore", ""),
+            evalAfter = o.optString("evalAfter", ""),
             evalBeforePlain = o.optString("evalBeforePlain"),
             evalAfterPlain = o.optString("evalAfterPlain"),
             openingName = o.optString("openingName"),
@@ -367,6 +431,8 @@ object BridgeParser {
             book = o.optBoolean("book"),
             leftBook = o.optBoolean("leftBook", false),
             theoryMoves = o.optJSONArray("theoryMoves").toStringList(),
+            bestSteps = o.optJSONArray("bestSteps").toPvSteps(),
+            afterSteps = o.optJSONArray("afterSteps").toPvSteps(),
             terms = terms,
             alts = alts,
         )
@@ -668,11 +734,36 @@ object BridgeParser {
 
     fun parseAskAnswer(json: String): AskAnswerDto {
         val o = JSONObject(json)
+        val sections = o.optJSONArray("sections")?.let { arr ->
+            List(arr.length()) { i ->
+                arr.getJSONObject(i).let {
+                    AskSectionDto(
+                        heading = it.optString("heading"),
+                        items = it.optJSONArray("items").toStringList(),
+                    )
+                }
+            }
+        } ?: emptyList()
         return AskAnswerDto(
             html = o.optString("html"),
             action = o.optString("action"),
             arg = o.optString("arg"),
             arrows = o.optJSONArray("arrows").toStringList(),
+            title = o.optString("title"),
+            badgeColor = o.optString("badgeColor"),
+            evalTag = o.optString("evalTag"),
+            evalBefore = o.optString("evalBefore"),
+            evalAfter = o.optString("evalAfter"),
+            evalBeforePlain = o.optString("evalBeforePlain"),
+            evalAfterPlain = o.optString("evalAfterPlain"),
+            wpBefore = o.optInt("wpBefore", -1),
+            wpAfter = o.optInt("wpAfter", -1),
+            summary = o.optString("summary"),
+            sections = sections,
+            steps = o.optJSONArray("steps").toPvSteps(),
+            previewFen = o.optString("previewFen"),
+            previewUcis = o.optJSONArray("previewUcis").toStringList(),
+            followUps = o.optJSONArray("followUps").toStringList(),
         )
     }
 

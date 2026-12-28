@@ -16,14 +16,21 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
-OUT_DIR="${REPO_ROOT}/app/src/main/jniLibs/arm64-v8a"
+TARGET_ABI="${TARGET_ABI:-arm64-v8a}"
+OUT_DIR="${REPO_ROOT}/app/src/main/jniLibs/${TARGET_ABI}"
 OUT_BIN="${OUT_DIR}/libstockfish.so"
 
 STOCKFISH_REPO="${STOCKFISH_REPO:-https://github.com/nmrugg/stockfish.js.git}"
 STOCKFISH_TAG="${STOCKFISH_TAG:-master}"
-ARCH="${ARCH:-armv8}"
+if [[ "${TARGET_ABI}" == "x86_64" ]]; then
+  ARCH="${ARCH:-x86-64}"
+  TRIPLE_PREFIX="x86_64-linux-android"
+else
+  ARCH="${ARCH:-armv8}"
+  TRIPLE_PREFIX="aarch64-linux-android"
+fi
 LITE_NET="${LITE_NET:-yes}"
-NO_SYZYGY="${NO_SYZYGY:-no}"
+NO_SYZYGY="${NO_SYZYGY:-yes}"
 BUILD_ROOT="${STOCKFISH_DIR:-/tmp/stockfish-android-build}"
 API_LEVEL="${API_LEVEL:-29}"
 
@@ -57,7 +64,7 @@ case "${HOST_OS}" in
 esac
 
 TOOLCHAIN="${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/${HOST_TAG}"
-CXX="${TOOLCHAIN}/bin/aarch64-linux-android${API_LEVEL}-clang++"
+CXX="${TOOLCHAIN}/bin/${TRIPLE_PREFIX}${API_LEVEL}-clang++"
 STRIP="${TOOLCHAIN}/bin/llvm-strip"
 OBJDUMP="${TOOLCHAIN}/bin/llvm-objdump"
 

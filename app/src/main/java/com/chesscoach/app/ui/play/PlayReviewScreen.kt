@@ -550,6 +550,7 @@ fun PlayReviewScreen(
                         loading = state.askLoading,
                         onSend = actions::onAskCoach,
                         onHandleAction = actions::onHandleActionLink,
+                        onPreviewLine = actions::onStartPreviewLine,
                     )
                 }
             },

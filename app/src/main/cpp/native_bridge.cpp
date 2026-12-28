@@ -209,8 +209,13 @@ Java_com_chesscoach_app_nativebridge_NativeBridge_nativeToggleBestArrow(JNIEnv *
 }
 
 JNIEXPORT jstring JNICALL
-Java_com_chesscoach_app_nativebridge_NativeBridge_nativeStartPreview(JNIEnv *env, jobject, jstring kind, jint ply, jint altIndex) {
-	return safeCall(env, [&] { return core().startPreviewJson(fromJString(env, kind), ply, altIndex); });
+Java_com_chesscoach_app_nativebridge_NativeBridge_nativeStartPreview(JNIEnv *env, jobject, jstring kind, jint ply, jint altIndex, jint stepIdx) {
+	return safeCall(env, [&] { return core().startPreviewJson(fromJString(env, kind), ply, altIndex, stepIdx); });
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_chesscoach_app_nativebridge_NativeBridge_nativeStartPreviewLine(JNIEnv *env, jobject, jstring fen, jobjectArray uciMoves, jint stepIdx) {
+	return safeCall(env, [&] { return core().startPreviewLineJson(fromJString(env, fen), fromStringArray(env, uciMoves), stepIdx); });
 }
 
 JNIEXPORT jstring JNICALL

@@ -51,12 +51,27 @@ struct Analysis {
 class Engine {
 	pid_t pid_ = -1;
 	int wfd_ = -1;
+	int errfd_ = -1;
 	FILE *rf_ = nullptr;
 	char *buf_ = nullptr;
 	size_t cap_ = 0;
 	std::string name_;
 	std::string lastPath_;
+	std::string stderrTail_;
 	std::vector<std::pair<std::string, std::string>> savedOptions_;
+
+	void drainStderr() {
+		if (errfd_ < 0) return;
+		char tmp[256];
+		for (;;) {
+			ssize_t n = read(errfd_, tmp, sizeof(tmp));
+			if (n <= 0) break;
+			stderrTail_.append(tmp, static_cast<size_t>(n));
+			if (stderrTail_.size() > 512) {
+				stderrTail_.erase(0, stderrTail_.size() - 512);
+			}
+		}
+	}
 
   public:
 	Engine() = default;
@@ -73,6 +88,7 @@ class Engine {
 		pid_t r = waitpid(pid_, &st, WNOHANG);
 		if (r == pid_ || r < 0) {
 			if (wfd_ >= 0) { close(wfd_); wfd_ = -1; }
+			if (errfd_ >= 0) { close(errfd_); errfd_ = -1; }
 			if (rf_) { fclose(rf_); rf_ = nullptr; }
 			pid_ = -1;
 			return false;
@@ -83,31 +99,70 @@ class Engine {
 	bool start(const std::string &path, std::string &err) {
 		stop();
 		lastPath_ = path;
+		stderrTail_.clear();
+		if (access(path.c_str(), X_OK) != 0 && path.find('/') != std::string::npos) {
+			err = "cannot execute '" + path + "': " + std::strerror(errno);
+			return false;
+		}
 		signal(SIGPIPE, SIG_IGN);
-		int in[2], out[2];
+		int in[2], out[2], errPipe[2], execPipe[2];
 		if (pipe(in) || pipe(out)) { err = "pipe failed"; return false; }
+		if (pipe(errPipe)) {
+			close(in[0]); close(in[1]); close(out[0]); close(out[1]);
+			err = "pipe failed";
+			return false;
+		}
+		if (pipe(execPipe)) {
+			close(in[0]); close(in[1]); close(out[0]); close(out[1]);
+			close(errPipe[0]); close(errPipe[1]);
+			err = "pipe failed";
+			return false;
+		}
+		fcntl(execPipe[1], F_SETFD, FD_CLOEXEC);
+		const bool useSlash = path.find('/') != std::string::npos;
+		const char *cpath = path.c_str();
 		pid_ = fork();
 		if (pid_ < 0) {
+			int fe = errno;
 			close(in[0]); close(in[1]); close(out[0]); close(out[1]);
-			err = "fork failed";
+			close(errPipe[0]); close(errPipe[1]);
+			close(execPipe[0]); close(execPipe[1]);
+			err = std::string("fork failed: ") + std::strerror(fe);
 			return false;
 		}
 		if (pid_ == 0) {
-			dup2(in[0], 0);
-			dup2(out[1], 1);
-			int nul = open("/dev/null", O_WRONLY);
-			if (nul >= 0) { dup2(nul, 2); close(nul); }
-			close(in[0]); close(in[1]); close(out[0]); close(out[1]);
-			char *argv[] = {const_cast<char *>(path.c_str()), nullptr};
-			if (path.find('/') != std::string::npos) execv(path.c_str(), argv);
-			else execvp(path.c_str(), argv);
+			signal(SIGPIPE, SIG_DFL);
+			close(execPipe[0]);
+			if (in[0] != STDIN_FILENO) { dup2(in[0], STDIN_FILENO); close(in[0]); }
+			if (in[1] != STDIN_FILENO) close(in[1]);
+			if (out[1] != STDOUT_FILENO) { dup2(out[1], STDOUT_FILENO); close(out[1]); }
+			if (out[0] != STDOUT_FILENO) close(out[0]);
+			if (errPipe[1] != STDERR_FILENO) { dup2(errPipe[1], STDERR_FILENO); close(errPipe[1]); }
+			if (errPipe[0] != STDERR_FILENO) close(errPipe[0]);
+			char *argv[] = {const_cast<char *>(cpath), nullptr};
+			if (useSlash) execv(cpath, argv);
+			else execvp(cpath, argv);
+			int e = errno;
+			ssize_t wr = write(execPipe[1], &e, sizeof(e));
+			(void)wr;
+			close(execPipe[1]);
 			_exit(127);
 		}
 		close(in[0]);
 		close(out[1]);
+		close(errPipe[1]);
+		close(execPipe[1]);
+		fcntl(errPipe[0], F_SETFL, O_NONBLOCK);
 		wfd_ = in[1];
+		errfd_ = errPipe[0];
 		rf_ = fdopen(out[0], "r");
-		if (!rf_) { close(out[0]); err = "fdopen failed"; stop(); return false; }
+		if (!rf_) {
+			close(out[0]);
+			close(execPipe[0]);
+			err = "fdopen failed";
+			stop();
+			return false;
+		}
 		send("uci");
 		std::string l;
 		bool ok = false;
@@ -115,7 +170,37 @@ class Engine {
 			if (l.rfind("id name ", 0) == 0) name_ = l.substr(8);
 			if (l == "uciok") { ok = true; break; }
 		}
-		if (!ok) { err = "'" + path + "' did not answer the UCI handshake"; stop(); return false; }
+		if (!ok) {
+			int execErr = 0;
+			ssize_t er = read(execPipe[0], &execErr, sizeof(execErr));
+			close(execPipe[0]);
+			drainStderr();
+			int st = 0;
+			bool reaped = false;
+			if (pid_ > 0) {
+				if (waitpid(pid_, &st, 0) == pid_) reaped = true;
+				pid_ = -1;
+			}
+			while (!stderrTail_.empty() && (stderrTail_.back() == '\n' || stderrTail_.back() == '\r')) {
+				stderrTail_.pop_back();
+			}
+			if (er == static_cast<ssize_t>(sizeof(execErr)) && execErr != 0) {
+				err = "failed to execute '" + path + "': " + std::strerror(execErr) +
+				      " (errno=" + std::to_string(execErr) + ")";
+			} else if (reaped && WIFSIGNALED(st)) {
+				err = "'" + path + "' crashed during UCI handshake (signal " +
+				      std::to_string(WTERMSIG(st)) + ")";
+			} else if (reaped && WIFEXITED(st)) {
+				err = "'" + path + "' did not answer the UCI handshake (exit " +
+				      std::to_string(WEXITSTATUS(st)) + ")";
+			} else {
+				err = "'" + path + "' did not answer the UCI handshake";
+			}
+			if (!stderrTail_.empty()) err += ": " + stderrTail_;
+			stop();
+			return false;
+		}
+		close(execPipe[0]);
 		try { ready(); } catch (const std::exception &e) { err = e.what(); stop(); return false; }
 		return true;
 	}
@@ -134,6 +219,8 @@ class Engine {
 			send("quit");
 			if (wfd_ >= 0) close(wfd_);
 			wfd_ = -1;
+			if (errfd_ >= 0) close(errfd_);
+			errfd_ = -1;
 			if (rf_) fclose(rf_);
 			rf_ = nullptr;
 			kill(pid_, SIGTERM);
@@ -142,6 +229,7 @@ class Engine {
 			pid_ = -1;
 		} else {
 			if (wfd_ >= 0) { close(wfd_); wfd_ = -1; }
+			if (errfd_ >= 0) { close(errfd_); errfd_ = -1; }
 			if (rf_) { fclose(rf_); rf_ = nullptr; }
 		}
 		free(buf_);
@@ -157,6 +245,7 @@ class Engine {
 	}
 	bool recv(std::string &line) {
 		if (!rf_) return false;
+		drainStderr();
 		ssize_t n = getline(&buf_, &cap_, rf_);
 		if (n < 0) return false;
 		while (n > 0 && (buf_[n - 1] == '\n' || buf_[n - 1] == '\r')) n--;

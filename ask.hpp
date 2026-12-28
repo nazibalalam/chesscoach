@@ -271,15 +271,54 @@ struct AskCtx {
 	const Progress *progress = nullptr;
 	std::string lastOpening;
 };
+struct AskSection {
+	std::string heading;
+	std::vector<std::string> items;
+};
 struct AskAnswer {
 	std::string html;
 	std::string action, arg; // "lesson", "puzzles", "quiz", "review": the UI may offer a button
 	std::vector<std::string> arrows; // UCI moves to draw on the board
 	std::string showFen;
+	// Structured card fields for mobile UI
+	std::string title;
+	std::string badgeColor;
+	std::string evalTag;
+	std::string evalBefore, evalAfter;
+	std::string evalBeforePlain, evalAfterPlain;
+	int wpBefore = -1, wpAfter = -1;
+	std::string summary;
+	std::vector<AskSection> sections;
+	std::vector<PvStep> steps;
+	std::string previewFen;
+	std::vector<std::string> previewUcis;
+	std::vector<std::string> followUps;
 };
 
+inline std::string stripHtmlTags(const std::string &s) {
+	std::string out;
+	out.reserve(s.size());
+	bool inTag = false;
+	for (size_t i = 0; i < s.size(); i++) {
+		char c = s[i];
+		if (c == '<') {
+			inTag = true;
+			continue;
+		}
+		if (c == '>') {
+			inTag = false;
+			if (!out.empty() && out.back() != ' ' && out.back() != '\n') out.push_back(' ');
+			continue;
+		}
+		if (!inTag) out.push_back(c);
+	}
+	return out;
+}
+
 inline std::string helpHtml() {
-	return "<b>I'm your chess coach - grounded in Stockfish evaluation.</b><ul>"
+	return "<b>Stockfish Chess Coach</b>"
+	       "<p>Every evaluation, threat check, move recommendation, and variation is calculated directly by Stockfish.</p>"
+	       "<ul>"
 	       "<li><i>Why was my last move a mistake?</i> / <i>Why was Nf3 good?</i></li>"
 	       "<li><i>What should I play here?</i> / <i>What else can I play?</i></li>"
 	       "<li><i>Is Bxf7+ a good move?</i> (Stockfish evaluates the exact move)</li>"
@@ -287,71 +326,155 @@ inline std::string helpHtml() {
 	       "<li><i>Any tactics here?</i> / <i>Who is better?</i> / <i>What's the plan?</i></li>"
 	       "<li><i>What opening is this?</i> (opening book + Stockfish eval)</li>"
 	       "<li><i>What is a fork?</i> / <i>Teach me about pins</i> / <i>Give me a puzzle</i></li>"
-	       "<li><i>What should I work on?</i> (uses your Stockfish-reviewed games)</li></ul>"
-	       "<p>Every position answer, threat check, move suggestion, and line is computed directly from Stockfish.</p>";
+	       "<li><i>What should I work on?</i> (uses your Stockfish-reviewed games)</li></ul>";
 }
 
 inline AskAnswer answerStatic(const AskParse &q, const AskCtx &c) {
 	AskAnswer a;
 	switch (q.intent) {
-	case Intent::Help: a.html = helpHtml(); break;
+	case Intent::Help:
+		a.title = "Stockfish Coach Q&A";
+		a.evalTag = "Stockfish";
+		a.summary = "Every position answer, threat check, move suggestion, and variation is calculated directly by Stockfish.";
+		a.sections.push_back({"Try asking", {
+		    "Why was my last move an inaccuracy or mistake?",
+		    "What should I play here? / Other options?",
+		    "Is Nf3 a good move? (Stockfish evaluates it live)",
+		    "What is my opponent threatening? / Any tactics here?",
+		    "Who is better? / Best plan here?",
+		    "What opening is this? / What should I work on?",
+		}});
+		a.followUps = {"What should I play here?", "What's the threat?", "Best plan here?", "Who is better?"};
+		a.html = helpHtml();
+		break;
 	case Intent::Define: {
 		const Term *t = findTerm(q.term);
 		if (t) {
+			a.title = t->title;
+			a.summary = t->text;
 			a.html = "<b>" + std::string(t->title) + "</b><p>" + t->text + "</p>";
-			if (std::string(t->lesson).size()) { a.action = "lesson"; a.arg = t->lesson; auto *l = findLesson(t->lesson); if (l) a.html += "<p>Lesson: <i>" + l->title + "</i></p>"; }
+			if (std::string(t->lesson).size()) {
+				a.action = "lesson";
+				a.arg = t->lesson;
+				auto *l = findLesson(t->lesson);
+				if (l) {
+					a.sections.push_back({"Recommended lesson", {l->title}});
+					a.html += "<p>Lesson: <i>" + l->title + "</i></p>";
+				}
+			}
+			a.followUps = {"Any tactics here?", "Best plan here?", "Give me a puzzle"};
 		}
 		break;
 	}
 	case Intent::Concept:
-		for (auto &cc : conceptAnswers()) if (q.conceptKey == cc.key) { a.html = cc.html; if (std::string(cc.lesson).size()) { a.action = "lesson"; a.arg = cc.lesson; auto *l = findLesson(cc.lesson); if (l) a.html += "<p>Lesson: <i>" + l->title + "</i></p>"; } }
+		for (auto &cc : conceptAnswers()) {
+			if (q.conceptKey == cc.key) {
+				a.html = cc.html;
+				a.title = "Coaching concept";
+				a.summary = stripHtmlTags(cc.html);
+				if (std::string(cc.lesson).size()) {
+					a.action = "lesson";
+					a.arg = cc.lesson;
+					auto *l = findLesson(cc.lesson);
+					if (l) {
+						a.title = l->title;
+						a.html += "<p>Lesson: <i>" + l->title + "</i></p>";
+					}
+				}
+				a.followUps = {"Best plan here?", "What should I play here?", "What's the threat?"};
+			}
+		}
 		break;
 	case Intent::Think: {
-		a.html = "<b>A thinking routine for every move</b>" + bullets(thinkingChecklist());
+		auto list = thinkingChecklist();
+		a.title = "Thinking routine";
+		a.summary = "A step-by-step Stockfish-aligned checklist to scan before choosing each move.";
+		a.sections.push_back({"Checklist", list});
+		a.followUps = {"What's the threat?", "Any tactics here?", "What should I play here?"};
+		a.html = "<b>A thinking routine for every move</b>" + bullets(list);
 		break;
 	}
 	case Intent::Teach: {
 		const Lesson *l = q.lessonId.empty() ? nullptr : findLesson(q.lessonId);
 		if (l) {
+			a.title = "Lesson: " + l->title;
+			a.summary = l->blurb + " Use the button below to open this interactive lesson in the Learn tab.";
 			a.html = "<b>Lesson: " + l->title + "</b><p>" + l->blurb + "</p><p>Press the button to open it in the <b>Learn</b> tab.</p>";
-			a.action = "lesson"; a.arg = l->id;
+			a.action = "lesson";
+			a.arg = l->id;
 		} else {
-			a.html = "<b>Lessons</b><p>I can teach you about: " + std::string("board and moves, piece values, checkmate, special moves, opening principles, basic mates, the blunder check, forks, pins and skewers, discovered attacks, tactics, calculation, pawn structure, minor pieces, rooks and files, attacking, defending, endgames, planning, initiative, prophylaxis, sacrifices and conversion.") + " Ask, e.g., <i>teach me about forks</i>, or open the <b>Learn</b> tab.</p>";
-			a.action = "lesson"; a.arg = "";
+			a.title = "Lessons curriculum";
+			a.summary = "Browse lessons on board fundamentals, tactics, calculation, pawn structure, rooks, defence, endgames, and planning.";
+			a.html = "<b>Lessons</b><p>I can teach you about: board and moves, piece values, checkmate, special moves, opening principles, basic mates, piece safety, forks, pins and skewers, discovered attacks, tactics, calculation, pawn structure, minor pieces, rooks and files, attacking, defending, endgames, planning, initiative, prophylaxis, sacrifices and conversion. Ask, e.g., <i>teach me about forks</i>, or open the <b>Learn</b> tab.</p>";
+			a.action = "lesson";
+			a.arg = "";
 		}
+		a.followUps = {"Give me a puzzle", "Best plan here?", "What should I work on?"};
 		break;
 	}
 	case Intent::Puzzle:
-		a.html = "<b>Puzzles</b><p>Let's practise" + (q.theme == "any" ? std::string(".") : ": <b>" + puzzleThemeLabel(q.theme) + "</b>.") + " Press the button to start - I will adapt to your rating.</p>";
-		a.action = "puzzles"; a.arg = q.theme;
+		a.title = q.theme == "any" ? "Tactics practice" : "Puzzle focus: " + puzzleThemeLabel(q.theme);
+		a.summary = "Open the adaptive puzzle trainer calibrated to your current rating.";
+		a.html = "<b>Puzzles</b><p>Let's practise" + (q.theme == "any" ? std::string(".") : ": <b>" + puzzleThemeLabel(q.theme) + "</b>.") + " Press the button to start — puzzles adapt to your rating.</p>";
+		a.action = "puzzles";
+		a.arg = q.theme;
+		a.followUps = {"Any tactics here?", "What's the threat?", "What should I work on?"};
 		break;
 	case Intent::Weaknesses: {
 		if (!c.progress || c.progress->games.empty()) {
-			a.html = "<b>Your training plan</b><p>I don't have any reviewed games of yours yet. Review a few games (open a PGN or finish a game against the engine and press <i>Review</i>) and I will find your recurring weaknesses. Meanwhile:</p>" + bullets({"Learn the blunder check (lesson: <i>Don't hang pieces</i>).", "Solve a few puzzles every day.", "Play the opening principles: centre, develop, castle."});
-			a.action = "lesson"; a.arg = "b7-safety";
+			a.title = "Your training plan";
+			a.summary = "Review a game first so recurring Stockfish themes can be tracked across your games.";
+			a.sections.push_back({"Foundations to start with", {
+			    "Learn the blunder check (lesson: Piece safety).",
+			    "Solve a few tactical puzzles daily.",
+			    "Follow opening principles: centre control, development, early castling.",
+			}});
+			a.html = "<b>Your training plan</b><p>No reviewed games are stored yet. Review a game (import a PGN or finish a game and tap <i>Review game</i>) to track recurring themes. Meanwhile:</p>" + bullets({"Learn the blunder check (lesson: <i>Don't hang pieces</i>).", "Solve a few puzzles every day.", "Play the opening principles: centre, develop, castle."});
+			a.action = "lesson";
+			a.arg = "b7-safety";
 		} else {
 			auto ws = c.progress->weaknesses();
-			a.html = "<b>Your recurring weaknesses</b>";
-			if (ws.empty()) a.html += "<p>No clear weakness yet - nice. Keep reviewing games.</p>";
-			else {
-				std::vector<std::string> v;
+			a.title = "Recurring study focus";
+			a.html = "<b>Your recurring focus areas</b>";
+			if (ws.empty()) {
+				a.summary = "No recurring tactical or positional theme stands out yet across your reviewed games.";
+				a.html += "<p>No clear recurring weakness yet — keep reviewing your games.</p>";
+			} else {
+				std::vector<std::string> v, plainItems;
 				for (size_t i = 0; i < ws.size() && i < 4; i++) {
 					auto *ti = themeInfo(ws[i].theme);
-					if (ti) v.push_back("<b>" + std::string(ti->title) + "</b> (" + std::to_string(ws[i].count) + "x): " + ti->advice);
+					if (ti) {
+						v.push_back("<b>" + std::string(ti->title) + "</b> (" + std::to_string(ws[i].count) + "x): " + ti->advice);
+						plainItems.push_back(std::string(ti->title) + " (" + std::to_string(ws[i].count) + "x): " + ti->advice);
+					}
 				}
+				a.summary = "Stockfish reviews highlight your most frequent improvement areas.";
+				a.sections.push_back({"Most frequent themes", plainItems});
 				a.html += bullets(v);
 				auto *ti = themeInfo(ws[0].theme);
-				if (ti) { a.action = "puzzles"; a.arg = ti->puzzleTheme; a.html += "<p>I suggest starting with <b>" + std::string(ti->title) + "</b> puzzles.</p>"; }
+				if (ti) {
+					a.action = "puzzles";
+					a.arg = ti->puzzleTheme;
+					a.sections.push_back({"Suggested next drill", {"Start with " + std::string(ti->title) + " puzzles."}});
+					a.html += "<p>Suggested focus: <b>" + std::string(ti->title) + "</b> puzzles.</p>";
+				}
 			}
 			double a1 = c.progress->avgAccuracy(5), a0 = c.progress->avgAccuracy(5, 5);
 			if (a1 >= 0) {
 				char buf[128];
-				snprintf(buf, sizeof buf, "<p>Average accuracy over your last 5 games: <b>%.0f%%</b>", a1);
-				a.html += buf;
-				if (a0 >= 0) { snprintf(buf, sizeof buf, " (previous 5: %.0f%%).", a0); a.html += buf; }
-				a.html += "</p>";
+				snprintf(buf, sizeof buf, "Average accuracy over your last 5 games: %.0f%%", a1);
+				std::string accStr = buf;
+				if (a0 >= 0) {
+					snprintf(buf, sizeof buf, " (previous 5: %.0f%%).", a0);
+					accStr += buf;
+				} else {
+					accStr += ".";
+				}
+				a.sections.push_back({"Recent accuracy", {accStr}});
+				a.html += "<p>" + accStr + "</p>";
 			}
 		}
+		a.followUps = {"Give me a puzzle", "Teach me about tactics", "Best plan here?"};
 		break;
 	}
 	default: break;
@@ -360,8 +483,9 @@ inline AskAnswer answerStatic(const AskParse &q, const AskCtx &c) {
 }
 
 inline std::string unknownHtml() {
-	return "<p>I'm not sure what you mean. I can explain moves and positions, name threats and tactics, suggest plans, define chess terms, teach lessons, give puzzles and track your progress. Try:</p>"
-	       "<ul><li><i>What should I play here?</i></li><li><i>What is my opponent threatening?</i></li><li><i>Why was my last move a mistake?</i></li><li><i>What is a skewer?</i></li><li><i>What should I work on?</i></li></ul>";
+	return "<b>Stockfish Coach</b>"
+	       "<p>I can evaluate positions and moves, check threats and tactics, suggest plans, define chess terms, open lessons, launch puzzles, and summarise your reviewed games. Try asking:</p>"
+	       "<ul><li><i>What should I play here?</i></li><li><i>What is my opponent threatening?</i></li><li><i>Why was my last move an inaccuracy?</i></li><li><i>What is a skewer?</i></li><li><i>What should I work on?</i></li></ul>";
 }
 
 // ---------------------------------------------------------------- engine-based answers
@@ -387,10 +511,22 @@ inline AskAnswer answerBest(const Position &p, const Analysis &a, Level lvl) {
 	std::string san = p.san(m);
 	auto d = firstN(describeMove(p, m), 3);
 	int wp = (int)std::lround(winPct(a.lines[0].score));
-	r.html = "<b>" + sfTag(a, p) + " · Best move: " + san + "</b>";
-	if (lvl == Level::Beginner) r.html += "<p>Ask yourself first: what is the opponent threatening, and what forcing moves do I have?</p>";
-	r.html += "<p>" + cap(joinAnd(d.empty() ? std::vector<std::string>{"matches Stockfish's highest evaluation in this position"} : d)) + " (" + std::to_string(wp) + "% expected score for " + colorName(p.stm) + ").</p>";
-	r.html += "<p>" + cap(evalSentence(a, p, lvl)) + ".</p>";
+	Score w = whitePov(a.lines[0].score, p.stm);
+	std::string assess = cap(evalSentence(a, p, lvl)) + ".";
+
+	r.title = "Best move: " + san;
+	r.badgeColor = "#43b860";
+	r.evalTag = sfTag(a, p);
+	r.evalAfter = fmtEval(w);
+	r.evalAfterPlain = assess;
+	r.wpAfter = wp;
+	r.summary = cap(joinAnd(d.empty() ? std::vector<std::string>{"matches Stockfish's top evaluation in this position"} : d)) +
+	            " (" + std::to_string(wp) + "% expected score for " + colorName(p.stm) + ").";
+	if (lvl == Level::Beginner) {
+		r.sections.push_back({"What to look for", {"Check what the opponent threatens first, then review your checks, captures, and forcing moves."}});
+	}
+	r.sections.push_back({"Position assessment", {assess}});
+
 	if (a.lines.size() > 1) {
 		std::vector<std::string> alts;
 		for (size_t i = 1; i < a.lines.size(); i++) {
@@ -400,10 +536,19 @@ inline AskAnswer answerBest(const Position &p, const Analysis &a, Level lvl) {
 				alts.push_back(p.san(am) + " (" + fmtEval(aw) + ")");
 			}
 		}
-		if (!alts.empty()) r.html += "<p><b>Other Stockfish lines:</b> " + joinAnd(alts) + ".</p>";
+		if (!alts.empty()) r.sections.push_back({"Other Stockfish options", {joinAnd(alts) + "."}});
 	}
-	r.html += "<p><b>Main line:</b> " + pvLine(p, a.lines[0].pv, lvl == Level::Beginner ? 4 : 8) + "</p>";
+
+	r.steps = narratePv(p, a.lines[0].pv, lvl == Level::Beginner ? 4 : 6);
+	r.previewFen = p.fen();
+	r.previewUcis = a.lines[0].pv;
 	r.arrows.push_back(m.uci());
+	r.followUps = {"Is " + san + " safe?", "What's the threat?", "Other options?", "Best plan here?"};
+
+	r.html = "<b>" + sfTag(a, p) + " · Best move: " + san + "</b>"
+	         "<p>" + r.summary + "</p>"
+	         "<p>" + assess + "</p>"
+	         "<p><b>Main line:</b> " + pvLine(p, a.lines[0].pv, lvl == Level::Beginner ? 4 : 8) + "</p>";
 	return r;
 }
 
@@ -411,8 +556,15 @@ inline AskAnswer answerAlternatives(const Position &p, const Analysis &a, Level 
 	AskAnswer r;
 	if (a.lines.empty() || a.lines[0].pv.empty()) { r.html = "No legal moves available for Stockfish to compare."; return r; }
 	double bestWp = winPct(a.lines[0].score);
-	r.html = "<b>" + sfTag(a, p) + " · Top " + std::to_string(a.lines.size()) + " Stockfish candidate" + (a.lines.size() == 1 ? "" : "s") + "</b>";
-	std::vector<std::string> items;
+	Score topW = whitePov(a.lines[0].score, p.stm);
+	r.title = "Top " + std::to_string(a.lines.size()) + " Stockfish candidate" + (a.lines.size() == 1 ? "" : "s");
+	r.evalTag = sfTag(a, p);
+	r.evalAfter = fmtEval(topW);
+	r.wpAfter = (int)std::lround(bestWp);
+	r.summary = "Stockfish ranks the strongest candidate moves and their main continuations below.";
+
+	r.html = "<b>" + sfTag(a, p) + " · " + r.title + "</b>";
+	std::vector<std::string> htmlItems, plainItems;
 	for (size_t i = 0; i < a.lines.size(); i++) {
 		const auto &ln = a.lines[i];
 		Move m;
@@ -420,15 +572,26 @@ inline AskAnswer answerAlternatives(const Position &p, const Analysis &a, Level 
 		Score w = whitePov(ln.score, p.stm);
 		double drop = bestWp - winPct(ln.score);
 		auto d = firstN(describeMove(p, m), 2);
+		std::string lineStr = pvLine(p, ln.pv, lvl == Level::Beginner ? 4 : 6);
+		std::string tag = std::to_string(i + 1) + ". " + p.san(m) + " (" + fmtEval(w);
+		if (i > 0 && drop >= 0.5) tag += ", -" + std::to_string((int)std::lround(drop)) + "%";
+		tag += ")";
+		std::string plain = tag + (d.empty() ? "" : " — " + joinAnd(d) + ".") + " Line: " + lineStr;
+		plainItems.push_back(plain);
 		std::string row = "<b>" + std::to_string(i + 1) + ". " + p.san(m) + "</b> (" + fmtEval(w);
 		if (i > 0 && drop >= 0.5) row += ", -" + std::to_string((int)std::lround(drop)) + "%";
 		row += ")";
-		if (!d.empty()) row += " — " + joinAnd(d);
-		row += "<br><i>" + pvLine(p, ln.pv, lvl == Level::Beginner ? 4 : 6) + "</i>";
-		items.push_back(row);
+		if (!d.empty()) row += " — " + joinAnd(d) + ".";
+		row += "<br><i>" + lineStr + "</i>";
+		htmlItems.push_back(row);
 		if (i < 3) r.arrows.push_back(m.uci());
 	}
-	r.html += bullets(items);
+	r.sections.push_back({"Candidate comparison", plainItems});
+	r.steps = narratePv(p, a.lines[0].pv, lvl == Level::Beginner ? 4 : 6);
+	r.previewFen = p.fen();
+	r.previewUcis = a.lines[0].pv;
+	r.followUps = {"What should I play here?", "What's the threat?", "Who is better?"};
+	r.html += bullets(htmlItems);
 	return r;
 }
 
@@ -438,24 +601,50 @@ inline AskAnswer answerCandidate(const Position &p, const Review &rv, const Anal
 	Score playedW = whitePov(rv.sPlayed, p.stm);
 	int d = before.lines.empty() ? 0 : before.lines[0].depth;
 	std::string depthTag = d > 0 ? " (d" + std::to_string(d) + ")" : "";
-	r.html = "<b>" + rv.san + " · " + rv.cls + " " + std::string(clsSymbol(rv.cls)) + "</b>"
+	std::string sym = clsSymbol(rv.cls);
+
+	r.title = rv.san + (sym.empty() ? "" : " " + sym) + " · " + rv.cls;
+	r.badgeColor = clsHexColor(rv.cls);
+	r.evalTag = "Stockfish" + depthTag + ": " + fmtEval(playedW);
+	r.evalBefore = fmtEval(bestW);
+	r.evalAfter = fmtEval(playedW);
+	r.evalBeforePlain = rv.evalBeforePlain;
+	r.evalAfterPlain = rv.evalAfterPlain;
+	r.wpBefore = (int)std::lround(rv.wpBest);
+	r.wpAfter = (int)std::lround(rv.wpPlayed);
+	r.summary = rv.summary;
+
+	std::vector<std::string> analysis;
+	for (auto &s : rv.what) analysis.push_back(s);
+	for (auto &s : rv.why) analysis.push_back(s);
+	if (!analysis.empty()) r.sections.push_back({isBadCls(rv.cls) ? "What changed" : "Why it works", analysis});
+	if (!rv.fix.empty()) r.sections.push_back({"Stronger option", rv.fix});
+	if (!rv.idea.empty()) r.sections.push_back({"Move ideas", rv.idea});
+
+	if (!rv.isBest && !rv.bestSteps.empty()) {
+		r.steps = rv.bestSteps;
+		r.previewFen = p.fen();
+		r.previewUcis = rv.bestPv;
+	} else if (!rv.afterSteps.empty()) {
+		r.steps = rv.afterSteps;
+		r.previewFen = p.after(rv.m).fen();
+		r.previewUcis = rv.afterPv;
+	}
+	if (!rv.isBest && !rv.best.null()) r.arrows.push_back(rv.best.uci());
+	r.arrows.push_back(rv.m.uci());
+	r.followUps = {"Other options?", "What's the threat?", "Best plan here?", "Who is better?"};
+
+	r.html = "<b>" + r.title + "</b>"
 	         "<p>Stockfish" + depthTag + ": <b>" + fmtEval(playedW) + "</b> after " + rv.san +
 	         " vs <b>" + fmtEval(bestW) + "</b> for " + rv.bestSan +
-	         " (" + std::to_string((int)std::lround(rv.wpBest)) + "% → " + std::to_string((int)std::lround(rv.wpPlayed)) + "%).</p>";
+	         " (" + std::to_string(r.wpBefore) + "% → " + std::to_string(r.wpAfter) + "%).</p>";
 	if (!rv.summary.empty()) r.html += "<p>" + rv.summary + "</p>";
-	std::vector<std::string> details;
-	for (auto &s : rv.what) details.push_back(s);
-	for (auto &s : rv.why) details.push_back(s);
-	if (!details.empty()) r.html += bullets(details);
+	if (!analysis.empty()) r.html += bullets(analysis);
+	if (!rv.fix.empty()) r.html += "<p><b>Stronger option:</b></p>" + bullets(rv.fix);
 	if (!rv.afterPv.empty()) {
 		Position afterCand = p.after(rv.m);
-		r.html += "<p><b>Stockfish expects:</b> " + rv.san + " " + pvLine(afterCand, rv.afterPv, lvl == Level::Beginner ? 4 : 6) + "</p>";
+		r.html += "<p><b>Expected reply:</b> " + rv.san + " " + pvLine(afterCand, rv.afterPv, lvl == Level::Beginner ? 4 : 6) + "</p>";
 	}
-	if (!rv.isBest && !rv.bestPv.empty()) {
-		r.html += "<p><b>Better line:</b> " + pvLine(p, rv.bestPv, lvl == Level::Beginner ? 4 : 6) + "</p>";
-		r.arrows.push_back(rv.best.uci());
-	}
-	r.arrows.push_back(rv.m.uci());
 	return r;
 }
 
@@ -463,27 +652,40 @@ inline AskAnswer answerThreatsEngine(const Position &p, const Analysis &cur, con
 	AskAnswer r;
 	int opp = 1 - p.stm;
 	std::string oppNm = colorName(opp);
+	r.evalTag = sfTag(cur, p);
 	if (p.inCheck()) {
+		r.title = "In check · immediate threat";
+		r.badgeColor = "#f28320";
+		r.summary = "Your king is currently in check; resolving the check is the top priority before playing other plans.";
 		r.html = "<b>You are in check · " + sfTag(cur, p) + "</b>";
 		if (!cur.lines.empty() && !cur.lines[0].pv.empty()) {
 			Move bm;
 			if (findLegal(p, cur.lines[0].pv[0], bm)) {
-				r.html += "<p>Stockfish's best defence is <b>" + p.san(bm) + "</b> (" + pvLine(p, cur.lines[0].pv, lvl == Level::Beginner ? 4 : 6) + ").</p>";
+				std::string lineStr = pvLine(p, cur.lines[0].pv, lvl == Level::Beginner ? 4 : 6);
+				r.sections.push_back({"Best defence", {"Stockfish recommends " + p.san(bm) + " (" + lineStr + ")."}});
+				r.steps = narratePv(p, cur.lines[0].pv, lvl == Level::Beginner ? 4 : 6);
+				r.previewFen = p.fen();
+				r.previewUcis = cur.lines[0].pv;
+				r.html += "<p>Stockfish's best defence is <b>" + p.san(bm) + "</b> (" + lineStr + ").</p>";
 				r.arrows.push_back(bm.uci());
 			}
 		}
+		r.followUps = {"What should I play here?", "Other options?", "Who is better?"};
 		return r;
 	}
 	if (!hasNull || nullAn.lines.empty() || nullAn.lines[0].pv.empty()) {
-		r.html = "<b>" + sfTag(cur, p) + "</b><p>Could not run a null-move threat search on this position.</p>";
+		r.title = "Threat scan";
+		r.summary = "Could not run a null-move threat search on this position.";
+		r.html = "<b>" + sfTag(cur, p) + "</b><p>" + r.summary + "</p>";
 		return r;
 	}
 	Position nullPos;
 	if (!makeNullMove(p, nullPos)) {
-		r.html = "<b>" + sfTag(cur, p) + "</b><p>No legal null-move threat search is available here.</p>";
+		r.title = "Threat scan";
+		r.summary = "No legal null-move threat search is available here.";
+		r.html = "<b>" + sfTag(cur, p) + "</b><p>" + r.summary + "</p>";
 		return r;
 	}
-	// Evaluate threat severity by comparing opponent's free-move score against current Stockfish score.
 	Score curScoreForMe = cur.lines.empty() ? Score{} : cur.lines[0].score;
 	Score oppFreeScoreForOpp = nullAn.lines[0].score;
 	Score oppFreeScoreForMe = oppFreeScoreForOpp.neg();
@@ -499,16 +701,26 @@ inline AskAnswer answerThreatsEngine(const Position &p, const Analysis &cur, con
 	std::string dTag = td > 0 ? " (d" + std::to_string(td) + ")" : "";
 
 	if (oppFreeScoreForOpp.mate && oppFreeScoreForOpp.v > 0) {
-		r.html = "<b>Forced mate threat by " + oppNm + " · Stockfish" + dTag + "</b>"
-		         "<p>If it were " + oppNm + "'s turn, Stockfish plays <b>" + tSan + "</b> leading to " + threatEval + ".</p>"
+		r.title = "Forced mate threat by " + oppNm;
+		r.badgeColor = "#ea4b42";
+		r.summary = "If it were " + oppNm + "'s move immediately, Stockfish" + dTag + " finds " + tSan + " leading to " + threatEval + ".";
+		r.steps = narratePv(nullPos, nullAn.lines[0].pv, lvl == Level::Beginner ? 4 : 6);
+		r.previewFen = nullPos.fen();
+		r.previewUcis = nullAn.lines[0].pv;
+		r.html = "<b>" + r.title + " · Stockfish" + dTag + "</b><p>" + r.summary + "</p>"
 		         "<p><b>Threat line:</b> " + pvLine(nullPos, nullAn.lines[0].pv, 6) + "</p>";
 		if (haveTm) r.arrows.push_back(tm.uci());
 	} else if (swing >= 6.0 || cpSwing >= 100) {
-		std::vector<std::string> bulletsOut;
+		r.title = oppNm + "'s active threats";
+		r.badgeColor = "#f28320";
+		r.summary = "Stockfish" + dTag + " shows " + oppNm + " threatens concrete tactical or positional gains if unaddressed.";
+		std::vector<std::string> htmlBullets, plainBullets;
 		auto d = haveTm ? firstN(describeMove(nullPos, tm), 2) : std::vector<std::string>{};
-		bulletsOut.push_back("<b>" + tSan + "</b> (" + threatEval + ", swings win chances by -" + std::to_string((int)std::lround(std::max(0.0, swing))) + "%)" +
-		                     (d.empty() ? "" : " — " + joinAnd(d)) +
-		                     "<br><i>" + pvLine(nullPos, nullAn.lines[0].pv, lvl == Level::Beginner ? 4 : 6) + "</i>");
+		std::string pvStr = pvLine(nullPos, nullAn.lines[0].pv, lvl == Level::Beginner ? 4 : 6);
+		plainBullets.push_back(tSan + " (" + threatEval + ", -" + std::to_string((int)std::lround(std::max(0.0, swing))) + "% win chance)" +
+		                       (d.empty() ? "" : " — " + joinAnd(d) + ".") + " Line: " + pvStr);
+		htmlBullets.push_back("<b>" + tSan + "</b> (" + threatEval + ", swings win chances by -" + std::to_string((int)std::lround(std::max(0.0, swing))) + "%)" +
+		                      (d.empty() ? "" : " — " + joinAnd(d)) + "<br><i>" + pvStr + "</i>");
 		if (haveTm) r.arrows.push_back(tm.uci());
 		for (size_t i = 1; i < nullAn.lines.size() && i < 3; i++) {
 			Move tm2;
@@ -516,22 +728,37 @@ inline AskAnswer answerThreatsEngine(const Position &p, const Analysis &cur, con
 			double sw2 = winPct(curScoreForMe) - winPct(nullAn.lines[i].score.neg());
 			if (sw2 >= 8.0) {
 				Score w2 = whitePov(nullAn.lines[i].score, opp);
-				bulletsOut.push_back("<b>" + nullPos.san(tm2) + "</b> (" + fmtEval(w2) + ")<br><i>" + pvLine(nullPos, nullAn.lines[i].pv, 4) + "</i>");
+				std::string s2 = pvLine(nullPos, nullAn.lines[i].pv, 4);
+				plainBullets.push_back(nullPos.san(tm2) + " (" + fmtEval(w2) + ") — Line: " + s2);
+				htmlBullets.push_back("<b>" + nullPos.san(tm2) + "</b> (" + fmtEval(w2) + ")<br><i>" + s2 + "</i>");
 				r.arrows.push_back(tm2.uci());
 			}
 		}
-		r.html = "<b>" + oppNm + "'s threats · " + sfTag(cur, p) + "</b>"
-		         "<p>If you passed your turn, Stockfish" + dTag + " would play:</p>" + bullets(bulletsOut);
+		r.sections.push_back({"If opponent moved now", plainBullets});
+		r.steps = narratePv(nullPos, nullAn.lines[0].pv, lvl == Level::Beginner ? 4 : 6);
+		r.previewFen = nullPos.fen();
+		r.previewUcis = nullAn.lines[0].pv;
+		r.html = "<b>" + r.title + " · " + sfTag(cur, p) + "</b><p>If you passed your turn, Stockfish" + dTag + " would play:</p>" + bullets(htmlBullets);
 	} else {
-		r.html = "<b>No severe immediate threat · " + sfTag(cur, p) + "</b>"
-		         "<p>Even if you passed your turn, Stockfish" + dTag + " gives " + oppNm + " <b>" + tSan + "</b> (" + threatEval + ", only ~" + std::to_string(cpSwing) + " cp swing).</p>";
+		r.title = "No severe immediate threat";
+		r.badgeColor = "#43b860";
+		r.summary = "Even if you passed your turn, Stockfish" + dTag + " gives " + oppNm + " " + tSan + " (" + threatEval + ", only ~" + std::to_string(cpSwing) + " cp swing).";
+		if (!cur.lines.empty() && !cur.lines[0].pv.empty()) {
+			r.steps = narratePv(p, cur.lines[0].pv, lvl == Level::Beginner ? 4 : 6);
+			r.previewFen = p.fen();
+			r.previewUcis = cur.lines[0].pv;
+		}
+		r.html = "<b>" + r.title + " · " + sfTag(cur, p) + "</b><p>" + r.summary + "</p>";
 	}
 	if (!cur.lines.empty() && !cur.lines[0].pv.empty()) {
 		Move bm;
 		if (findLegal(p, cur.lines[0].pv[0], bm)) {
-			r.html += "<p><b>Stockfish's best reply:</b> " + p.san(bm) + " (" + pvLine(p, cur.lines[0].pv, lvl == Level::Beginner ? 4 : 6) + ")</p>";
+			std::string replyLine = pvLine(p, cur.lines[0].pv, lvl == Level::Beginner ? 4 : 6);
+			r.sections.push_back({"Strongest response", {"Stockfish recommends " + p.san(bm) + " (" + replyLine + ")."}});
+			r.html += "<p><b>Stockfish's best reply:</b> " + p.san(bm) + " (" + replyLine + ").</p>";
 		}
 	}
+	r.followUps = {"What should I play here?", "Any tactics here?", "Best plan here?"};
 	return r;
 }
 
@@ -547,20 +774,23 @@ inline AskAnswer answerTacticsEngine(const Position &p, const Analysis &a, Level
 	bool sharp = (best.mate && best.v > 0) || (secondWp >= 0 && bestWp - secondWp >= 12.0);
 	bool losing = (best.mate && best.v < 0) || bestWp <= 25.0;
 
-	r.html = "<b>Tactical scan · " + sfTag(a, p) + "</b>";
+	r.title = "Tactical scan";
+	r.evalTag = sfTag(a, p);
 	if (best.mate && best.v > 0) {
-		r.html += "<p><b>Forced mate found!</b> Stockfish sees <b>" + san + "</b> leading to mate in " + std::to_string(best.v) + ".</p>";
+		r.badgeColor = "#1bc5de";
+		r.summary = "Forced checkmate sequence available: Stockfish identifies " + san + " leading to mate in " + std::to_string(best.v) + ".";
 	} else if (sharp) {
-		r.html += "<p><b>Critical tactical move:</b> Stockfish clearly prefers <b>" + san + "</b> (" + std::to_string((int)std::lround(bestWp)) + "% vs " + std::to_string((int)std::lround(secondWp)) + "% for #2).</p>";
+		r.badgeColor = "#4a90ff";
+		r.summary = "Sharp tactical moment: Stockfish clearly favours " + san + " (" + std::to_string((int)std::lround(bestWp)) + "% vs " + std::to_string((int)std::lround(secondWp)) + "% for the runner-up).";
 	} else if (losing) {
-		r.html += "<p>Stockfish shows the position is under heavy tactical pressure. Best defence: <b>" + san + "</b>.</p>";
+		r.badgeColor = "#f28320";
+		r.summary = "Position under heavy tactical pressure. Stockfish's most resilient defence is " + san + ".";
 	} else {
-		r.html += "<p>Stockfish finds no forced mate or decisive single-move tactical win. Top move: <b>" + san + "</b>.</p>";
+		r.summary = "No forced mate or decisive single-move tactic is present. Stockfish's top choice is " + san + ".";
 	}
+
 	auto pvNotes = haveBm ? firstN(describeMove(p, bm), 3) : std::vector<std::string>{};
-	if (!pvNotes.empty()) r.html += "<p><b>" + san + ":</b> " + cap(joinAnd(pvNotes)) + ".</p>";
-	r.html += "<p><b>Stockfish line:</b> " + pvLine(p, a.lines[0].pv, lvl == Level::Beginner ? 4 : 8) + "</p>";
-	if (haveBm) r.arrows.push_back(bm.uci());
+	if (!pvNotes.empty()) r.sections.push_back({"Top move (" + san + ")", {cap(joinAnd(pvNotes)) + "."}});
 
 	auto s = tacticalScan(p);
 	std::vector<std::string> extra;
@@ -568,8 +798,19 @@ inline AskAnswer answerTacticsEngine(const Position &p, const Analysis &a, Level
 	for (auto &x : s.pins) extra.push_back(x);
 	if (!extra.empty()) {
 		if (extra.size() > 3) extra.resize(3);
-		r.html += "<p><b>Board features to watch:</b></p>" + bullets(extra);
+		r.sections.push_back({"Board features to watch", extra});
 	}
+
+	r.steps = narratePv(p, a.lines[0].pv, lvl == Level::Beginner ? 4 : 6);
+	r.previewFen = p.fen();
+	r.previewUcis = a.lines[0].pv;
+	if (haveBm) r.arrows.push_back(bm.uci());
+	r.followUps = {"What's the threat?", "Other options?", "Give me a tactics puzzle"};
+
+	r.html = "<b>Tactical scan · " + sfTag(a, p) + "</b><p>" + r.summary + "</p>";
+	if (!pvNotes.empty()) r.html += "<p><b>" + san + ":</b> " + cap(joinAnd(pvNotes)) + ".</p>";
+	r.html += "<p><b>Stockfish line:</b> " + pvLine(p, a.lines[0].pv, lvl == Level::Beginner ? 4 : 8) + "</p>";
+	if (!extra.empty()) r.html += "<p><b>Board features to watch:</b></p>" + bullets(extra);
 	return r;
 }
 
@@ -577,28 +818,44 @@ inline AskAnswer answerOpeningEngine(const Position &p, const Analysis &a, const
 	AskAnswer r;
 	const BookEntry *e = Book::get().find(p);
 	std::string evalHeader = sfTag(a, p);
+	r.evalTag = evalHeader;
+	r.badgeColor = "#d4a862";
+
 	if (e && e->ply > 0) {
-		r.html = "<b>" + e->name + (e->eco.empty() ? "" : " (" + e->eco + ")") + " · " + evalHeader + "</b>";
+		r.title = e->name + (e->eco.empty() ? "" : " (" + e->eco + ")");
 		std::string idea = openingIdea(e->name);
+		r.summary = !idea.empty() ? idea : "You are currently following recognized opening theory.";
+		r.html = "<b>" + r.title + " · " + evalHeader + "</b>";
 		if (!idea.empty()) r.html += "<p>" + idea + "</p>";
 		if (!e->next.empty()) {
 			auto nextMoves = e->next.size() > 4 ? std::vector<std::string>(e->next.begin(), e->next.begin() + 4) : e->next;
+			r.sections.push_back({"Main book continuations", {joinAnd(nextMoves) + "."}});
 			r.html += "<p><b>Book moves:</b> " + joinAnd(nextMoves) + ".</p>";
 		}
 	} else if (!lastOp.empty()) {
-		r.html = "<b>Out of book (" + lastOp + ") · " + evalHeader + "</b>";
+		r.title = "Out of book (" + lastOp + ")";
 		std::string idea = openingIdea(lastOp);
+		r.summary = !idea.empty() ? idea : "The game has stepped out of main book theory into independent play.";
+		r.html = "<b>" + r.title + " · " + evalHeader + "</b>";
 		if (!idea.empty()) r.html += "<p>" + idea + "</p>";
 	} else {
+		r.title = "Out of opening book";
+		r.summary = "This structure is outside the built-in opening book; Stockfish evaluates the position directly.";
 		r.html = "<b>Position not in opening book · " + evalHeader + "</b>";
 	}
 	if (!a.lines.empty() && !a.lines[0].pv.empty()) {
 		Move bm;
 		if (findLegal(p, a.lines[0].pv[0], bm)) {
-			r.html += "<p><b>Stockfish's choice here:</b> " + p.san(bm) + " (" + pvLine(p, a.lines[0].pv, lvl == Level::Beginner ? 4 : 6) + ").</p>";
+			std::string lineStr = pvLine(p, a.lines[0].pv, lvl == Level::Beginner ? 4 : 6);
+			r.sections.push_back({"Stockfish's choice here", {p.san(bm) + " (" + lineStr + ")."}});
+			r.steps = narratePv(p, a.lines[0].pv, lvl == Level::Beginner ? 4 : 6);
+			r.previewFen = p.fen();
+			r.previewUcis = a.lines[0].pv;
+			r.html += "<p><b>Stockfish's choice here:</b> " + p.san(bm) + " (" + lineStr + ").</p>";
 			r.arrows.push_back(bm.uci());
 		}
 	}
+	r.followUps = {"Opening principles", "Best plan here?", "What's the threat?"};
 	return r;
 }
 
@@ -606,7 +863,13 @@ inline AskAnswer answerEvaluate(const Position &p, const Analysis &a, Level lvl)
 	AskAnswer r;
 	if (a.lines.empty()) { r.html = "Stockfish could not evaluate this position."; return r; }
 	Score w = whitePov(a.lines[0].score, p.stm);
-	r.html = "<b>" + sfTag(a, p) + " · " + evalPlain(w, p, lvl) + ".</b>";
+	std::string assessment = cap(evalPlain(w, p, lvl)) + ".";
+	r.title = "Position evaluation";
+	r.evalTag = sfTag(a, p);
+	r.evalAfter = fmtEval(w);
+	r.evalAfterPlain = assessment;
+	r.summary = assessment;
+
 	Feat fw = features(p, WHITE), fb = features(p, BLACK);
 	std::vector<std::string> v;
 	int md = matDiff(p, WHITE);
@@ -616,61 +879,150 @@ inline AskAnswer answerEvaluate(const Position &p, const Analysis &a, Level lvl)
 	if (std::abs(fw.mobility - fb.mobility) >= 6) v.push_back(std::string(fw.mobility > fb.mobility ? "White" : "Black") + "'s pieces are more active (" + std::to_string(std::max(fw.mobility, fb.mobility)) + " vs " + std::to_string(std::min(fw.mobility, fb.mobility)) + " possible moves).");
 	if (fw.pair != fb.pair) v.push_back(std::string(fw.pair ? "White" : "Black") + " has the bishop pair.");
 	for (int c : {WHITE, BLACK}) for (int s = 0; s < 64; s++) if (p.b[s] == (c == WHITE ? PAWN : -PAWN) && passedPawn(p, s, c)) v.push_back(colorName(c) + " has a passed pawn on " + sqName(s) + ".");
+	if (!v.empty()) r.sections.push_back({"Key positional factors", v});
+
+	r.html = "<b>" + sfTag(a, p) + " · " + assessment + "</b>";
 	if (!v.empty()) r.html += bullets(v);
 	if (!a.lines[0].pv.empty()) {
 		Move m;
 		if (findLegal(p, a.lines[0].pv[0], m)) {
-			r.html += "<p><b>Best move:</b> " + p.san(m) + " (" + pvLine(p, a.lines[0].pv, lvl == Level::Beginner ? 4 : 6) + ").</p>";
+			std::string lineStr = pvLine(p, a.lines[0].pv, lvl == Level::Beginner ? 4 : 6);
+			r.sections.push_back({"Top continuation", {p.san(m) + " (" + lineStr + ")."}});
+			r.steps = narratePv(p, a.lines[0].pv, lvl == Level::Beginner ? 4 : 6);
+			r.previewFen = p.fen();
+			r.previewUcis = a.lines[0].pv;
+			r.html += "<p><b>Best move:</b> " + p.san(m) + " (" + lineStr + ").</p>";
 			r.arrows.push_back(m.uci());
 		}
 	}
+	r.followUps = {"What should I play here?", "Best plan here?", "What's the threat?"};
 	return r;
 }
 
 inline AskAnswer answerPlan(const Position &p, const Analysis &a, Level lvl) {
 	AskAnswer r;
 	int me = p.stm;
-	r.html = "<b>Plan for " + colorName(me) + " · " + sfTag(a, p) + "</b>";
+	r.title = "Plan for " + colorName(me);
+	r.evalTag = sfTag(a, p);
+	r.html = "<b>" + r.title + " · " + r.evalTag + "</b>";
 	if (!a.lines.empty() && !a.lines[0].pv.empty()) {
 		Move m;
 		if (findLegal(p, a.lines[0].pv[0], m)) {
 			auto d = firstN(describeMove(p, m), 3);
+			r.summary = "Concrete starting move: " + p.san(m) + (d.empty() ? "." : " — it " + joinAnd(d) + ".");
+			r.steps = narratePv(p, a.lines[0].pv, lvl == Level::Beginner ? 4 : 6);
+			r.previewFen = p.fen();
+			r.previewUcis = a.lines[0].pv;
 			r.html += "<p><b>Concrete Stockfish move:</b> " + p.san(m) + (d.empty() ? "." : " — it " + joinAnd(d) + ".") +
 			          "<br><i>" + pvLine(p, a.lines[0].pv, lvl == Level::Beginner ? 4 : 8) + "</i></p>";
 			r.arrows.push_back(m.uci());
 		}
 	}
-	r.html += "<p><b>Supporting ideas:</b></p>" + bullets(planIdeas(p, me, lvl));
+	auto ideas = planIdeas(p, me, lvl);
+	if (r.summary.empty() && !ideas.empty()) r.summary = ideas.front();
+	r.sections.push_back({"Supporting ideas", ideas});
+	r.followUps = {"What should I play here?", "What's the threat?", "Other options?"};
+	r.html += "<p><b>Supporting ideas:</b></p>" + bullets(ideas);
 	return r;
 }
 
 inline AskAnswer answerUnknownEngine(const Position &p, const Analysis &a, Level lvl) {
 	AskAnswer r;
-	if (a.lines.empty() || a.lines[0].pv.empty()) { r.html = unknownHtml(); return r; }
+	if (a.lines.empty() || a.lines[0].pv.empty()) {
+		r.title = "Stockfish Coach";
+		r.summary = "Try asking about the best move, threats, tactics, plans, or a specific move.";
+		r.followUps = {"What should I play here?", "What's the threat?", "Best plan here?", "Help"};
+		r.html = unknownHtml();
+		return r;
+	}
 	Move m;
 	bool haveM = findLegal(p, a.lines[0].pv[0], m);
+	std::string assess = cap(evalSentence(a, p, lvl)) + ".";
+	r.title = "Stockfish live reading";
+	r.evalTag = sfTag(a, p);
+	r.summary = assess + (haveM ? " Top move: " + p.san(m) + "." : "");
+	r.sections.push_back({"Suggested questions", {
+	    "What's the threat? / Any tactics here?",
+	    "Best plan here? / Other options?",
+	    "Is Nf3 a good move? (or test any move)",
+	}});
+	if (haveM) {
+		r.steps = narratePv(p, a.lines[0].pv, lvl == Level::Beginner ? 4 : 6);
+		r.previewFen = p.fen();
+		r.previewUcis = a.lines[0].pv;
+		r.arrows.push_back(m.uci());
+	}
+	r.followUps = {"What should I play here?", "What's the threat?", "Best plan here?", "Other options?"};
 	r.html = "<b>" + sfTag(a, p) + "</b>"
-	         "<p>I didn't recognize that exact phrasing, so here is Stockfish's live reading of the position: " +
+	         "<p>Here is Stockfish's live reading of the position: " +
 	         evalSentence(a, p, lvl) + (haveM ? ". Top move: <b>" + p.san(m) + "</b> (" + pvLine(p, a.lines[0].pv, lvl == Level::Beginner ? 4 : 6) + ")." : ".") + "</p>"
 	         "<p>You can also ask: <i>What's the threat?</i>, <i>Best plan?</i>, <i>Is Nf3 good?</i>, or <i>Other options?</i></p>";
-	if (haveM) r.arrows.push_back(m.uci());
 	return r;
 }
 
-inline std::string reviewHtml(const Review &r, Level lvl, bool withLine = true) {
-	std::string h = "<b>" + moveLabel(r) + std::string(clsSymbol(r.cls)) + " - " + r.cls + "</b>";
+inline AskAnswer answerWhyReview(const Review &r, Level lvl, bool withLine = true) {
+	AskAnswer a;
+	std::string sym = clsSymbol(r.cls);
+	a.title = moveLabel(r) + (sym.empty() ? "" : sym) + " · " + r.cls;
+	a.badgeColor = clsHexColor(r.cls);
+	a.evalTag = (!r.evalBeforeShort.empty() && !r.evalAfterShort.empty() && isBadCls(r.cls))
+	                ? "Stockfish " + r.evalBeforeShort + " → " + r.evalAfterShort
+	                : (!r.evalAfterShort.empty() ? "Stockfish " + r.evalAfterShort : "Stockfish");
+	a.evalBefore = r.evalBeforeShort;
+	a.evalAfter = r.evalAfterShort;
+	a.evalBeforePlain = r.evalBeforePlain;
+	a.evalAfterPlain = r.evalAfterPlain;
+	a.wpBefore = (int)std::lround(r.wpBest);
+	a.wpAfter = (int)std::lround(r.wpPlayed);
+	a.summary = !r.special.empty() ? (r.summary.empty() ? r.special : r.summary + " " + r.special) : r.summary;
+
+	std::vector<std::string> analysis;
+	for (auto &s : r.what) analysis.push_back(s);
+	for (auto &s : r.why) analysis.push_back(s);
+	if (!analysis.empty()) a.sections.push_back({isBadCls(r.cls) ? "What changed" : "Why it works", analysis});
+	if (!r.fix.empty()) a.sections.push_back({"Stronger option", r.fix});
+	if (!r.idea.empty()) a.sections.push_back({"Move ideas", r.idea});
+	if (!r.lesson.empty() && lvl != Level::Advanced) a.sections.push_back({"Key principle", {r.lesson}});
+	if (!r.think.empty()) a.sections.push_back({"Next time, ask yourself", {r.think}});
+
+	if (!r.bestSteps.empty() && (isBadCls(r.cls) || r.afterSteps.empty())) {
+		a.steps = r.bestSteps;
+		a.previewFen = r.before.fen();
+		a.previewUcis = r.bestPv;
+	} else if (!r.afterSteps.empty()) {
+		a.steps = r.afterSteps;
+		a.previewFen = r.before.after(r.m).fen();
+		a.previewUcis = r.afterPv;
+	}
+	if (!r.theme.empty()) {
+		if (auto *ti = themeInfo(r.theme)) {
+			if (ti->lesson && *ti->lesson) {
+				a.action = "lesson";
+				a.arg = ti->lesson;
+			}
+		}
+	}
+	if (isBadCls(r.cls)) {
+		a.followUps = {"What's the threat?", "Best plan here?", "Other options?", "Give me a puzzle"};
+	} else {
+		a.followUps = {"What's the threat?", "Best plan here?", "Any tactics here?"};
+	}
+
+	std::string h = "<b>" + moveLabel(r) + sym + " - " + r.cls + "</b>";
 	if (!r.evalAfterPlain.empty()) h += "<p><i>" + r.evalBeforePlain + " → " + r.evalAfterPlain + "</i></p>";
 	if (!r.summary.empty()) h += "<p>" + r.summary + "</p>";
 	if (!r.special.empty()) h += "<p><i>" + r.special + "</i></p>";
-	std::vector<std::string> v;
-	for (auto &s : r.what) v.push_back(s);
-	for (auto &s : r.why) v.push_back(s);
-	if (!v.empty()) h += bullets(v);
-	if (!r.fix.empty()) h += "<p><b>Instead:</b></p>" + bullets(r.fix);
+	if (!analysis.empty()) h += bullets(analysis);
+	if (!r.fix.empty()) h += "<p><b>Stronger option:</b></p>" + bullets(r.fix);
 	if (!r.lesson.empty() && lvl != Level::Advanced) h += "<p><b>Lesson:</b> " + r.lesson + "</p>";
 	if (!r.think.empty()) h += "<p><b>Ask yourself next time:</b> " + r.think + "</p>";
 	(void)withLine;
-	return h;
+	a.html = h;
+	return a;
+}
+
+inline std::string reviewHtml(const Review &r, Level lvl, bool withLine = true) {
+	return answerWhyReview(r, lvl, withLine).html;
 }
 
 } // namespace ch

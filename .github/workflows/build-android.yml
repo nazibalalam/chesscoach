@@ -28,30 +28,35 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
 
-      - name: Verify bundled Stockfish lite-single binary
+      - name: Verify bundled Stockfish lite-single binaries
         run: |
           python3 - <<'PY'
           import hashlib, pathlib, re, sys
 
-          so_path = pathlib.Path("app/src/main/jniLibs/arm64-v8a/libstockfish.so")
-          if not so_path.is_file():
-              sys.exit(f"Error: bundled Stockfish binary not found at {so_path}")
+          targets = [
+              ("app/src/main/jniLibs/arm64-v8a/libstockfish.so", 183, "AArch64"),
+              ("app/src/main/jniLibs/x86_64/libstockfish.so", 62, "x86-64"),
+          ]
+          for path_str, expected_machine, label in targets:
+              so_path = pathlib.Path(path_str)
+              if not so_path.is_file():
+                  sys.exit(f"Error: bundled Stockfish binary not found at {so_path}")
 
-          data = so_path.read_bytes()
-          size_mb = len(data) / (1024 * 1024)
-          print(f"Found {so_path}: {len(data)} bytes ({size_mb:.2f} MiB)")
+              data = so_path.read_bytes()
+              size_mb = len(data) / (1024 * 1024)
+              print(f"Found {so_path}: {len(data)} bytes ({size_mb:.2f} MiB)")
 
-          if len(data) == 0 or len(data) > 20 * 1024 * 1024:
-              sys.exit(f"Error: unexpected Stockfish binary size {len(data)} bytes (expected lite-single < 20 MiB)")
-          if data[:4] != b"\x7fELF" or int.from_bytes(data[18:20], "little") != 183:
-              sys.exit("Error: libstockfish.so is not a valid AArch64 ELF binary")
+              if len(data) == 0 or len(data) > 20 * 1024 * 1024:
+                  sys.exit(f"Error: unexpected Stockfish binary size {len(data)} bytes (expected lite-single < 20 MiB)")
+              if data[:4] != b"\x7fELF" or int.from_bytes(data[18:20], "little") != expected_machine:
+                  sys.exit(f"Error: {so_path} is not a valid {label} ELF binary")
 
-          nnues = sorted(set(m.decode() for m in re.findall(rb"nn-[0-9a-f]{12}\.nnue", data)))
-          print("Embedded NNUE refs:", nnues)
-          if "nn-61e7af4bb97d.nnue" not in nnues or "nn-1a298aa575a0.nnue" in nnues:
-              sys.exit(f"Error: expected Stockfish lite-single net nn-61e7af4bb97d.nnue, found {nnues}")
+              nnues = sorted(set(m.decode() for m in re.findall(rb"nn-[0-9a-f]{12}\.nnue", data)))
+              print(f"  {label} embedded NNUE refs:", nnues)
+              if "nn-61e7af4bb97d.nnue" not in nnues or "nn-1a298aa575a0.nnue" in nnues:
+                  sys.exit(f"Error: expected Stockfish lite-single net nn-61e7af4bb97d.nnue, found {nnues}")
 
-          print("SHA-256:", hashlib.sha256(data).hexdigest())
+              print(f"  {label} SHA-256:", hashlib.sha256(data).hexdigest())
           PY
 
       - name: Set up JDK 21
@@ -122,8 +127,10 @@ jobs:
         env:
           OBJDUMP: ${{ env.ANDROID_HOME }}/ndk/28.0.12674087/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-objdump
         run: |
-          echo "=== libstockfish.so ==="
-          "$OBJDUMP" -p app/src/main/jniLibs/arm64-v8a/libstockfish.so | grep -E "LOAD|align" || true
+          for abi in arm64-v8a x86_64; do
+            echo "=== $abi/libstockfish.so ==="
+            "$OBJDUMP" -p "app/src/main/jniLibs/$abi/libstockfish.so" | grep -E "LOAD|align" || true
+          done
           echo "=== libchesscoach_native.so ==="
           JNI_SO="$(find app/build -name libchesscoach_native.so | head -n1 || true)"
           if [[ -n "$JNI_SO" ]]; then
@@ -139,21 +146,20 @@ jobs:
           import hashlib, pathlib, sys, zipfile
 
           apk_path = pathlib.Path("app/build/outputs/apk/debug/app-debug.apk")
-          so_path = pathlib.Path("app/src/main/jniLibs/arm64-v8a/libstockfish.so")
           if not apk_path.is_file():
               sys.exit(f"Error: APK not found at {apk_path}")
 
-          expected = so_path.read_bytes()
           with zipfile.ZipFile(apk_path, "r") as zf:
-              entry = "lib/arm64-v8a/libstockfish.so"
-              if entry not in zf.namelist():
-                  sys.exit(f"Error: {entry} missing from {apk_path}")
-              packaged = zf.read(entry)
-
-          if hashlib.sha256(packaged).hexdigest() != hashlib.sha256(expected).hexdigest():
-              sys.exit("Error: libstockfish.so inside APK does not match bundled lite-single binary")
-
-          print(f"Verified APK entry {entry}: {len(packaged)} bytes (lite-single SHA-256 match)")
+              for abi in ("arm64-v8a", "x86_64"):
+                  so_path = pathlib.Path(f"app/src/main/jniLibs/{abi}/libstockfish.so")
+                  expected = so_path.read_bytes()
+                  entry = f"lib/{abi}/libstockfish.so"
+                  if entry not in zf.namelist():
+                      sys.exit(f"Error: {entry} missing from {apk_path}")
+                  packaged = zf.read(entry)
+                  if hashlib.sha256(packaged).hexdigest() != hashlib.sha256(expected).hexdigest():
+                      sys.exit(f"Error: {entry} inside APK does not match bundled lite-single binary")
+                  print(f"Verified APK entry {entry}: {len(packaged)} bytes (lite-single SHA-256 match)")
           PY
 
       - name: Upload downloadable APK

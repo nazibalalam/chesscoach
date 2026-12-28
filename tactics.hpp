@@ -151,6 +151,47 @@ inline Position playPv(Position p, const std::vector<std::string> &pv, size_t pl
 	return p;
 }
 
+struct PvStep {
+	int plyOffset = 0;
+	std::string moveLabel;
+	std::string uci;
+	std::string san;
+	std::string note;
+};
+
+inline std::vector<std::string> describeMove(const Position &P, const Move &m, int recapSq);
+
+inline std::vector<PvStep> narratePv(Position p, const std::vector<std::string> &pv, size_t maxSteps = 6, int initialRecapSq = -1) {
+	std::vector<PvStep> out;
+	int recapSq = initialRecapSq;
+	for (size_t i = 0; i < pv.size() && i < maxSteps; i++) {
+		Move m;
+		if (!findLegal(p, pv[i], m)) break;
+		std::string san = p.san(m);
+		std::string lbl = std::to_string(p.full) + (p.stm == WHITE ? ". " : "... ") + san;
+		auto d = describeMove(p, m, recapSq);
+		if (d.size() > 2) d.resize(2);
+		std::string note;
+		std::string side = colorName(p.stm);
+		if (!d.empty()) {
+			note = side + " " + joinAnd(d) + ".";
+		} else {
+			int t = typeOf(p.b[m.from]);
+			if (isCastle(p, m)) {
+				note = side + " castles to safeguard the king.";
+			} else if (t == PAWN) {
+				note = side + " advances the pawn to " + sqName(m.to) + ".";
+			} else {
+				note = side + " repositions the " + std::string(pieceName(t)) + " to " + sqName(m.to) + ".";
+			}
+		}
+		out.push_back({(int)i, lbl, m.uci(), san, note});
+		recapSq = capturedType(p, m) ? m.to : -1;
+		p = p.after(m);
+	}
+	return out;
+}
+
 // ------------------------------------------------------------- loose pieces
 // Pieces of colour c that the opponent could win by capturing right now (SEE >= 1), excluding the king.
 inline std::vector<int> loosePieces(const Position &p, int c) {
@@ -433,16 +474,16 @@ inline Feat features(const Position &p, int c) {
 inline std::vector<std::string> featureReasons(const Feat &B, const Feat &X, const std::string &bestSan, const std::string &san, const Voice &v) {
 	std::vector<std::string> r;
 	bool adv = v.lvl == Level::Advanced;
-	if (B.castled && !X.castled && B.shield >= X.shield) r.push_back("King safety: " + bestSan + " gets " + v.P + " king to safety, while after " + san + " it stays in the centre where it can be attacked.");
-	else if (B.shield - X.shield >= 1) r.push_back("King safety: after " + san + " " + v.P + " pawn shield is thinner (" + std::to_string(X.shield) + " pawns near the king instead of " + std::to_string(B.shield) + ").");
-	if (X.kingAtk - B.kingAtk >= 2) r.push_back("King exposure: after " + san + " the opponent controls " + std::to_string(X.kingAtk) + " squares around " + v.P + " king, versus " + std::to_string(B.kingAtk) + " after " + bestSan + ".");
-	if (B.develop - X.develop >= 1) r.push_back("Development: " + bestSan + " brings another knight or bishop into play" + (adv ? "" : " (" + std::to_string(B.develop) + " developed pieces instead of " + std::to_string(X.develop) + ")") + ".");
-	if (B.mobility - X.mobility >= 4) r.push_back("Piece activity: after " + bestSan + " " + v.P + " pieces have " + std::to_string(B.mobility) + " possible moves, after " + san + " only " + std::to_string(X.mobility) + ". More mobility means more threats and more options.");
-	if (B.center - X.center >= 2) r.push_back("Centre control: after " + san + " " + v.P + " pieces and pawns control fewer of the central squares (d4, e4, d5, e5) than after " + bestSan + ". Pieces aimed at the centre reach both wings quickly.");
-	if (X.doubled > B.doubled) r.push_back("Pawn structure: " + san + " leaves " + v.P + " pawns doubled, which makes them harder to defend and advance.");
-	else if (X.isolated > B.isolated) r.push_back("Pawn structure: " + san + " leaves an isolated pawn that no neighbouring pawn can protect.");
-	if (B.pair && !X.pair) r.push_back("Bishop pair: " + bestSan + " keeps both bishops, a long-term advantage in open positions.");
-	if (B.openRooks - X.openRooks >= 1) r.push_back("Rook activity: " + bestSan + " puts a rook on an open file where it can invade.");
+	if (B.castled && !X.castled && B.shield >= X.shield) r.push_back("King safety: " + bestSan + " castles " + v.P + " king into shelter, while " + san + " keeps it in the centre.");
+	else if (B.shield - X.shield >= 1) r.push_back("King safety: " + bestSan + " keeps a fuller pawn shield (" + std::to_string(B.shield) + " pawns near the king vs " + std::to_string(X.shield) + " after " + san + ").");
+	if (X.kingAtk - B.kingAtk >= 2) r.push_back("King activity & safety: after " + bestSan + ", the opponent targets " + std::to_string(B.kingAtk) + " squares around " + v.P + " king vs " + std::to_string(X.kingAtk) + " after " + san + ".");
+	if (B.develop - X.develop >= 1) r.push_back("Development: " + bestSan + " activates another minor piece" + (adv ? "" : " (" + std::to_string(B.develop) + " developed vs " + std::to_string(X.develop) + ")") + ".");
+	if (B.mobility - X.mobility >= 4) r.push_back("Piece activity: after " + bestSan + ", " + v.P + " pieces have " + std::to_string(B.mobility) + " legal moves vs " + std::to_string(X.mobility) + " after " + san + ". Greater mobility opens more tactical and positional choices.");
+	if (B.center - X.center >= 2) r.push_back("Centre control: " + bestSan + " claims more influence over the central squares (d4, e4, d5, e5) than " + san + ", helping pieces shift quickly to either wing.");
+	if (X.doubled > B.doubled) r.push_back("Pawn structure: " + bestSan + " preserves cleaner pawns, whereas " + san + " creates doubled pawns that are harder to support.");
+	else if (X.isolated > B.isolated) r.push_back("Pawn structure: " + bestSan + " keeps pawns connected, while " + san + " leaves an isolated pawn without pawn support.");
+	if (B.pair && !X.pair) r.push_back("Bishop pair: " + bestSan + " retains both bishops, a useful long-term asset in open positions.");
+	if (B.openRooks - X.openRooks >= 1) r.push_back("Rook activity: " + bestSan + " places a rook on an open file where it can exert pressure.");
 	if (r.size() > 3) r.resize(3);
 	return r;
 }
@@ -543,7 +584,7 @@ inline std::vector<std::string> describeMove(const Position &P, const Move &m, i
 	return out;
 }
 
-// Things a move did badly in a quiet sense (used when there is no tactic to blame)
+// Constructive positional notes when there is no concrete tactical loss
 inline std::vector<std::string> flawsOf(const Position &P, const Move &m, const Voice &v) {
 	std::vector<std::string> out;
 	int mover = P.stm, t = typeOf(P.b[m.from]);
@@ -551,9 +592,9 @@ inline std::vector<std::string> flawsOf(const Position &P, const Move &m, const 
 	int backR = mover == WHITE ? 0 : 7;
 	int mask = mover == WHITE ? 3 : 12;
 	if (!isCastle(P, m) && (P.castle & mask) == mask && (A.castle & mask) == 0)
-		out.push_back("it gives up the right to castle");
+		out.push_back("moving the king forfeits the option to castle later");
 	else if (!isCastle(P, m) && ((P.castle & mask) != (A.castle & mask)) && (P.castle & mask))
-		out.push_back("it costs a castling right");
+		out.push_back("moving this rook gives up one side's castling option");
 	auto homePieces = [&] {
 		int home = 0;
 		for (int f = 0; f < 8; f++) {
@@ -562,14 +603,14 @@ inline std::vector<std::string> flawsOf(const Position &P, const Move &m, const 
 		}
 		return home;
 	};
-	if (t == QUEEN && P.full <= 8 && homePieces() >= 2) out.push_back("the queen comes out early while minor pieces are still at home - the opponent can gain tempo by attacking it");
+	if (t == QUEEN && P.full <= 8 && homePieces() >= 2) out.push_back("bringing the queen out early while minor pieces are still at home lets the opponent gain tempo by challenging it");
 	if (P.full <= 10 && (t == KNIGHT || t == BISHOP) && rankOf(m.from) != backR && homePieces() >= 2)
-		out.push_back("a piece that is already developed moves again while other pieces still sit at home");
-	if (t == KNIGHT && (fileOf(m.to) == 0 || fileOf(m.to) == 7) && !capturedType(P, m)) out.push_back("a knight on the edge controls fewer squares (\"a knight on the rim is dim\")");
+		out.push_back("re-moving an already developed piece delays bringing the remaining minor pieces into play");
+	if (t == KNIGHT && (fileOf(m.to) == 0 || fileOf(m.to) == 7) && !capturedType(P, m)) out.push_back("a knight on the edge of the board covers fewer central squares than one developed toward the centre");
 	if (t == PAWN && fileOf(m.from) >= 5) {
 		int k = P.kingSq(mover);
 		if (k >= 0 && rankOf(k) == backR && fileOf(k) >= 5 && !isCastle(P, m) && P.full > 3)
-			out.push_back("it loosens the pawn shield in front of " + v.P + " king");
+			out.push_back("advancing this pawn opens squares in front of " + v.P + " king");
 	}
 	return out;
 }

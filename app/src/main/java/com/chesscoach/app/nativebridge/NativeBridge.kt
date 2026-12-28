@@ -99,7 +99,8 @@ object NativeBridge {
     external fun nativeFlip(): String
     external fun nativeToggleBestArrow(): String
 
-    external fun nativeStartPreview(kind: String, ply: Int, altIndex: Int): String
+    external fun nativeStartPreview(kind: String, ply: Int, altIndex: Int, stepIdx: Int = 0): String
+    external fun nativeStartPreviewLine(fen: String, uciMoves: Array<String>, stepIdx: Int = 0): String
     external fun nativeStepPreview(delta: Int): String
     external fun nativeEndPreview(): String
 

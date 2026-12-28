@@ -38,6 +38,7 @@ import androidx.compose.material.icons.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Lightbulb
 import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Timeline
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -60,12 +61,12 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.chesscoach.app.nativebridge.AskChatItem
 import com.chesscoach.app.nativebridge.MoveItemDto
+import com.chesscoach.app.nativebridge.PvStepDto
 import com.chesscoach.app.nativebridge.ReviewDto
 import com.chesscoach.app.nativebridge.SessionSnapshot
 import com.chesscoach.app.nativebridge.TermDto
@@ -73,6 +74,7 @@ import com.chesscoach.app.ui.components.EvalGraph
 import com.chesscoach.app.ui.components.LocalMotionPreferences
 import com.chesscoach.app.ui.components.isFlaggedCls
 import com.chesscoach.app.ui.components.moveLabelForPly
+import com.chesscoach.app.ui.components.normalizeSentenceSpacing
 import com.chesscoach.app.ui.components.simpleHtmlToAnnotated
 import com.chesscoach.app.ui.studio.StudioBadge
 import com.chesscoach.app.ui.studio.StudioButton
@@ -87,7 +89,10 @@ import com.chesscoach.app.ui.theme.MonoFontFamily
 import com.chesscoach.app.ui.theme.StudioMetrics
 import com.chesscoach.app.ui.theme.SurfaceRole
 import com.chesscoach.app.ui.theme.moveClassColor
+import com.chesscoach.app.ui.theme.parseHexColor
 import com.chesscoach.app.ui.theme.studioSurface
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 @Composable
 fun CoachPanel(
@@ -457,15 +462,14 @@ private fun MoveReviewContent(
     val spec = LocalThemeSpec.current
     val c = spec.colors
     val badgeCol = moveClassColor(review.cls, review.color)
-    val evalLine = when {
-        review.evalAfterPlain.isBlank() -> ""
-        review.evalBeforePlain.isNotBlank() && review.evalBeforePlain != review.evalAfterPlain && isFlaggedCls(review.cls) ->
-            "${review.evalBeforePlain} → ${review.evalAfterPlain}"
-        else -> review.evalAfterPlain
+    val headerBadge = when {
+        review.evalAfter.isNotBlank() -> review.evalAfter
+        review.evalAfterPlain.isNotBlank() && review.evalAfterPlain.length <= 18 -> review.evalAfterPlain
+        else -> ""
     }
     var selectedTerm by remember(review.ply) { mutableStateOf<TermDto?>(null) }
 
-    // Layer 1: Always-visible verdict header, plain summary, glossary chips, and primary actions
+    // Layer 1: Always-visible verdict header, Stockfish Before/After comparison, glossary chips, and primary actions
     StudioCard(role = SurfaceRole.Surface, padding = StudioMetrics.SpaceMd) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -491,13 +495,8 @@ private fun MoveReviewContent(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (evalLine.isNotBlank() && evalLine.length <= 30) {
-                StudioBadge(text = evalLine, accentColor = badgeCol)
-            }
-        }
-        if (evalLine.length > 30) {
-            Box(modifier = Modifier.padding(top = StudioMetrics.SpaceXs)) {
-                StudioBadge(text = evalLine, accentColor = badgeCol)
+            if (headerBadge.isNotBlank()) {
+                StudioBadge(text = headerBadge, accentColor = badgeCol)
             }
         }
 
@@ -508,11 +507,30 @@ private fun MoveReviewContent(
         }
         if (review.summary.isNotBlank()) {
             Text(
-                review.summary,
+                normalizeSentenceSpacing(review.summary),
                 style = MaterialTheme.typography.bodyMedium,
                 color = c.textPrimary,
                 modifier = Modifier.padding(top = StudioMetrics.SpaceXs),
             )
+        }
+
+        if (
+            review.evalBefore.isNotBlank() ||
+            review.evalAfter.isNotBlank() ||
+            review.evalBeforePlain.isNotBlank() ||
+            review.evalAfterPlain.isNotBlank()
+        ) {
+            Box(modifier = Modifier.padding(top = StudioMetrics.SpaceSm)) {
+                EvalComparisonCard(
+                    evalBefore = review.evalBefore,
+                    evalAfter = review.evalAfter,
+                    evalBeforePlain = review.evalBeforePlain,
+                    evalAfterPlain = review.evalAfterPlain,
+                    wpBefore = review.wpBest.roundToInt(),
+                    wpAfter = review.wpPlayed.roundToInt(),
+                    accentColor = badgeCol,
+                )
+            }
         }
 
         if (review.terms.isNotEmpty()) {
@@ -566,7 +584,7 @@ private fun MoveReviewContent(
                 StudioButton(label = "Better line", compact = true, onClick = { actions.onStartPreview("best", review.ply) })
             }
             if (review.hasAfterPv && isFlaggedCls(review.cls)) {
-                StudioButton(label = "Punishment", compact = true, onClick = { actions.onStartPreview("played", review.ply) })
+                StudioButton(label = "Continuation", compact = true, onClick = { actions.onStartPreview("played", review.ply) })
             }
             if (review.lesson.isNotBlank()) {
                 StudioButton(
@@ -583,36 +601,110 @@ private fun MoveReviewContent(
         }
     }
 
-    // Layer 2: Expandable deep detail cards with smart per-move auto-expand defaults
+    // Layer 2: Expandable analytical insight section
     val hasWhyDetails = review.what.isNotEmpty() || review.why.isNotEmpty() || review.fix.isNotEmpty() || review.idea.isNotEmpty()
     if (hasWhyDetails) {
-        val whySubtitle = when {
-            review.fix.isNotEmpty() -> review.fix.first()
-            review.why.isNotEmpty() -> review.why.first()
-            review.what.isNotEmpty() -> review.what.first()
-            else -> review.idea.firstOrNull().orEmpty()
-        }
+        val whySubtitle = normalizeSentenceSpacing(
+            when {
+                review.fix.isNotEmpty() -> review.fix.first()
+                review.why.isNotEmpty() -> review.why.first()
+                review.what.isNotEmpty() -> review.what.first()
+                else -> review.idea.firstOrNull().orEmpty()
+            }
+        )
         ExpandableCoachSection(
             key = "why_${review.ply}",
-            title = "Why & how to fix",
+            title = "Analysis & insight",
             subtitle = whySubtitle,
             icon = Icons.Outlined.Info,
             initiallyExpanded = isFlaggedCls(review.cls),
             accentColor = badgeCol,
             testTag = "coach_section_why",
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                review.what.forEach {
-                    Text("• $it", style = MaterialTheme.typography.bodySmall, color = c.textSecondary)
+            Column(verticalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceSm)) {
+                if (review.what.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("What changed", style = MaterialTheme.typography.labelMedium, color = c.textPrimary)
+                        review.what.forEach {
+                            Text("• ${normalizeSentenceSpacing(it)}", style = MaterialTheme.typography.bodySmall, color = c.textSecondary)
+                        }
+                    }
                 }
-                review.why.forEach {
-                    Text("• $it", style = MaterialTheme.typography.bodySmall, color = c.textSecondary)
+                if (review.why.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("Engine insight", style = MaterialTheme.typography.labelMedium, color = c.textPrimary)
+                        review.why.forEach {
+                            Text("• ${normalizeSentenceSpacing(it)}", style = MaterialTheme.typography.bodySmall, color = c.textSecondary)
+                        }
+                    }
                 }
-                review.fix.forEach {
-                    Text("Better: $it", style = MaterialTheme.typography.bodySmall, color = c.accent, fontWeight = FontWeight.Medium)
+                if (review.fix.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("Stronger option", style = MaterialTheme.typography.labelMedium, color = c.accent)
+                        review.fix.forEach {
+                            Text("• ${normalizeSentenceSpacing(it)}", style = MaterialTheme.typography.bodySmall, color = c.accent, fontWeight = FontWeight.Medium)
+                        }
+                    }
                 }
-                review.idea.forEach {
-                    Text("• $it", style = MaterialTheme.typography.bodySmall, color = c.textSecondary)
+                if (review.idea.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("Move ideas", style = MaterialTheme.typography.labelMedium, color = c.textPrimary)
+                        review.idea.forEach {
+                            Text("• ${normalizeSentenceSpacing(it)}", style = MaterialTheme.typography.bodySmall, color = c.textSecondary)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Layer 3: Step-by-step narrated Stockfish continuation with interactive board preview
+    if (review.bestSteps.isNotEmpty() || (isFlaggedCls(review.cls) && review.afterSteps.isNotEmpty())) {
+        val stepsTitle = if (isFlaggedCls(review.cls) && review.bestSteps.isNotEmpty()) {
+            "The better line, step by step"
+        } else {
+            "Stockfish continuation"
+        }
+        val firstStep = review.bestSteps.firstOrNull() ?: review.afterSteps.firstOrNull()
+        val stepsSubtitle = firstStep?.let { "${it.moveLabel} — ${normalizeSentenceSpacing(it.note)}" }.orEmpty()
+        val stepCount = if (review.bestSteps.isNotEmpty()) review.bestSteps.size else review.afterSteps.size
+        ExpandableCoachSection(
+            key = "steps_${review.ply}",
+            title = stepsTitle,
+            subtitle = stepsSubtitle,
+            icon = Icons.Outlined.Timeline,
+            badgeText = "$stepCount moves",
+            initiallyExpanded = isFlaggedCls(review.cls) || review.bestSteps.size <= 4,
+            accentColor = c.accent,
+            role = SurfaceRole.Raised,
+            contentPadding = 0.dp,
+            testTag = "coach_section_steps",
+        ) {
+            Column {
+                if (review.bestSteps.isNotEmpty()) {
+                    PvStepsList(
+                        steps = review.bestSteps,
+                        accentColor = c.accent,
+                        stepTagPrefix = "best_step",
+                        onStepClick = { idx -> actions.onStartPreview("best", review.ply, 0, idx + 1) },
+                    )
+                }
+                if (isFlaggedCls(review.cls) && review.afterSteps.isNotEmpty()) {
+                    if (review.bestSteps.isNotEmpty()) {
+                        StudioDivider()
+                    }
+                    Text(
+                        text = "If played (${review.san})",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = badgeCol,
+                        modifier = Modifier.padding(horizontal = StudioMetrics.SpaceMd, vertical = StudioMetrics.SpaceXs),
+                    )
+                    PvStepsList(
+                        steps = review.afterSteps,
+                        accentColor = badgeCol,
+                        stepTagPrefix = "after_step",
+                        onStepClick = { idx -> actions.onStartPreview("played", review.ply, 0, idx + 2) },
+                    )
                 }
             }
         }
@@ -620,7 +712,9 @@ private fun MoveReviewContent(
 
     if (review.threatsBefore.isNotEmpty() || review.threatsAfter.isNotEmpty()) {
         val threatCount = review.threatsBefore.size + review.threatsAfter.size
-        val threatSummary = review.threatsAfter.firstOrNull() ?: review.threatsBefore.firstOrNull().orEmpty()
+        val threatSummary = normalizeSentenceSpacing(
+            review.threatsAfter.firstOrNull() ?: review.threatsBefore.firstOrNull().orEmpty()
+        )
         ExpandableCoachSection(
             key = "threats_${review.ply}",
             title = "Tactical threats",
@@ -634,27 +728,28 @@ private fun MoveReviewContent(
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 review.threatsBefore.forEach { t ->
-                    Text("Before: $t", style = MaterialTheme.typography.bodySmall, color = c.textSecondary)
+                    Text("Before: ${normalizeSentenceSpacing(t)}", style = MaterialTheme.typography.bodySmall, color = c.textSecondary)
                 }
                 review.threatsAfter.forEach { t ->
-                    Text("After: $t", style = MaterialTheme.typography.bodySmall, color = c.textPrimary)
+                    Text("After: ${normalizeSentenceSpacing(t)}", style = MaterialTheme.typography.bodySmall, color = c.textPrimary)
                 }
             }
         }
     }
 
     if (review.think.isNotBlank()) {
+        val cleanThink = normalizeSentenceSpacing(review.think)
         ExpandableCoachSection(
             key = "think_${review.ply}",
             title = "Next time, ask yourself",
-            subtitle = review.think,
+            subtitle = cleanThink,
             icon = Icons.Outlined.Lightbulb,
             initiallyExpanded = false,
             accentColor = c.accent,
             role = SurfaceRole.AccentSoft,
             testTag = "coach_section_think",
         ) {
-            Text(review.think, style = MaterialTheme.typography.bodySmall, color = c.textPrimary)
+            Text(cleanThink, style = MaterialTheme.typography.bodySmall, color = c.textPrimary)
         }
     }
 
@@ -683,7 +778,7 @@ private fun MoveReviewContent(
                 }
                 if (review.openingIdea.isNotBlank()) {
                     Text(
-                        review.openingIdea,
+                        normalizeSentenceSpacing(review.openingIdea),
                         style = MaterialTheme.typography.bodySmall,
                         color = c.textSecondary,
                     )
@@ -753,7 +848,7 @@ private fun MoveReviewContent(
                             }
                         }
                         if (alt.idea.isNotBlank()) {
-                            Text(alt.idea, style = MaterialTheme.typography.bodySmall, color = c.textPrimary)
+                            Text(normalizeSentenceSpacing(alt.idea), style = MaterialTheme.typography.bodySmall, color = c.textPrimary)
                         }
                         if (alt.line.isNotBlank()) {
                             Text(
@@ -1015,11 +1110,160 @@ fun MovesPanel(
 }
 
 @Composable
+private fun EvalComparisonCard(
+    evalBefore: String,
+    evalAfter: String,
+    evalBeforePlain: String,
+    evalAfterPlain: String,
+    wpBefore: Int,
+    wpAfter: Int,
+    accentColor: Color,
+) {
+    val c = LocalThemeSpec.current.colors
+    val hasBefore = evalBefore.isNotBlank() || evalBeforePlain.isNotBlank()
+    val hasAfter = evalAfter.isNotBlank() || evalAfterPlain.isNotBlank()
+    if (!hasBefore && !hasAfter) return
+
+    StudioCard(
+        role = SurfaceRole.Inset,
+        padding = StudioMetrics.SpaceSm,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (hasBefore) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceXs),
+                ) {
+                    Text(
+                        text = "Before",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = c.textMuted,
+                        modifier = Modifier.width(44.dp),
+                    )
+                    if (evalBefore.isNotBlank()) {
+                        StudioBadge(text = evalBefore)
+                    }
+                    val beforeDesc = normalizeSentenceSpacing(evalBeforePlain)
+                    if (beforeDesc.isNotBlank() && beforeDesc != evalBefore) {
+                        Text(
+                            text = beforeDesc,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = c.textSecondary,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+            if (hasAfter) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceXs),
+                ) {
+                    Text(
+                        text = if (hasBefore) "After" else "Eval",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = c.textMuted,
+                        modifier = Modifier.width(44.dp),
+                    )
+                    if (evalAfter.isNotBlank()) {
+                        StudioBadge(text = evalAfter, accentColor = accentColor)
+                    }
+                    val afterDesc = normalizeSentenceSpacing(evalAfterPlain)
+                    if (afterDesc.isNotBlank() && afterDesc != evalAfter) {
+                        Text(
+                            text = afterDesc,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = c.textPrimary,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+            if (wpBefore >= 0 && wpAfter >= 0 && abs(wpBefore - wpAfter) >= 2) {
+                val delta = wpAfter - wpBefore
+                val deltaText = if (delta < 0) {
+                    "${abs(delta)}% lower win chance"
+                } else {
+                    "+$delta% higher win chance"
+                }
+                Text(
+                    text = deltaText,
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = if (delta < 0) accentColor else c.accent,
+                    modifier = Modifier.padding(start = 52.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PvStepsList(
+    steps: List<PvStepDto>,
+    accentColor: Color,
+    stepTagPrefix: String,
+    interactive: Boolean = true,
+    onStepClick: (Int) -> Unit,
+) {
+    val c = LocalThemeSpec.current.colors
+    Column(modifier = Modifier.fillMaxWidth()) {
+        steps.forEachIndexed { idx, step ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = StudioMetrics.MinTouchTarget)
+                    .then(if (interactive) Modifier.clickable { onStepClick(idx) } else Modifier)
+                    .padding(horizontal = StudioMetrics.SpaceMd, vertical = StudioMetrics.SpaceXs)
+                    .testTag("${stepTagPrefix}_$idx"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceXs),
+            ) {
+                if (interactive) {
+                    Icon(
+                        imageVector = Icons.Outlined.PlayArrow,
+                        contentDescription = "Preview ${step.moveLabel} on board",
+                        tint = accentColor,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceXs),
+                    ) {
+                        StudioBadge(text = step.moveLabel, accentColor = accentColor)
+                    }
+                    if (step.note.isNotBlank()) {
+                        Text(
+                            text = normalizeSentenceSpacing(step.note),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = c.textPrimary,
+                        )
+                    }
+                }
+            }
+            if (idx < steps.lastIndex) {
+                StudioDivider()
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
 fun AskPanel(
     history: List<AskChatItem>,
     loading: Boolean,
     onSend: (String) -> Unit,
     onHandleAction: (String, String) -> Unit,
+    onPreviewLine: (String, List<String>, Int) -> Unit,
 ) {
     val spec = LocalThemeSpec.current
     val c = spec.colors
@@ -1038,41 +1282,244 @@ fun AskPanel(
                 StudioEmptyState(
                     icon = Icons.Outlined.Forum,
                     title = "Ask the coach",
-                    description = "Ask about plans, threats, tactics, openings, or the strongest candidate move.",
+                    description = "Ask about plans, threats, tactics, openings, or Stockfish candidate moves.",
                 )
             }
             history.forEach { item ->
-                StudioCard(
-                    role = if (item.isUser) SurfaceRole.AccentSoft else SurfaceRole.Surface,
-                    padding = StudioMetrics.SpaceMd,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(
-                        text = if (item.isUser) AnnotatedString(item.text) else simpleHtmlToAnnotated(item.text),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = if (item.isUser) c.accent else c.textPrimary,
-                    )
-                    if (!item.isUser && item.action.isNotBlank()) {
-                        Spacer(Modifier.size(StudioMetrics.SpaceXs))
-                        StudioButton(
-                            label = "Open ${item.action}",
-                            compact = true,
-                            onClick = { onHandleAction(item.action, item.arg) },
+                if (item.isUser) {
+                    StudioCard(
+                        role = SurfaceRole.AccentSoft,
+                        padding = StudioMetrics.SpaceMd,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = item.text,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = c.accent,
                         )
+                    }
+                } else {
+                    val hasStructured = item.title.isNotBlank() ||
+                        item.sections.isNotEmpty() ||
+                        item.steps.isNotEmpty() ||
+                        item.summary.isNotBlank()
+                    val headerAccent = if (item.badgeColor.isNotBlank()) {
+                        parseHexColor(item.badgeColor, c.accent)
+                    } else {
+                        c.accent
+                    }
+                    val titleColor = if (item.badgeColor.isNotBlank()) {
+                        parseHexColor(item.badgeColor, c.textPrimary)
+                    } else {
+                        c.textPrimary
+                    }
+
+                    StudioCard(
+                        role = SurfaceRole.Surface,
+                        padding = StudioMetrics.SpaceMd,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        if (hasStructured) {
+                            if (item.title.isNotBlank() || item.evalTag.isNotBlank()) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceXs),
+                                        modifier = Modifier.weight(1f),
+                                    ) {
+                                        if (item.badgeColor.isNotBlank()) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(9.dp)
+                                                    .clip(CircleShape)
+                                                    .background(headerAccent)
+                                            )
+                                        }
+                                        if (item.title.isNotBlank()) {
+                                            Text(
+                                                text = normalizeSentenceSpacing(item.title),
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = titleColor,
+                                            )
+                                        }
+                                    }
+                                    if (item.evalTag.isNotBlank()) {
+                                        StudioBadge(text = item.evalTag, accentColor = headerAccent)
+                                    }
+                                }
+                            }
+
+                            if (item.summary.isNotBlank()) {
+                                Text(
+                                    text = normalizeSentenceSpacing(item.summary),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = c.textPrimary,
+                                    modifier = Modifier.padding(
+                                        top = if (item.title.isNotBlank() || item.evalTag.isNotBlank()) {
+                                            StudioMetrics.SpaceXs
+                                        } else {
+                                            0.dp
+                                        }
+                                    ),
+                                )
+                            }
+
+                            if (
+                                item.evalBefore.isNotBlank() ||
+                                item.evalAfter.isNotBlank() ||
+                                item.evalBeforePlain.isNotBlank() ||
+                                item.evalAfterPlain.isNotBlank()
+                            ) {
+                                Box(modifier = Modifier.padding(top = StudioMetrics.SpaceSm)) {
+                                    EvalComparisonCard(
+                                        evalBefore = item.evalBefore,
+                                        evalAfter = item.evalAfter,
+                                        evalBeforePlain = item.evalBeforePlain,
+                                        evalAfterPlain = item.evalAfterPlain,
+                                        wpBefore = item.wpBefore,
+                                        wpAfter = item.wpAfter,
+                                        accentColor = headerAccent,
+                                    )
+                                }
+                            }
+
+                            item.sections.forEach { sec ->
+                                Spacer(Modifier.size(StudioMetrics.SpaceSm))
+                                Text(
+                                    text = sec.heading,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = c.accent,
+                                )
+                                Column(
+                                    modifier = Modifier.padding(top = 4.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    sec.items.forEach { bullet ->
+                                        Text(
+                                            text = "• ${normalizeSentenceSpacing(bullet)}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = c.textPrimary,
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (item.steps.isNotEmpty()) {
+                                Spacer(Modifier.size(StudioMetrics.SpaceSm))
+                                val canPreview = item.previewUcis.isNotEmpty()
+                                StudioCard(
+                                    role = SurfaceRole.Inset,
+                                    padding = 0.dp,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = StudioMetrics.SpaceMd, vertical = StudioMetrics.SpaceXs),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = "Stockfish line, step by step",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = c.accent,
+                                        )
+                                        if (canPreview) {
+                                            StudioButton(
+                                                label = "Preview",
+                                                compact = true,
+                                                icon = Icons.Outlined.PlayArrow,
+                                                onClick = { onPreviewLine(item.previewFen, item.previewUcis, 1) },
+                                                modifier = Modifier.testTag("ask_preview_line"),
+                                            )
+                                        }
+                                    }
+                                    StudioDivider()
+                                    PvStepsList(
+                                        steps = item.steps,
+                                        accentColor = headerAccent,
+                                        stepTagPrefix = "ask_step",
+                                        interactive = canPreview,
+                                        onStepClick = { idx ->
+                                            if (canPreview) {
+                                                onPreviewLine(item.previewFen, item.previewUcis, idx + 1)
+                                            }
+                                        },
+                                    )
+                                }
+                            }
+                        } else {
+                            Text(
+                                text = simpleHtmlToAnnotated(item.text),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = c.textPrimary,
+                            )
+                        }
+
+                        if (item.action.isNotBlank()) {
+                            Spacer(Modifier.size(StudioMetrics.SpaceSm))
+                            val actionLabel = when (item.action) {
+                                "lesson" -> "Open lesson"
+                                "puzzles" -> "Start puzzles"
+                                "quiz" -> "Take quiz"
+                                else -> "Open ${item.action}"
+                            }
+                            StudioButton(
+                                label = actionLabel,
+                                compact = true,
+                                onClick = { onHandleAction(item.action, item.arg) },
+                                modifier = Modifier.testTag("ask_action_button"),
+                            )
+                        }
+
+                        if (item.followUps.isNotEmpty()) {
+                            FlowRow(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = StudioMetrics.SpaceSm),
+                                horizontalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceXs),
+                                verticalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceXs),
+                            ) {
+                                item.followUps.forEachIndexed { idx, followUp ->
+                                    val chipShape = RoundedCornerShape(spec.shapes.xl)
+                                    Box(
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .clip(chipShape)
+                                            .background(c.inset)
+                                            .border(StudioMetrics.Hairline, c.border, chipShape)
+                                            .clickable(enabled = !loading) { onSend(followUp) }
+                                            .padding(horizontal = StudioMetrics.SpaceSm, vertical = 6.dp)
+                                            .testTag("ask_followup_$idx"),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = followUp,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                                            color = if (loading) c.textMuted else c.accent,
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
             if (loading) {
-                Text("Thinking…", style = MaterialTheme.typography.bodySmall, color = c.textMuted)
+                Text("Analyzing with Stockfish…", style = MaterialTheme.typography.bodySmall, color = c.textMuted)
             }
         }
 
         val quickPrompts = remember {
             listOf(
-                "Why was that bad?",
+                "Explain my last move",
                 "What's the threat?",
                 "Best plan here?",
-                "Opening idea?",
+                "Other options?",
             )
         }
         Row(
@@ -1114,7 +1561,9 @@ fun AskPanel(
                     focusedContainerColor = c.inset,
                     unfocusedContainerColor = c.inset,
                 ),
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("ask_input"),
             )
             IconButton(
                 onClick = {
@@ -1125,6 +1574,7 @@ fun AskPanel(
                     }
                 },
                 enabled = draft.isNotBlank() && !loading,
+                modifier = Modifier.testTag("ask_send_button"),
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.Send,

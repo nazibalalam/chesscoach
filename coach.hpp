@@ -124,6 +124,26 @@ inline std::string clsColor(const std::string &c) {
 	if (c == CLS_MISTAKE) return ui::paint("1;38;5;208", c);
 	return ui::red(c);
 }
+inline std::string clsHexColor(const std::string &c) {
+	if (c == CLS_BRILLIANT) return "#1bc5de";
+	if (c == CLS_GREAT) return "#4a90ff";
+	if (c == CLS_BEST) return "#43b860";
+	if (c == CLS_EXCELLENT) return "#87cf42";
+	if (c == CLS_GOOD) return "#4bb8a6";
+	if (c == CLS_BOOK) return "#d4a862";
+	if (c == CLS_INACC) return "#f0be28";
+	if (c == CLS_MISTAKE) return "#f28320";
+	return "#ea4b42";
+}
+inline std::string clsBadgeText(const std::string &c) {
+	if (c == CLS_BRILLIANT) return "!!";
+	if (c == CLS_GREAT) return "!";
+	if (c == CLS_BEST) return "\u2605";
+	if (c == CLS_EXCELLENT) return "\u2713";
+	if (c == CLS_BOOK) return "\u2261";
+	if (c == CLS_GOOD) return "";
+	return clsSymbol(c);
+}
 inline double moveAccuracy(double drop) {
 	double a = 103.1668 * std::exp(-0.04354 * drop) - 3.1669;
 	return std::max(0.0, std::min(100.0, a));
@@ -156,8 +176,10 @@ struct Review {
 	std::vector<std::string> idea;           // what the move itself threatens
 	std::string lesson, think;               // the principle, and a question to ask yourself next time
 	std::string evalBeforePlain, evalAfterPlain;
+	std::string evalBeforeShort, evalAfterShort;
 	std::vector<std::string> terms, lines;
 	std::vector<std::string> bestPv, afterPv;
+	std::vector<PvStep> bestSteps, afterSteps;
 	std::vector<AltLine> alts;
 	// opening book
 	bool book = false, leftBook = false;
@@ -218,25 +240,25 @@ inline void explainMistake(Review &r, const Position &P, const Line &bestLine, c
 	// 1. missed forced mate
 	if (r.sBest.mate && r.sBest.v > 0 && !(r.sPlayed.mate && r.sPlayed.v > 0)) {
 		int n = r.sBest.v;
-		r.summary = v.S + " missed a forced checkmate in " + std::to_string(n) + ".";
-		W.push_back(v.S + " had checkmate by force: " + pvLine(P, bestLine.pv, 2 * n - 1) + ".");
+		r.summary = "A forced checkmate in " + std::to_string(n) + " was available with " + r.bestSan + ".";
+		W.push_back("Stockfish found a forced checkmate line starting with " + pvLine(P, bestLine.pv, 2 * n - 1) + ".");
 		Position M = playPv(P, bestLine.pv, 2 * n - 1);
 		auto mp = matePattern(M);
-		if (!mp.first.empty()) Y.push_back("The finish is " + mp.first);
-		Y.push_back("After " + r.san + " the forced win is gone" + (r.wpPlayed >= 70 ? ", although the position is still good." : " - " + oppP + " king gets time to escape."));
-		if (haveBest) F.push_back("Play " + r.bestSan + ", and keep giving forcing moves that leave the king no safe square.");
+		if (!mp.first.empty()) Y.push_back("The mating pattern ends with " + mp.first);
+		Y.push_back("After " + r.san + ", the forced mate is no longer available" + (r.wpPlayed >= 70 ? ", though the position remains favourable." : " because " + oppP + " king gains time to find an escape square."));
+		if (haveBest) F.push_back("Aim for " + r.bestSan + " and keep checking with forcing moves so the enemy king has no flight squares.");
 		r.lesson = lessonFor("missed_mate");
 		r.theme = "missed_mate";
 		return;
 	}
-	// 2. walked into mate
+	// 2. allowed forced mate
 	if (r.sPlayed.mate && r.sPlayed.v < 0 && r.sPlayed.v > -1000 && !(r.sBest.mate && r.sBest.v < 0)) {
 		int n = -r.sPlayed.v;
-		r.summary = "This move walks into a forced checkmate in " + std::to_string(n) + ".";
-		W.push_back("After " + r.san + ", " + opp + " mates by force: " + pvLine(A, afterLine.pv, 2 * n - 1) + ".");
+		r.summary = "Allows a tactical mating sequence in " + std::to_string(n) + " moves; " + r.bestSan + " kept the king defended.";
+		W.push_back("After " + r.san + ", Stockfish finds a forced mate for " + opp + ": " + pvLine(A, afterLine.pv, 2 * n - 1) + ".");
 		Position M = playPv(A, afterLine.pv, 2 * n - 1);
 		auto mp = matePattern(M);
-		if (!mp.first.empty()) Y.push_back("The finish is " + mp.first);
+		if (!mp.first.empty()) Y.push_back("The mating motif is " + mp.first);
 		Feat fb = features(P, mover), fa = features(A, mover);
 		int pt = typeOf(P.b[r.m.from]);
 		Move km, kr;
@@ -244,20 +266,20 @@ inline void explainMistake(Review &r, const Position &P, const Line &bestLine, c
 		if (afterLine.pv.size() >= 2 && findLegal(A, afterLine.pv[0], km)) {
 			Position A2 = A.after(km);
 			if (findLegal(A2, afterLine.pv[1], kr) && kr.to == km.to && capturedType(A2, kr) != 0 && A.b[km.to] == 0) {
-				Y.push_back("The mate starts with the sacrifice " + A.san(km) + ": the only piece that can take it (" + pieceOn(A2, kr.from) + ") is dragged away from its post, and then the king has no defence.");
+				Y.push_back("The sequence begins with the deflection sacrifice " + A.san(km) + ", drawing the defender (" + pieceOn(A2, kr.from) + ") away from the king's shelter.");
 				keyDone = true;
 			}
 		}
 		if (!keyDone && !afterLine.pv.empty() && findLegal(A, afterLine.pv[0], km) && pt != KING && contains(P.attackersOf(km.to, mover), r.m.from) && !contains(A.attackersOf(km.to, mover), r.m.from)) {
-			Y.push_back("The " + std::string(pieceName(pt)) + " on " + sqName(r.m.from) + " was guarding " + sqName(km.to) + "; moving it left that square without a defender.");
+			Y.push_back("The " + std::string(pieceName(pt)) + " on " + sqName(r.m.from) + " was covering " + sqName(km.to) + "; moving it leaves that key square open.");
 			keyDone = true;
 		}
 		if (!keyDone) {
-			if (fa.shield < fb.shield) Y.push_back("The move thinned out the pawn shield in front of " + v.P + " king, which makes the mating attack possible.");
-			else Y.push_back("The move did not deal with the danger around " + v.P + " king.");
+			if (fa.shield < fb.shield) Y.push_back("Advancing opens squares in the pawn shield around " + v.P + " king, creating tactical targets.");
+			else Y.push_back("The king's defensive lines remain open to direct checks along the engine's continuation.");
 			if (!afterLine.pv.empty() && findLegal(A, afterLine.pv[0], km)) {
 				auto dd = firstN(describeMove(A, km), 2);
-				if (!dd.empty()) Y.push_back("The attack begins with " + A.san(km) + ": it " + joinAnd(dd) + ".");
+				if (!dd.empty()) Y.push_back("The counter-sequence starts with " + A.san(km) + ": it " + joinAnd(dd) + ".");
 			}
 		}
 		addFix(true);
@@ -267,14 +289,14 @@ inline void explainMistake(Review &r, const Position &P, const Line &bestLine, c
 	}
 	auto threatsNow = threatsAgainst(P, mover);
 
-	// 3. material is really lost along the engine's line
+	// 3. material shifts along Stockfish's line
 	if (!afterLine.pv.empty() && (netPlayed <= -2 || (lostVsBest >= 2 && netPlayed < netBest && netPlayed < 0) || (netPlayed <= -1 && r.drop >= 10))) {
 		Move om;
 		if (findLegal(A, afterLine.pv[0], om)) {
 			int capT = capturedType(A, om);
 			Position A2 = A.after(om);
 			int lostPts = -netPlayed > 0 ? -netPlayed : lostVsBest;
-			r.summary = "This move costs " + matWords(lostPts) + ".";
+			r.summary = "Concedes about " + matWords(lostPts) + " along Stockfish's line; " + r.bestSan + " kept material intact.";
 			if (capT) {
 				std::string tgt = std::string(pieceName(capT)) + " on " + sqName(om.to);
 				auto defs = A.attackersOf(om.to, mover);
@@ -283,102 +305,102 @@ inline void explainMistake(Review &r, const Position &P, const Line &bestLine, c
 				int atkT = typeOf(A.b[om.from]);
 				if (om.to == r.m.to) {
 					bool capturedSomething = capturedType(P, r.m) != 0;
-					r.summary = std::string("This move ") + (defended ? "puts " : "hangs ") + v.P + " " + pieceName(capT) + (defended ? " where it is lost in an exchange." : " - it can be captured for free.");
-					W.push_back(cap(v.P) + " " + std::string(pieceName(capT)) + " lands on " + sqName(om.to) + ", where " + oppP + " " + pieceName(atkT) + " on " + sqName(om.from) + " can capture it.");
-					if (!defended) Y.push_back("Nothing protects that square, so the piece is simply lost.");
-					else if (seeVal(atkT) < seeVal(capT)) Y.push_back("It is protected, but the capturing " + std::string(pieceName(atkT)) + " is worth less than your " + pieceName(capT) + ", so the exchange loses material.");
-					else Y.push_back("The square is attacked " + std::to_string(atks.size()) + " time(s) and defended " + std::to_string(defs.size()) + " time(s); after all the captures " + v.S + " ends up behind in material.");
-					if (capturedSomething) Y.push_back("Taking the " + std::string(pieceName(capturedType(P, r.m))) + " looked tempting, but it cost more than it won (a \"poisoned\" capture).");
+					r.summary = std::string("Places ") + v.P + " " + pieceName(capT) + " on " + sqName(om.to) + (defended ? ", where an unfavourable exchange concedes material." : " without a defender, allowing an uncompensated capture.");
+					W.push_back(cap(v.P) + " " + std::string(pieceName(capT)) + " lands on " + sqName(om.to) + ", within range of " + oppP + " " + pieceName(atkT) + " on " + sqName(om.from) + ".");
+					if (!defended) Y.push_back("Because " + sqName(om.to) + " has no friendly defender, " + opp + " can capture it cleanly.");
+					else if (seeVal(atkT) < seeVal(capT)) Y.push_back("Although defended, the capturing " + std::string(pieceName(atkT)) + " has lower value than " + v.P + " " + pieceName(capT) + ", tipping the exchange.");
+					else Y.push_back("The square has " + std::to_string(atks.size()) + " attacker(s) against " + std::to_string(defs.size()) + " defender(s), so the recapture sequence favours " + opp + ".");
+					if (capturedSomething) Y.push_back("Capturing the " + std::string(pieceName(capturedType(P, r.m))) + " looked active, though the resulting tactics win more back for " + opp + ".");
 					r.theme = capturedSomething ? "bad_trade" : "hung_piece";
 				} else {
 					bool wasThreat = false;
 					for (auto &t : threatsNow) if (t.kind == "win" && t.target == om.to) wasThreat = true;
 					bool lostDefender = !P.attackersOf(om.to, mover).empty() && defs.empty();
-					if (lostPts > seeVal(capT) + 1) r.summary = "This move costs " + matWords(lostPts) + ": " + opp + " starts by winning the " + pieceName(capT) + " on " + sqName(om.to) + " and more follows.";
-					else r.summary = std::string("This move leaves ") + v.P + " " + pieceName(capT) + " " + (defended ? "insufficiently protected" : "hanging") + " - it costs " + matWords(lostPts) + ".";
+					if (lostPts > seeVal(capT) + 1) r.summary = "Opens a sequence conceding " + matWords(lostPts) + ", starting with the " + pieceName(capT) + " on " + sqName(om.to) + ".";
+					else r.summary = std::string("Leaves ") + v.P + " " + pieceName(capT) + " on " + sqName(om.to) + (defended ? " short of defenders" : " undefended") + " (about " + matWords(lostPts) + ").";
 					if (wasThreat) {
-						W.push_back(cap(opp) + " was already threatening to win the " + tgt + ", and " + r.san + " did not deal with it.");
-						Y.push_back("When a piece is attacked you must move it, protect it, block the attack or counter-attack with something bigger - " + r.san + " did none of these.");
+						W.push_back(cap(opp) + " already had a tactical threat against the " + tgt + ", which remains active after " + r.san + ".");
+						Y.push_back("Responding by moving, defending, blocking, or counter-attacking neutralises the threat before pushing elsewhere.");
 						r.theme = "ignored_threat";
 					} else if (lostDefender) {
-						W.push_back("The " + std::string(pieceName(typeOf(P.b[r.m.from]))) + " you just moved was protecting " + v.P + " " + tgt + ".");
-						Y.push_back("With its protector gone, the " + std::string(pieceName(capT)) + " on " + sqName(om.to) + " can be captured for free.");
+						W.push_back("The " + std::string(pieceName(typeOf(P.b[r.m.from]))) + " on " + sqName(r.m.from) + " was guarding " + v.P + " " + tgt + ".");
+						Y.push_back("Once that defender steps away, the " + std::string(pieceName(capT)) + " on " + sqName(om.to) + " becomes a free target.");
 						r.theme = "hung_piece";
 					} else {
-						W.push_back(cap(v.P) + " " + tgt + " becomes a target after this move.");
-						Y.push_back("The square " + sqName(om.to) + " is attacked " + std::to_string(atks.size()) + " time(s) and defended " + std::to_string(defs.size()) + " time(s) - not enough protection.");
+						W.push_back(cap(v.P) + " " + tgt + " becomes vulnerable along the continuation.");
+						Y.push_back("On " + sqName(om.to) + ", " + std::to_string(atks.size()) + " attacker(s) outnumber " + std::to_string(defs.size()) + " defender(s).");
 						r.theme = "hung_piece";
 					}
-					if (capturedType(P, r.m)) Y.push_back("Taking the " + std::string(pieceName(capturedType(P, r.m))) + " looked tempting, but it cost more than it won.");
+					if (capturedType(P, r.m)) Y.push_back("Winning the " + std::string(pieceName(capturedType(P, r.m))) + " is outweighed by the counter-capture that follows.");
 				}
 			} else {
 				auto fk = forkTargets(A2, 1 - mover, om.to);
 				std::string rs = A.san(om);
 				if (fk.size() >= 2) {
-					W.push_back("The reply " + rs + " is a fork: the piece on " + sqName(om.to) + " attacks the " + pieceOn(A2, fk[0]) + " and the " + pieceOn(A2, fk[1]) + " at once.");
-					Y.push_back("You can only save one of the two attacked pieces, so material is lost by force.");
+					W.push_back("Stockfish's reply " + rs + " sets up a fork from " + sqName(om.to) + ", targeting both the " + pieceOn(A2, fk[0]) + " and the " + pieceOn(A2, fk[1]) + ".");
+					Y.push_back("Because two targets are attacked simultaneously, one can be rescued while the other stays exposed.");
 				} else if (A2.inCheck()) {
-					W.push_back("The reply " + rs + " gives check, and after the check is answered " + opp + " wins material.");
-					Y.push_back("Forcing moves like checks take away your choices - always look at " + oppP + " checks before moving.");
+					W.push_back("The reply " + rs + " delivers check first, then picks up material once the king responds.");
+					Y.push_back("Checking moves are forcing and limit replies, so scanning opponent checks helps spot this resource early.");
 				} else {
-					W.push_back("The reply " + rs + " creates a threat that wins material by force.");
+					W.push_back("The reply " + rs + " builds a forcing threat that gains material along the line.");
 				}
 				auto pb = findPins(A, 1 - mover), pa = findPins(A2, 1 - mover);
 				for (auto &x : pa) {
 					bool isNew = true;
 					for (auto &y : pb) if (y.pinned == x.pinned && y.pinner == x.pinner) isNew = false;
-					if (isNew) { Y.push_back(std::string("It creates a ") + (x.skewer ? "skewer" : "pin") + " on " + v.P + " " + pieceOn(A2, x.pinned) + ", which limits the defence."); break; }
+					if (isNew) { Y.push_back(std::string("It also introduces a ") + (x.skewer ? "skewer" : "pin") + " on " + v.P + " " + pieceOn(A2, x.pinned) + ", restricting the defence."); break; }
 				}
 				r.theme = "allowed_tactic";
 			}
-			if (!afterLine.pv.empty()) W.push_back((beg ? "A likely continuation: " : "Likely continuation: ") + pvLine(A, afterLine.pv, beg ? 4 : 5) + ".");
+			if (!afterLine.pv.empty()) W.push_back((beg ? "Expected engine reply: " : "Stockfish continuation: ") + pvLine(A, afterLine.pv, beg ? 4 : 5) + ".");
 			addFix(true);
 			r.lesson = lessonFor(r.theme);
 			return;
 		}
 	}
 
-	// 4. a missed tactic
+	// 4. a missed tactical opportunity
 	if (haveBest && lostVsBest >= need && netBest > netPlayed) {
 		auto d = firstN(describeMove(P, r.best), 3);
-		r.summary = "A tactic was available: " + r.bestSan + " wins " + matWords(netBest - std::min(netPlayed, 0)) + ".";
-		W.push_back(cap(v.P) + " opportunity: " + r.bestSan + (d.empty() ? " wins material." : " - it " + joinAnd(d) + "."));
-		Y.push_back("The engine's line shows the point: " + pvLine(P, bestLine.pv, pvLen) + ".");
-		Y.push_back("Instead " + r.san + " lets the chance pass, and it may not come back.");
-		F.push_back("Play " + r.bestSan + ".");
+		r.summary = "A concrete tactical chance was available: " + r.bestSan + " wins " + matWords(netBest - std::min(netPlayed, 0)) + ".";
+		W.push_back("Stockfish points to " + r.bestSan + (d.empty() ? ", which wins material." : ", which " + joinAnd(d) + "."));
+		Y.push_back("Following " + pvLine(P, bestLine.pv, pvLen) + " turns that tactic into a measurable advantage.");
+		Y.push_back(r.san + " keeps the game solid, though it passes up that immediate tactical gain.");
+		F.push_back("Consider " + r.bestSan + " to capitalise on the forcing sequence.");
 		r.lesson = lessonFor("missed_tactic");
 		r.theme = "missed_tactic";
 		return;
 	}
 
-	// 5. positional
+	// 5. positional / gradual balance shift
 	double wb = r.wpBest, wp = r.wpPlayed;
-	if (wb >= 70 && wp < 58) { r.summary = v.S + " let a good position slip - most of the advantage is gone."; r.theme = "conversion"; }
-	else if (wb >= 45 && wp < 35) r.summary = "This move turns a balanced position into a worse one.";
-	else if (wb < 40) r.summary = "This move makes an already difficult position harder.";
-	else if (r.cls == CLS_INACC) r.summary = r.san + " is playable, but " + r.bestSan + " is clearly more accurate.";
-	else r.summary = r.san + " clearly helps " + opp + ": " + v.P + " winning chances drop from " + std::to_string((int)std::lround(wb)) + "% to " + std::to_string((int)std::lround(wp)) + "%.";
+	if (wb >= 70 && wp < 58) { r.summary = r.san + " eases the advantage; " + r.bestSan + " kept tighter control of the position."; r.theme = "conversion"; }
+	else if (wb >= 45 && wp < 35) r.summary = r.san + " shifts an even balance toward " + opp + "; " + r.bestSan + " maintained equality.";
+	else if (wb < 40) r.summary = "In a demanding position, " + r.bestSan + " offered firmer counterplay and resistance than " + r.san + ".";
+	else if (r.cls == CLS_INACC) r.summary = r.san + " is playable, though " + r.bestSan + " is measurably more accurate.";
+	else r.summary = r.san + " shifts expected score from " + std::to_string((int)std::lround(wb)) + "% to " + std::to_string((int)std::lround(wp)) + "%; " + r.bestSan + " kept stronger activity.";
 	if (haveBest) {
 		auto d = firstN(describeMove(P, r.best), 3);
-		W.push_back("There is no immediate tactic. The engine prefers " + r.bestSan + (d.empty() ? "." : ": it " + joinAnd(d) + "."));
+		W.push_back("There is no immediate material loss, and Stockfish prefers " + r.bestSan + (d.empty() ? "." : ": it " + joinAnd(d) + "."));
 		Feat fb = features(P.after(r.best), mover), fx = features(A, mover);
 		for (auto &s : featureReasons(fb, fx, r.bestSan, r.san, v)) Y.push_back(s);
 	}
-	for (auto &s : flawsOf(P, r.m, v)) Y.push_back(cap(s) + ".");
+	for (auto &s : flawsOf(P, r.m, v)) Y.push_back("Positional note: " + s + ".");
 	if (!afterLine.pv.empty()) {
 		Move om;
 		if (findLegal(A, afterLine.pv[0], om)) {
 			auto d = firstN(describeMove(A, om, capturedType(P, r.m) ? r.m.to : -1), 2);
-			Y.push_back("After " + r.san + ", " + oppP + " best reply is " + A.san(om) + (d.empty() ? "." : ": it " + joinAnd(d) + "."));
+			Y.push_back("After " + r.san + ", " + oppP + " strongest reply is " + A.san(om) + (d.empty() ? "." : ": it " + joinAnd(d) + "."));
 		}
 	}
 	if (!threatsNow.empty()) {
 		bool still = false;
 		for (auto &t : threatsAgainst(A, mover)) for (auto &u : threatsNow) if (t.kind == u.kind && t.target == u.target) still = true;
-		if (still) Y.push_back(cap(opp) + " was threatening " + threatsNow[0].what + ", and " + r.san + " did not stop it.");
+		if (still) Y.push_back(cap(opp) + " keeps the idea of " + threatsNow[0].what + " available after " + r.san + ".");
 	}
-	if (Y.empty()) Y.push_back("The difference is long-term - piece coordination and plans rather than one concrete threat. The engine sees that " + r.bestSan + " keeps more options and fewer weaknesses.");
-	if (!bestLine.pv.empty()) F.push_back((beg ? "One good plan: " : "The engine's plan: ") + pvLine(P, bestLine.pv, pvLen));
+	if (Y.empty()) Y.push_back("The margin here comes from long-term piece harmony and planning rather than a single tactic: " + r.bestSan + " keeps wider activity and fewer loose squares.");
+	if (!bestLine.pv.empty()) F.push_back((beg ? "Constructive plan: " : "Stockfish plan: ") + pvLine(P, bestLine.pv, pvLen));
 	if (r.theme.empty()) {
 		int ph = phaseOf(P);
 		r.theme = ph == 0 ? "opening" : (ph == 2 ? "endgame" : "positional");
@@ -454,6 +476,10 @@ inline Review reviewMove(const Position &P, const Move &m, const Analysis &befor
 	r.bestLinePv = pvLine(P, bl.pv, 6);
 	r.bestPv = bl.pv;
 	r.afterPv = al.pv;
+	r.bestSteps = narratePv(P, bl.pv, v.lvl == Level::Beginner ? 4 : 6, (ctx.hasPrev && ctx.prevWasCapture) ? ctx.prev.to : -1);
+	r.afterSteps = narratePv(A, al.pv, v.lvl == Level::Beginner ? 4 : 5, capturedType(P, m) ? m.to : -1);
+	r.evalBeforeShort = fmtEval(whitePov(r.sBest, P.stm));
+	r.evalAfterShort = fmtEval(whitePov(r.sPlayed, P.stm));
 	r.evalBeforePlain = evalPlain(whitePov(r.sBest, P.stm), P, v.lvl);
 	{ // material after the likely exchanges, so a pending recapture is not ignored
 		size_t np = al.pv.size() >= 4 ? 4 : (al.pv.size() >= 2 ? 2 : al.pv.size());

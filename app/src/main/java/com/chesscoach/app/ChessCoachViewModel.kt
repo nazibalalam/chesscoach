@@ -1241,7 +1241,29 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
             }
             val ans: AskAnswerDto = BridgeParser.parseAskAnswer(json)
             _askLoading.value = false
-            _askHistory.update { it + AskChatItem(isUser = false, text = ans.html, action = ans.action, arg = ans.arg) }
+            _askHistory.update {
+                it + AskChatItem(
+                    isUser = false,
+                    text = ans.html,
+                    action = ans.action,
+                    arg = ans.arg,
+                    title = ans.title,
+                    badgeColor = ans.badgeColor,
+                    evalTag = ans.evalTag,
+                    evalBefore = ans.evalBefore,
+                    evalAfter = ans.evalAfter,
+                    evalBeforePlain = ans.evalBeforePlain,
+                    evalAfterPlain = ans.evalAfterPlain,
+                    wpBefore = ans.wpBefore,
+                    wpAfter = ans.wpAfter,
+                    summary = ans.summary,
+                    sections = ans.sections,
+                    steps = ans.steps,
+                    previewFen = ans.previewFen,
+                    previewUcis = ans.previewUcis,
+                    followUps = ans.followUps,
+                )
+            }
         }
     }
 
@@ -1309,9 +1331,18 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun startPreview(kind: String, ply: Int, altIndex: Int = 0) {
+    fun startPreview(kind: String, ply: Int, altIndex: Int = 0, stepIdx: Int = 0) {
         viewModelScope.launch(stateDispatcher) {
-            BridgeParser.parseSnapshot(NativeBridge.nativeStartPreview(kind, ply, altIndex))?.let(::applySnapshot)
+            BridgeParser.parseSnapshot(NativeBridge.nativeStartPreview(kind, ply, altIndex, stepIdx))?.let(::applySnapshot)
+        }
+    }
+
+    fun startPreviewLine(fen: String, ucis: List<String>, stepIdx: Int = 0) {
+        if (ucis.isEmpty()) return
+        viewModelScope.launch(stateDispatcher) {
+            BridgeParser.parseSnapshot(
+                NativeBridge.nativeStartPreviewLine(fen, ucis.toTypedArray(), stepIdx)
+            )?.let(::applySnapshot)
         }
     }
 
