@@ -14,13 +14,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Analytics
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Pin
-import androidx.compose.material.icons.outlined.SportsEsports
 import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -28,37 +26,68 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.chesscoach.app.data.SavedGameRecord
 import com.chesscoach.app.ui.studio.StudioBadge
+import com.chesscoach.app.ui.studio.StudioButton
+import com.chesscoach.app.ui.studio.StudioButtonVariant
 import com.chesscoach.app.ui.studio.StudioCard
 import com.chesscoach.app.ui.studio.StudioDivider
 import com.chesscoach.app.ui.studio.StudioEmptyState
 import com.chesscoach.app.ui.studio.StudioListRow
+import com.chesscoach.app.ui.studio.StudioSegmentedControl
 import com.chesscoach.app.ui.theme.LocalThemeSpec
+import com.chesscoach.app.ui.theme.MonoFontFamily
 import com.chesscoach.app.ui.theme.StudioMetrics
 import com.chesscoach.app.ui.theme.SurfaceRole
 import java.text.DateFormat
 import java.util.Date
+import kotlin.math.roundToInt
+
+private enum class MatchPreset(val label: String, val wEng: Boolean, val bEng: Boolean) {
+    PVC("PvC", false, true),
+    CVP("CvP", true, false),
+    PVP("PvP", false, false),
+    CVC("CvC", true, true),
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NewGameModal(
     safetyNetEnabled: Boolean,
+    initialWhiteIsEngine: Boolean = false,
+    initialBlackIsEngine: Boolean = true,
+    initialWhiteElo: Int = 1400,
+    initialBlackElo: Int = 1400,
+    initialWhiteLimitStrength: Boolean = true,
+    initialBlackLimitStrength: Boolean = true,
     onSetSafetyNet: (Boolean) -> Unit,
     onDismiss: () -> Unit,
-    onPlayWhite: () -> Unit,
-    onPlayBlack: () -> Unit,
-    onAnalysisBoard: () -> Unit,
+    onStartConfigured: (
+        whiteIsEngine: Boolean,
+        blackIsEngine: Boolean,
+        whiteElo: Int,
+        blackElo: Int,
+        whiteLimitStrength: Boolean,
+        blackLimitStrength: Boolean,
+        safetyNet: Boolean,
+    ) -> Unit,
     onPastePgn: () -> Unit,
     onOpenPgnFile: () -> Unit,
     onSetFen: () -> Unit,
@@ -66,6 +95,18 @@ fun NewGameModal(
     val spec = LocalThemeSpec.current
     val c = spec.colors
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    var whiteIsEngine by remember { mutableStateOf(initialWhiteIsEngine) }
+    var blackIsEngine by remember { mutableStateOf(initialBlackIsEngine) }
+    var whiteElo by remember { mutableIntStateOf(initialWhiteElo.coerceIn(800, 3190)) }
+    var blackElo by remember { mutableIntStateOf(initialBlackElo.coerceIn(800, 3190)) }
+    var whiteLimitStrength by remember { mutableStateOf(initialWhiteLimitStrength) }
+    var blackLimitStrength by remember { mutableStateOf(initialBlackLimitStrength) }
+
+    val activePreset = MatchPreset.entries.firstOrNull {
+        it.wEng == whiteIsEngine && it.bEng == blackIsEngine
+    } ?: MatchPreset.PVC
+    val singleHuman = whiteIsEngine != blackIsEngine
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -87,69 +128,105 @@ fun NewGameModal(
                 color = c.textPrimary,
             )
 
-            StudioCard(
-                role = SurfaceRole.High,
-                padding = StudioMetrics.SpaceMd,
-                onClick = { onSetSafetyNet(!safetyNetEnabled) },
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+            // Quick Match Presets
+            StudioSegmentedControl(
+                items = MatchPreset.entries.map { it to it.label },
+                selected = activePreset,
+                onSelect = { preset ->
+                    whiteIsEngine = preset.wEng
+                    blackIsEngine = preset.bEng
+                },
+            )
+
+            // White Side Controller Card
+            SideControllerCard(
+                sideLabel = "White",
+                isEngine = whiteIsEngine,
+                elo = whiteElo,
+                limitStrength = whiteLimitStrength,
+                onEngineToggle = { whiteIsEngine = it },
+                onEloChange = { whiteElo = it },
+                onLimitToggle = { whiteLimitStrength = it },
+                testTagPrefix = "new_game_white",
+            )
+
+            // Black Side Controller Card
+            SideControllerCard(
+                sideLabel = "Black",
+                isEngine = blackIsEngine,
+                elo = blackElo,
+                limitStrength = blackLimitStrength,
+                onEngineToggle = { blackIsEngine = it },
+                onEloChange = { blackElo = it },
+                onLimitToggle = { blackLimitStrength = it },
+                testTagPrefix = "new_game_black",
+            )
+
+            if (singleHuman) {
+                StudioCard(
+                    role = SurfaceRole.High,
+                    padding = StudioMetrics.SpaceMd,
+                    onClick = { onSetSafetyNet(!safetyNetEnabled) },
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(end = StudioMetrics.SpaceSm),
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(
-                            "Safety net (Play mode)",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = c.textPrimary,
-                        )
-                        Text(
-                            "Warn before major blunders (marks game Assisted)",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = c.textMuted,
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = StudioMetrics.SpaceSm),
+                        ) {
+                            Text(
+                                "Safety net",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = c.textPrimary,
+                            )
+                            Text(
+                                "Warn before major blunders (marks game Assisted)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = c.textMuted,
+                            )
+                        }
+                        Switch(
+                            checked = safetyNetEnabled,
+                            onCheckedChange = onSetSafetyNet,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = c.onAccent,
+                                checkedTrackColor = c.accent,
+                                uncheckedThumbColor = c.textMuted,
+                                uncheckedTrackColor = c.inset,
+                                uncheckedBorderColor = c.border,
+                            ),
                         )
                     }
-                    Switch(
-                        checked = safetyNetEnabled,
-                        onCheckedChange = onSetSafetyNet,
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = c.onAccent,
-                            checkedTrackColor = c.accent,
-                            uncheckedThumbColor = c.textMuted,
-                            uncheckedTrackColor = c.inset,
-                            uncheckedBorderColor = c.border,
-                        ),
-                    )
                 }
             }
 
-            StudioCard(role = SurfaceRole.Surface, padding = 0.dp) {
-                StudioListRow(
-                    title = "Play as White",
-                    subtitle = "Start a game against the engine",
-                    leadingIcon = Icons.Outlined.SportsEsports,
-                    badgeHighlighted = true,
-                    onClick = onPlayWhite,
-                )
-                StudioDivider()
-                StudioListRow(
-                    title = "Play as Black",
-                    subtitle = "Engine opens as White",
-                    leadingIcon = Icons.Outlined.SportsEsports,
-                    onClick = onPlayBlack,
-                )
-                StudioDivider()
-                StudioListRow(
-                    title = "Analysis board",
-                    subtitle = "Explore any position freely",
-                    leadingIcon = Icons.Outlined.Analytics,
-                    onClick = onAnalysisBoard,
-                )
-            }
+            StudioButton(
+                label = when {
+                    whiteIsEngine && blackIsEngine -> "Start CPU vs CPU"
+                    whiteIsEngine -> "Play as Black"
+                    blackIsEngine -> "Play as White"
+                    else -> "Start Player vs Player"
+                },
+                variant = StudioButtonVariant.Primary,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("start_configured_game_button"),
+                onClick = {
+                    onStartConfigured(
+                        whiteIsEngine,
+                        blackIsEngine,
+                        whiteElo,
+                        blackElo,
+                        whiteLimitStrength,
+                        blackLimitStrength,
+                        singleHuman && safetyNetEnabled,
+                    )
+                },
+            )
 
             StudioCard(role = SurfaceRole.Surface, padding = 0.dp) {
                 StudioListRow(
@@ -175,6 +252,103 @@ fun NewGameModal(
             }
 
             Spacer(Modifier.height(StudioMetrics.SpaceSm))
+        }
+    }
+}
+
+@Composable
+private fun SideControllerCard(
+    sideLabel: String,
+    isEngine: Boolean,
+    elo: Int,
+    limitStrength: Boolean,
+    onEngineToggle: (Boolean) -> Unit,
+    onEloChange: (Int) -> Unit,
+    onLimitToggle: (Boolean) -> Unit,
+    testTagPrefix: String,
+) {
+    val c = LocalThemeSpec.current.colors
+    StudioCard(role = SurfaceRole.Surface, padding = StudioMetrics.SpaceMd) {
+        Column(verticalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceSm)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    sideLabel,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = c.textPrimary,
+                )
+                StudioBadge(
+                    text = when {
+                        !isEngine -> "Human"
+                        limitStrength -> "CPU $elo"
+                        else -> "CPU Max"
+                    },
+                    highlighted = isEngine,
+                )
+            }
+            StudioSegmentedControl(
+                items = listOf(false to "Human", true to "Computer"),
+                selected = isEngine,
+                onSelect = onEngineToggle,
+            )
+            if (isEngine) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "Limit strength (Elo)",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = c.textSecondary,
+                    )
+                    Switch(
+                        checked = limitStrength,
+                        onCheckedChange = onLimitToggle,
+                        modifier = Modifier.testTag("${testTagPrefix}_limit_switch"),
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = c.onAccent,
+                            checkedTrackColor = c.accent,
+                            uncheckedThumbColor = c.textMuted,
+                            uncheckedTrackColor = c.inset,
+                            uncheckedBorderColor = c.border,
+                        ),
+                    )
+                }
+                if (limitStrength) {
+                    Column {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text("800", style = MaterialTheme.typography.labelSmall, color = c.textMuted)
+                            Text(
+                                "$elo Elo",
+                                style = MaterialTheme.typography.labelMedium.copy(fontFamily = MonoFontFamily),
+                                color = c.accent,
+                            )
+                            Text("3190", style = MaterialTheme.typography.labelSmall, color = c.textMuted)
+                        }
+                        Slider(
+                            value = elo.toFloat(),
+                            onValueChange = { raw ->
+                                val stepped = ((raw / 50f).roundToInt() * 50).coerceIn(800, 3190)
+                                onEloChange(stepped)
+                            },
+                            valueRange = 800f..3190f,
+                            modifier = Modifier.testTag("${testTagPrefix}_elo_slider"),
+                            colors = SliderDefaults.colors(
+                                thumbColor = c.accent,
+                                activeTrackColor = c.accent,
+                                inactiveTrackColor = c.inset,
+                            ),
+                        )
+                    }
+                }
+            }
         }
     }
 }

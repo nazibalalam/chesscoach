@@ -10,6 +10,13 @@ data class SavedGameRecord(
     val title: String,
     val mode: String, // "play" or "free"
     val human: Int,
+    val hasControllers: Boolean = false,
+    val whiteIsEngine: Boolean = false,
+    val blackIsEngine: Boolean = false,
+    val whiteElo: Int = 1400,
+    val blackElo: Int = 1400,
+    val whiteLimitStrength: Boolean = true,
+    val blackLimitStrength: Boolean = true,
     val analyseAs: Int,
     val startFen: String,
     val uciMoves: List<String>,
@@ -31,6 +38,12 @@ data class SavedGameRecord(
         put("title", title)
         put("mode", mode)
         put("human", human)
+        put("whiteIsEngine", whiteIsEngine)
+        put("blackIsEngine", blackIsEngine)
+        put("whiteElo", whiteElo)
+        put("blackElo", blackElo)
+        put("whiteLimitStrength", whiteLimitStrength)
+        put("blackLimitStrength", blackLimitStrength)
         put("analyseAs", analyseAs)
         put("startFen", startFen)
         put("uciMoves", JSONArray().apply { uciMoves.forEach { put(it) } })
@@ -68,6 +81,13 @@ data class SavedGameRecord(
                 title = o.optString("title", if (mode == "play") "Practice game" else "Analysis"),
                 mode = mode,
                 human = o.optInt("human", 0).coerceIn(0, 1),
+                hasControllers = o.has("whiteIsEngine") && o.has("blackIsEngine"),
+                whiteIsEngine = o.optBoolean("whiteIsEngine", mode == "play" && o.optInt("human", 0) == 1),
+                blackIsEngine = o.optBoolean("blackIsEngine", mode == "play" && o.optInt("human", 0) == 0),
+                whiteElo = o.optInt("whiteElo", 1400).coerceIn(800, 3190),
+                blackElo = o.optInt("blackElo", 1400).coerceIn(800, 3190),
+                whiteLimitStrength = o.optBoolean("whiteLimitStrength", true),
+                blackLimitStrength = o.optBoolean("blackLimitStrength", true),
                 analyseAs = o.optInt("analyseAs", -1),
                 startFen = o.optString("startFen", ""),
                 uciMoves = moves,

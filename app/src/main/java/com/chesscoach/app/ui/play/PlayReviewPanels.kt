@@ -363,6 +363,7 @@ private fun SummaryContent(
         listOf(
             "Brilliant", "Great", "Best", "Excellent", "Good",
             "Book", "Inaccuracy", "Mistake", "Blunder",
+            "Forced", "Miss", "Tricky",
         )
     }
     summary.sides.forEach { sd ->
@@ -408,9 +409,8 @@ private fun SummaryContent(
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceXs),
                 ) {
-                    nonZeroCounts.forEach { (label, count, idx) ->
-                        val chipColor = if (idx >= 6) c.warning else if (idx <= 2) c.accent else c.textSecondary
-                        StudioBadge(text = "$count $label", accentColor = chipColor)
+                    nonZeroCounts.forEach { (label, count, _) ->
+                        StudioBadge(text = "$count $label", accentColor = moveClassColor(label))
                     }
                 }
             }

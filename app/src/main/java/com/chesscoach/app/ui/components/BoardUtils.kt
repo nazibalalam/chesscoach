@@ -74,7 +74,7 @@ fun moveLabelForPly(ply: Int, san: String): String {
 }
 
 fun isFlaggedCls(cls: String): Boolean =
-    cls == "Inaccuracy" || cls == "Mistake" || cls == "Blunder"
+    cls == "Inaccuracy" || cls == "Mistake" || cls == "Miss" || cls == "Blunder"
 
 /**
  * Lightweight FEN detector for routing pasted text to FEN import vs PGN import.

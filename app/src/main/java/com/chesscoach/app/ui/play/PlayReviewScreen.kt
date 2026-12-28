@@ -26,6 +26,9 @@ import androidx.compose.material.icons.filled.Cached
 import androidx.compose.material.icons.filled.FirstPage
 import androidx.compose.material.icons.automirrored.filled.LastPage
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -329,7 +332,7 @@ fun PlayReviewScreen(
             horizontalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceSm),
         ) {
             Text(
-                text = playStatusLabel(snap, state.engineThinking, state.opponentError),
+                text = playStatusLabel(snap, state.engineThinking, state.opponentError, state.autoPlayEngines),
                 style = MaterialTheme.typography.labelMedium,
                 color = if (state.opponentError != null) c.danger else c.textSecondary,
                 maxLines = 1,
@@ -343,8 +346,15 @@ fun PlayReviewScreen(
                     compact = true,
                     onClick = actions::onRetryOpponentMove,
                 )
+                snap.isEngineTurn && !state.engineThinking && !snap.gameOver -> StudioButton(
+                    label = "Move now",
+                    variant = StudioButtonVariant.Primary,
+                    compact = true,
+                    modifier = Modifier.testTag("move_now_button"),
+                    onClick = actions::onManualEngineMove,
+                )
                 snap.assisted -> StudioBadge(text = "Assisted", accentColor = c.warning)
-                snap.mode == "play" && !snap.gameOver && state.activeFocus != null -> StudioBadge(
+                snap.whiteIsEngine != snap.blackIsEngine && !snap.gameOver && state.activeFocus != null -> StudioBadge(
                     text = state.activeFocus.shortPrompt,
                     highlighted = true,
                 )
@@ -511,15 +521,55 @@ fun PlayReviewScreen(
                         )
                         StudioIconButton(
                             onClick = actions::onUndo,
-                            enabled = snap.totalPlies > 0 && !state.engineThinking,
+                            enabled = snap.totalPlies > 0,
                             contentDescription = "Undo move",
                             icon = Icons.AutoMirrored.Filled.Undo,
+                            modifier = Modifier.testTag("play_undo_button"),
                         )
                         StudioIconButton(
                             onClick = actions::onFlipBoard,
                             contentDescription = "Flip board",
                             icon = Icons.Default.Cached,
                         )
+                    }
+
+                    // Slim CvC playback controls (Play/Pause, Move now, Speed)
+                    if (snap.isCvC && !snap.gameOver) {
+                        val speedLabel = when (state.engineDelayMs) {
+                            400 -> "0.4s"
+                            2500 -> "2.5s"
+                            else -> "1.2s"
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = StudioMetrics.SpaceMd, vertical = StudioMetrics.SpaceXs),
+                            horizontalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceSm),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            StudioIconButton(
+                                onClick = actions::onToggleAutoPlay,
+                                contentDescription = if (state.autoPlayEngines) "Pause auto-play" else "Resume auto-play",
+                                icon = if (state.autoPlayEngines) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                highlighted = state.autoPlayEngines,
+                                modifier = Modifier.testTag("cvc_play_pause_button"),
+                            )
+                            StudioButton(
+                                label = "Move now",
+                                compact = true,
+                                icon = Icons.Default.SkipNext,
+                                enabled = snap.isEngineTurn && !state.engineThinking,
+                                modifier = Modifier.testTag("cvc_move_now_button"),
+                                onClick = actions::onManualEngineMove,
+                            )
+                            Spacer(Modifier.weight(1f))
+                            StudioButton(
+                                label = "Speed: $speedLabel",
+                                compact = true,
+                                modifier = Modifier.testTag("cvc_speed_button"),
+                                onClick = actions::onCycleEngineSpeed,
+                            )
+                        }
                     }
 
                     // Panel switcher (Coach / Moves / Ask)
@@ -568,11 +618,15 @@ fun PlayReviewScreen(
     if (state.showNewGameSheet) {
         NewGameModal(
             safetyNetEnabled = state.safetyNetEnabled,
+            initialWhiteIsEngine = snap.whiteIsEngine,
+            initialBlackIsEngine = snap.blackIsEngine,
+            initialWhiteElo = state.defaultWhiteElo,
+            initialBlackElo = state.defaultBlackElo,
+            initialWhiteLimitStrength = state.defaultWhiteLimitStrength,
+            initialBlackLimitStrength = state.defaultBlackLimitStrength,
             onSetSafetyNet = actions::onSetSafetyNet,
             onDismiss = { actions.onOpenNewGameSheet(false) },
-            onPlayWhite = { actions.onNewGame(true, 0, state.safetyNetEnabled) },
-            onPlayBlack = { actions.onNewGame(true, 1, state.safetyNetEnabled) },
-            onAnalysisBoard = { actions.onNewGame(false, 0, false) },
+            onStartConfigured = actions::onNewGameConfigured,
             onPastePgn = {
                 actions.onOpenNewGameSheet(false)
                 actions.onPastePgn()

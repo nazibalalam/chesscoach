@@ -38,8 +38,10 @@ int main() {
 	s.stepFwd();
 	CHECK(s.cursor == 1, "stepFwd to 1");
 	s.goTo(2);
-	CHECK(s.undo(), "undo in Play mode");
-	CHECK(s.moves.empty() && s.cursor == 0, "undo returns to human turn");
+	CHECK(s.undo(), "undo in Play mode steps back 1 ply");
+	CHECK(s.moves.size() == 1 && s.cursor == 1 && s.isEngineTurn(), "undo lands on engine turn for auto re-move");
+	CHECK(s.undo(), "second undo steps back to human turn");
+	CHECK(s.moves.empty() && s.cursor == 0 && s.userMayMove(WHITE), "second undo returns to human turn");
 
 	// 3. Free mode branching + PGN load/export round-trip
 	std::string err;

@@ -52,8 +52,14 @@ data class PlayReviewUiState(
     val showNewGameSheet: Boolean,
     val showGamesSheet: Boolean,
     val safetyNetEnabled: Boolean,
+    val autoPlayEngines: Boolean = true,
+    val engineDelayMs: Int = 1200,
+    val defaultWhiteElo: Int = 1400,
+    val defaultBlackElo: Int = 1400,
+    val defaultWhiteLimitStrength: Boolean = true,
+    val defaultBlackLimitStrength: Boolean = true,
 ) {
-    val unfinishedPlay: Boolean get() = snapshot.mode == "play" && !snapshot.gameOver
+    val unfinishedPlay: Boolean get() = snapshot.whiteIsEngine != snapshot.blackIsEngine && !snapshot.gameOver
     val currentMoveReviewed: Boolean
         get() = snapshot.cursor > 0 && snapshot.moves.getOrNull(snapshot.cursor - 1)?.reviewed == true
 }
@@ -67,6 +73,18 @@ interface PlayReviewActions {
     fun onOpenSavedGame(gameId: String)
     fun onDeleteSavedGame(gameId: String)
     fun onNewGame(vsEngine: Boolean, humanColor: Int, safetyNet: Boolean)
+    fun onNewGameConfigured(
+        whiteIsEngine: Boolean,
+        blackIsEngine: Boolean,
+        whiteElo: Int,
+        blackElo: Int,
+        whiteLimitStrength: Boolean,
+        blackLimitStrength: Boolean,
+        safetyNet: Boolean,
+    )
+    fun onToggleAutoPlay()
+    fun onCycleEngineSpeed()
+    fun onManualEngineMove()
     fun onSetSafetyNet(enabled: Boolean)
     fun onOpenPgnFile()
     fun onPastePgn()
@@ -121,6 +139,7 @@ fun playStatusLabel(
     snap: SessionSnapshot,
     engineThinking: Boolean,
     opponentError: String?,
+    autoPlayEngines: Boolean = true,
 ): String {
     if (opponentError != null) return opponentError
     if (snap.gameOver) {
@@ -134,13 +153,20 @@ fun playStatusLabel(
             else -> if (snap.result.isNotBlank() && snap.result != "*") "Game over · ${snap.result}" else "Game over"
         }
     }
-    if (engineThinking) return "Engine thinking…"
-    val turn = if (snap.stm == 0) "White to move" else "Black to move"
+    val sideName = if (snap.stm == 0) "White" else "Black"
+    val eloTag = if (snap.stm == 0) {
+        if (snap.whiteLimitStrength) "${snap.whiteElo}" else "Max"
+    } else {
+        if (snap.blackLimitStrength) "${snap.blackElo}" else "Max"
+    }
+    if (engineThinking) return "$sideName (CPU $eloTag) thinking…"
+    val turn = "$sideName to move"
     return when {
-        snap.mode == "play" && snap.cursor != snap.totalPlies -> "Move ${snap.cursor}/${snap.totalPlies}"
+        snap.hasEngineSide && snap.cursor != snap.totalPlies -> "Move ${snap.cursor}/${snap.totalPlies}"
         snap.inCheck -> "$turn · Check"
-        snap.mode == "play" && snap.stm == snap.human -> "Your turn · $turn"
-        snap.mode == "play" -> "Engine's turn"
+        snap.isEngineTurn && !autoPlayEngines -> "Paused · $sideName (CPU $eloTag)"
+        snap.isEngineTurn -> "$sideName (CPU $eloTag) turn"
+        snap.hasEngineSide && snap.whiteIsEngine != snap.blackIsEngine -> "$sideName (You) to move"
         else -> turn
     }
 }
@@ -211,6 +237,9 @@ fun rememberPlayReviewBinding(
     val showNewSheet by vm.showNewGameSheet.collectAsState()
     val showGamesSheet by vm.showGamesSheet.collectAsState()
     val safetyNetEnabled by vm.safetyNetEnabled.collectAsState()
+    val autoPlayEngines by vm.autoPlayEngines.collectAsState()
+    val engineDelayMs by vm.engineDelayMs.collectAsState()
+    val settings by vm.settings.collectAsState()
 
     val gameMistakeCount = remember(drills, snap.gameId) {
         drills.mistakes.count { it.gameId == snap.gameId }
@@ -247,6 +276,12 @@ fun rememberPlayReviewBinding(
         showNewGameSheet = showNewSheet,
         showGamesSheet = showGamesSheet,
         safetyNetEnabled = safetyNetEnabled,
+        autoPlayEngines = autoPlayEngines,
+        engineDelayMs = engineDelayMs,
+        defaultWhiteElo = settings.whiteElo,
+        defaultBlackElo = settings.blackElo,
+        defaultWhiteLimitStrength = settings.whiteLimitStrength,
+        defaultBlackLimitStrength = settings.blackLimitStrength,
     )
 
     val actions = remember(vm, onBack, onOpenSettings, onOpenPgnFile, onPastePgn, onOpenFen, onSavePgn, onSharePgn) {
@@ -259,6 +294,23 @@ fun rememberPlayReviewBinding(
             override fun onDeleteSavedGame(gameId: String) = vm.deleteSavedGame(gameId)
             override fun onNewGame(vsEngine: Boolean, humanColor: Int, safetyNet: Boolean) =
                 vm.newGame(vsEngine, humanColor, safetyNet)
+            override fun onNewGameConfigured(
+                whiteIsEngine: Boolean,
+                blackIsEngine: Boolean,
+                whiteElo: Int,
+                blackElo: Int,
+                whiteLimitStrength: Boolean,
+                blackLimitStrength: Boolean,
+                safetyNet: Boolean,
+            ) = vm.newGameWithControllers(
+                whiteIsEngine, blackIsEngine,
+                whiteElo, blackElo,
+                whiteLimitStrength, blackLimitStrength,
+                safetyNet,
+            )
+            override fun onToggleAutoPlay() = vm.toggleAutoPlayEngines()
+            override fun onCycleEngineSpeed() = vm.cycleEngineDelayMs()
+            override fun onManualEngineMove() = vm.triggerManualEngineMove()
             override fun onSetSafetyNet(enabled: Boolean) = vm.setSafetyNetEnabled(enabled)
             override fun onOpenPgnFile() = onOpenPgnFile()
             override fun onPastePgn() = onPastePgn()

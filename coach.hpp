@@ -102,47 +102,70 @@ inline std::string evalPlain(const Score &w, const Position &p, Level lvl = Leve
 }
 
 // ------------------------------------------------------------ classification
+// Exact 12-label specification (priority 1..12):
+//   1. Forced  2. Book  3. Brilliant  4. Great  5. Best  6. Miss
+//   7. Tricky  8. Blunder  9. Mistake  10. Inaccuracy  11. Good  12. Excellent
 inline const char *CLS_BRILLIANT = "Brilliant", *CLS_GREAT = "Great", *CLS_BEST = "Best", *CLS_EXCELLENT = "Excellent",
-                  *CLS_GOOD = "Good", *CLS_BOOK = "Book", *CLS_INACC = "Inaccuracy", *CLS_MISTAKE = "Mistake", *CLS_BLUNDER = "Blunder";
+                  *CLS_GOOD = "Good", *CLS_BOOK = "Book", *CLS_FORCED = "Forced", *CLS_MISS = "Miss",
+                  *CLS_TRICKY = "Tricky", *CLS_INACC = "Inaccuracy", *CLS_MISTAKE = "Mistake", *CLS_BLUNDER = "Blunder";
 
-inline bool isBadCls(const std::string &c) { return c == CLS_INACC || c == CLS_MISTAKE || c == CLS_BLUNDER; }
+inline bool isBadCls(const std::string &c) {
+	return c == CLS_INACC || c == CLS_MISTAKE || c == CLS_MISS || c == CLS_BLUNDER;
+}
 inline const char *clsSymbol(const std::string &c) {
+	if (c == CLS_FORCED) return "\u25A1";
 	if (c == CLS_BRILLIANT) return "!!";
 	if (c == CLS_GREAT) return "!";
+	if (c == CLS_BEST) return "\u2605";
+	if (c == CLS_MISS) return "\u2715";
+	if (c == CLS_TRICKY) return "!?";
 	if (c == CLS_INACC) return "?!";
 	if (c == CLS_MISTAKE) return "?";
 	if (c == CLS_BLUNDER) return "??";
 	return "";
 }
 inline std::string clsColor(const std::string &c) {
+	if (c == CLS_FORCED) return ui::paint("1;38;5;248", c);
 	if (c == CLS_BRILLIANT) return ui::paint("1;38;5;45", c);
 	if (c == CLS_GREAT) return ui::paint("1;38;5;75", c);
 	if (c == CLS_BEST || c == CLS_EXCELLENT) return ui::green(c);
 	if (c == CLS_GOOD) return ui::cyan(c);
 	if (c == CLS_BOOK) return ui::paint("1;38;5;180", c);
+	if (c == CLS_TRICKY) return ui::magenta(c);
 	if (c == CLS_INACC) return ui::yellow(c);
 	if (c == CLS_MISTAKE) return ui::paint("1;38;5;208", c);
+	if (c == CLS_MISS) return ui::paint("1;38;5;209", c);
 	return ui::red(c);
 }
 inline std::string clsHexColor(const std::string &c) {
-	if (c == CLS_BRILLIANT) return "#1bc5de";
-	if (c == CLS_GREAT) return "#4a90ff";
-	if (c == CLS_BEST) return "#43b860";
-	if (c == CLS_EXCELLENT) return "#87cf42";
-	if (c == CLS_GOOD) return "#4bb8a6";
-	if (c == CLS_BOOK) return "#d4a862";
-	if (c == CLS_INACC) return "#f0be28";
-	if (c == CLS_MISTAKE) return "#f28320";
-	return "#ea4b42";
+	if (c == CLS_FORCED) return "#95A5A6";
+	if (c == CLS_BOOK) return "#A88865";
+	if (c == CLS_BRILLIANT) return "#1BACA6";
+	if (c == CLS_GREAT) return "#5C8BB0";
+	if (c == CLS_BEST) return "#96BC4B";
+	if (c == CLS_MISS) return "#FF7769";
+	if (c == CLS_TRICKY) return "#9B59B6";
+	if (c == CLS_BLUNDER) return "#CA3431";
+	if (c == CLS_MISTAKE) return "#E58F2A";
+	if (c == CLS_INACC) return "#F7C045";
+	if (c == CLS_GOOD) return "#95AF8A";
+	if (c == CLS_EXCELLENT) return "#96AF8B";
+	return "#CA3431";
 }
 inline std::string clsBadgeText(const std::string &c) {
+	if (c == CLS_FORCED) return "\u25A1";
+	if (c == CLS_BOOK) return "\u2261";
 	if (c == CLS_BRILLIANT) return "!!";
 	if (c == CLS_GREAT) return "!";
 	if (c == CLS_BEST) return "\u2605";
+	if (c == CLS_MISS) return "\u2715";
+	if (c == CLS_TRICKY) return "!?";
+	if (c == CLS_BLUNDER) return "??";
+	if (c == CLS_MISTAKE) return "?";
+	if (c == CLS_INACC) return "?!";
+	if (c == CLS_GOOD) return "\u2713";
 	if (c == CLS_EXCELLENT) return "\u2713";
-	if (c == CLS_BOOK) return "\u2261";
-	if (c == CLS_GOOD) return "";
-	return clsSymbol(c);
+	return "";
 }
 inline double moveAccuracy(double drop) {
 	double a = 103.1668 * std::exp(-0.04354 * drop) - 3.1669;
@@ -165,7 +188,7 @@ struct Review {
 	std::vector<std::string> themes;
 	Score sBest, sPlayed; // mover's point of view
 	double wpBest = 50, wpPlayed = 50, drop = 0, wpSecond = -1;
-	bool isBest = false, onlyLegal = false, confirmed = false, missedMate = false;
+	bool isBest = false, onlyLegal = false, confirmed = false, missedMate = false, newForcedMate = false;
 	int cpLoss = 0, legalCount = 0, sacPoints = 0;
 	// structured explanation
 	std::string summary;                     // one-sentence plain verdict
@@ -186,13 +209,71 @@ struct Review {
 	std::string openingName, eco, openingIdea;
 	std::vector<std::string> theoryMoves;
 	Position before;
-	double accuracy() const { return (book || cls == CLS_BRILLIANT || cls == CLS_GREAT) ? 100.0 : moveAccuracy(drop); }
+	double accuracy() const {
+		return (book || cls == CLS_FORCED || cls == CLS_BRILLIANT || cls == CLS_GREAT) ? 100.0 : moveAccuracy(drop);
+	}
 };
 
 struct ReviewCtx {
 	bool hasPrev = false, prevWasCapture = false;
 	Move prev;
+	// Previous move (opponent's) classification metrics for Miss / Great:
+	bool prevDropKnown = false;
+	double prevDrop = 0.0;
+	bool prevNewForcedMate = false;
+	double wpBeforeOppError = 50.0; // mover's win prob before opponent's error
+	// Material already offered on mover's previous turn (for Brilliant exclusion):
+	int prevOfferedMaterial = 0;
 };
+
+// Optional Tricky check callback (implements reference tricky_4c680330.py logic):
+//   deepDepth: 14 for live play/review, 18 for full game review.
+//   Runs deep MultiPV=2 check on `after` + hash-cleared depth-4 check to verify best reply isn't obvious.
+using TrickyCheckFn = std::function<bool(const Position &before, const Move &played, const Position &after, int deepDepth, std::string *refutationSan, double *oppGap)>;
+
+inline bool isObviousCapture(const Position &P, const Move &m, bool hasPrev, bool prevWasCapture, const Move &prev) {
+	int capT = capturedType(P, m);
+	if (!capT) return false;
+	// Recapture on the square where the opponent just captured
+	if (hasPrev && prevWasCapture && m.to == prev.to) return true;
+	// Capture of an undefended knight, bishop, rook or queen
+	if (capT >= KNIGHT && capT <= QUEEN) {
+		if (P.attackersOf(m.to, 1 - P.stm).empty()) return true;
+	}
+	return false;
+}
+
+inline bool isObviousReplyCapture(const Position &P, const Move &moverMove, const Position &after, const Move &reply) {
+	int capT = capturedType(after, reply);
+	if (!capT) return false;
+	// Recapture on the square where the mover just captured
+	if (capturedType(P, moverMove) != 0 && reply.to == moverMove.to) return true;
+	// Taking an undefended non-pawn piece
+	if (capT >= KNIGHT && capT <= QUEEN) {
+		if (after.attackersOf(reply.to, 1 - after.stm).empty()) return true;
+	}
+	return false;
+}
+
+// Estimate material the side `mover` currently leaves hanging on `p` (max SEE loss from any single opponent capture).
+inline int offeredMaterialPoints(const Position &p, int mover) {
+	Position q = asIfToMove(p, 1 - mover);
+	int ck = q.kingSq(mover);
+	if (ck < 0 || q.attacked(ck, 1 - mover)) return 0;
+	int best = 0;
+	for (auto &mv : q.legal()) {
+		int ct = capturedType(q, mv);
+		if (!ct || ct == KING) continue;
+		int gain = see(q, mv);
+		if (gain > best) best = gain;
+	}
+	return best;
+}
+
+inline bool sameScore(const Score &a, const Score &b) {
+	if (a.mate != b.mate) return false;
+	return a.v == b.v;
+}
 
 inline std::vector<std::string> firstN(std::vector<std::string> v, size_t n) {
 	if (v.size() > n) v.resize(n);
@@ -444,7 +525,8 @@ inline void explainGoodMove(Review &r, const Position &P, const Voice &v, int re
 }
 
 // ------------------------------------------------------- the main entry
-inline Review reviewMove(const Position &P, const Move &m, const Analysis &before, const Analysis &after, const Voice &v, const ReviewCtx &ctx = ReviewCtx{}) {
+inline Review reviewMove(const Position &P, const Move &m, const Analysis &before, const Analysis &after, const Voice &v,
+                         const ReviewCtx &ctx = ReviewCtx{}, const TrickyCheckFn &trickyFn = nullptr, int trickyDepth = 14) {
 	Review r;
 	r.before = P;
 	r.mover = P.stm;
@@ -459,14 +541,16 @@ inline Review reviewMove(const Position &P, const Move &m, const Analysis &befor
 	std::string bu = !before.best.empty() ? before.best : (bl.pv.empty() ? "" : bl.pv[0]);
 	if (!bu.empty() && findLegal(P, bu, r.best)) r.bestSan = P.san(r.best);
 	else r.best = Move{};
-	r.isBest = !r.best.null() && r.best == m;
+	bool isEngineTop = !r.best.null() && r.best == m;
 	r.sBest = bl.score;
 	// the played move's score: from the same multi-PV search when available (consistent), else from the next position
 	r.sPlayed = al.score.neg();
-	if (r.isBest) r.sPlayed = bl.score;
+	if (isEngineTop) r.sPlayed = bl.score;
 	else
 		for (size_t i = 1; i < before.lines.size(); i++)
 			if (!before.lines[i].pv.empty() && before.lines[i].pv[0] == m.uci()) { r.sPlayed = before.lines[i].score; break; }
+	// Spec: bestMove is the engine's #1 move OR any move with an identical score (same cp or same mate distance).
+	r.isBest = isEngineTop || (!before.lines.empty() && sameScore(r.sPlayed, r.sBest));
 	r.wpBest = winPct(r.sBest);
 	r.wpPlayed = winPct(r.sPlayed);
 	if (before.lines.size() >= 2 && !before.lines[1].pv.empty()) r.wpSecond = winPct(before.lines[1].score);
@@ -524,65 +608,106 @@ inline Review reviewMove(const Position &P, const Move &m, const Analysis &befor
 		r.alts.push_back(a);
 	}
 
-	// ================= classification =================
-	bool bothMate = r.sBest.mate && r.sBest.v > 0 && r.sPlayed.mate && r.sPlayed.v > 0;
-	std::string cls;
-	double d = r.drop;
-	if (r.isBest || (d < 0.5 && (r.cpLoss <= 10 || bothMate))) cls = CLS_BEST;
-	else if (d < 2) cls = CLS_EXCELLENT;
-	else if (d < 5) cls = CLS_GOOD;
-	else if (d < 10) cls = CLS_INACC;
-	else if (d < 15) cls = CLS_MISTAKE;
-	else cls = CLS_BLUNDER;
-	// context: a move that keeps a clearly winning position is not a "blunder"
-	if (cls == CLS_BLUNDER && r.wpPlayed >= 60) cls = CLS_MISTAKE;
-	if (cls == CLS_MISTAKE && r.wpPlayed >= 85) cls = CLS_INACC;
-	// missing a forced mate is at least an inaccuracy, even if the position stays winning
-	if (r.sBest.mate && r.sBest.v > 0 && !(r.sPlayed.mate && r.sPlayed.v > 0)) {
-		r.missedMate = true;
-		if (!isBadCls(cls)) cls = CLS_INACC;
-	}
-
+	// ================= classification (exact priority 1..12) =================
 	bool mating = A.inCheck() && A.legal().empty();
-	bool recapture = ctx.hasPrev && ctx.prevWasCapture && m.to == ctx.prev.to && capturedType(P, m) != 0;
+	bool facesMatePlayed = r.sPlayed.mate && r.sPlayed.v < 0;
+	bool facesMateBest = r.sBest.mate && r.sBest.v < 0;
+	r.newForcedMate = facesMatePlayed && !facesMateBest;
+	if (r.sBest.mate && r.sBest.v > 0 && !(r.sPlayed.mate && r.sPlayed.v > 0)) r.missedMate = true;
+	double d = r.drop;
+	bool oppError = ctx.hasPrev && ctx.prevDropKnown && (ctx.prevDrop > 10.0 || ctx.prevNewForcedMate);
+	bool bookEvalOk = r.book && !facesMatePlayed && r.sPlayed.cp() >= -150;
+
 	SacInfo sac;
+	std::string trickyRefutation;
+	double trickyGap = 0.0;
+	std::string cls;
+
+	// Priority 1: Forced (only one legal move)
 	if (r.onlyLegal) {
-		cls = CLS_BEST;
-	} else if (r.book && d < 5 && !isBadCls(cls)) {
+		cls = CLS_FORCED;
+	}
+	// Priority 2: Book (matches ECO opening DB and eval >= -1.50 for mover)
+	else if (bookEvalOk) {
 		cls = CLS_BOOK;
-	} else if (!isBadCls(cls) && !mating) {
-		// ---- Brilliant: a real, sound sacrifice that is not obvious
-		bool soundBest = r.isBest || d <= 1.5;
-		if (soundBest && r.wpPlayed >= 45 && !recapture) {
+	}
+	// Priority 3: Brilliant (new sacrifice >= 2 pts, loss <= 2, >1 legal, wp >= 45, 2nd-best not mate or >= +6.0)
+	else if (!mating && d <= 2.0 && r.legalCount > 1 && r.wpPlayed >= 45.0) {
+		bool secondTooGood = false;
+		if (before.lines.size() >= 2 && !before.lines[1].pv.empty()) {
+			const Score &s2 = before.lines[1].score;
+			if ((s2.mate && s2.v > 0) || (!s2.mate && s2.v >= 600)) secondTooGood = true;
+		}
+		if (!secondTooGood) {
 			std::vector<Move> line{m};
 			for (auto &mv : pvMovesOf(A, al.pv)) line.push_back(mv);
 			sac = detectSacrifice(P, line);
-			bool realSac = sac.points >= 3 || (sac.points >= 2 && sac.mateInLine);
-			bool notTrivial = (r.wpBest < 90) || (r.sPlayed.mate && r.sPlayed.v >= 2);
-			bool forcedDefence = r.wpBest < 40 && r.wpSecond >= 0 && r.wpBest - r.wpSecond >= 25;
-			if (realSac && notTrivial && !forcedDefence) {
+			int prevOffered = ctx.prevOfferedMaterial;
+			bool realNewSac = (sac.points >= 2) && (sac.points > prevOffered);
+			if (realNewSac) {
 				cls = CLS_BRILLIANT;
 				r.sacPoints = sac.points;
 			}
 		}
-		// ---- Great: the only move that holds the balance / the win
-		if (cls == CLS_BEST && r.wpSecond >= 0 && r.legalCount > 2 && !recapture) {
-			double gap = r.wpBest - r.wpSecond;
-			auto band = [](double w) { return w >= 80 ? 0 : w >= 65 ? 1 : w >= 55 ? 2 : w > 45 ? 3 : w > 35 ? 4 : w > 20 ? 5 : 6; };
-			// "only move": the runner-up is at least two evaluation bands worse (e.g. winning -> equal, equal -> losing)
-			bool critical = gap >= 20 && band(r.wpSecond) - band(r.wpBest) >= 2 && r.wpBest >= 25 && r.wpBest <= 98.5;
-			bool mateIn1 = r.sBest.mate && r.sBest.v == 1;
-			if (critical && !mateIn1) cls = CLS_GREAT;
+	}
+	// Priority 4: Great (best move, not obvious capture, others lose >= 15 OR follows opp error & sole move keeping wp >= 70)
+	if (cls.empty() && !mating && r.isBest && !isObviousCapture(P, m, ctx.hasPrev, ctx.prevWasCapture, ctx.prev)) {
+		bool allOthersLose15 = (r.legalCount > 1 && r.wpSecond >= 0 && (r.wpBest - r.wpSecond) >= 15.0);
+		bool onlyKeeps70 = (oppError && r.wpPlayed >= 70.0 && (r.wpSecond < 0 || r.wpSecond < 70.0));
+		if (allOthersLose15 || onlyKeeps70) {
+			cls = CLS_GREAT;
 		}
+	}
+	// Priority 5: Best (engine #1 or identical score, > 1 legal move)
+	if (cls.empty() && r.isBest && r.legalCount > 1) {
+		cls = CLS_BEST;
+	}
+	// Priority 6: Miss (follows opp error, loss > 10, no new forced mate, wp >= pre-error wp - 5)
+	if (cls.empty() && oppError && d > 10.0 && !r.newForcedMate && r.wpPlayed >= (ctx.wpBeforeOppError - 5.0)) {
+		cls = CLS_MISS;
+	}
+	// Priority 7: Tricky (loss in [3, 12], no new forced mate, >= 2 opp replies, 2nd reply >= 25 worse, best reply not obvious)
+	if (cls.empty() && trickyFn && !r.isBest && d >= 3.0 && d <= 12.0 && !r.newForcedMate && A.legal().size() >= 2) {
+		if (trickyFn(P, m, A, trickyDepth, &trickyRefutation, &trickyGap)) {
+			cls = CLS_TRICKY;
+		}
+	}
+	// Priority 8: Blunder (loss > 20 or new forced mate)
+	if (cls.empty() && (d > 20.0 || r.newForcedMate)) {
+		cls = CLS_BLUNDER;
+	}
+	// Priority 9: Mistake (loss > 10 up to 20)
+	else if (cls.empty() && d > 10.0) {
+		cls = CLS_MISTAKE;
+	}
+	// Priority 10: Inaccuracy (loss > 5 up to 10)
+	else if (cls.empty() && d > 5.0) {
+		cls = CLS_INACC;
+	}
+	// Priority 11: Good (loss > 2 up to 5)
+	else if (cls.empty() && d > 2.0) {
+		cls = CLS_GOOD;
+	}
+	// Priority 12: Excellent (not best move, loss <= 2)
+	else if (cls.empty()) {
+		cls = CLS_EXCELLENT;
 	}
 	r.cls = cls;
 
 	// ================= explanations =================
 	bool bad = isBadCls(cls);
-	if (bad) explainMistake(r, P, bl, al, v);
-	else {
+	if (bad) {
+		explainMistake(r, P, bl, al, v);
+		if (cls == CLS_MISS) {
+			r.summary = "A missed chance: " + v.O + " just slipped, and " + r.bestSan + " would have punished it.";
+			r.special = "You kept the position intact, but " + r.bestSan + " capitalized on the previous error.";
+			r.themes.push_back("missed_tactic");
+		}
+	} else {
 		explainGoodMove(r, P, v, (ctx.hasPrev && ctx.prevWasCapture) ? ctx.prev.to : -1);
-		if (cls == CLS_BRILLIANT) {
+		if (cls == CLS_FORCED) {
+			r.summary = "Forced — the only legal move available.";
+		} else if (cls == CLS_BRILLIANT) {
 			std::string gives = sac.piece ? std::string("the ") + pieceName(sac.piece) + (sac.square >= 0 ? " on " + sqName(sac.square) : "") : matWords(sac.points);
 			r.summary = "A brilliant move: " + v.S + (v.you ? " give up " : " gives up ") + matWords(sac.points) + " on purpose - and the engine confirms it is best.";
 			r.special = r.san + " offers " + gives + ", something most players would reject at first sight. It is a real sacrifice: along the engine's main line " + (v.you ? std::string("you stay") : v.S + " stays") + " about " + matWords(sac.points) + " down" + (sac.mateInLine ? " until the checkmate." : " at the end of the sequence.");
@@ -629,10 +754,25 @@ inline Review reviewMove(const Position &P, const Move &m, const Analysis &befor
 			}
 			r.lesson = "Great moves are usually found by asking what the opponent threatens and then looking for the ONE move that answers it. Check the opponent's best idea before playing your own.";
 		} else if (cls == CLS_BOOK) {
-			r.summary = "A known opening move" + (r.openingName.empty() ? std::string(".") : " in the " + r.openingName + ".");
-			r.special = r.openingName.empty() ? "" : "You are in theory: " + r.openingName + (r.eco.empty() ? "" : " (" + r.eco + ")") + ".";
+			std::string evalTag = fmtEval(whitePov(r.sPlayed, P.stm));
+			std::string moverEval = evalWords(r.wpPlayed, colorName(P.stm), colorName(1 - P.stm));
+			r.summary = "Book move" + (r.openingName.empty() ? std::string("") : " in the " + r.openingName) + " — Stockfish evaluates this at " + evalTag + ".";
+			r.special = (r.openingName.empty() ? "Known ECO opening theory" : r.openingName + (r.eco.empty() ? "" : " (" + r.eco + ")")) + " · " + cap(moverEval) + " (" + evalTag + ").";
+			if (!r.isBest && !r.bestSan.empty() && r.drop >= 3.0) {
+				r.fix.push_back("Engine note: Stockfish rates " + r.bestSan + " higher (" + fmtEval(whitePov(r.sBest, P.stm)) + "), though " + r.san + " remains established theory.");
+			} else if (r.isBest) {
+				r.why.insert(r.why.begin(), "Stockfish agrees this is also the top engine choice (" + evalTag + ").");
+			}
+		} else if (cls == CLS_TRICKY) {
+			r.summary = "A tricky practical try! Only one non-obvious reply keeps the edge for " + v.O + ".";
+			std::string ref = trickyRefutation.empty() ? "the engine's lone refutation" : trickyRefutation;
+			r.special = "A deep Stockfish check (d" + std::to_string(trickyDepth) + ") shows " + ref + " is the only strong answer (2nd-best reply drops " + std::to_string((int)std::lround(trickyGap)) + "% win chance).";
+			if (!r.bestSan.empty()) {
+				r.fix.push_back("Objectively safest was " + r.bestSan + " (" + fmtEval(whitePov(r.sBest, P.stm)) + "), though " + r.san + " poses real practical problems.");
+			}
+			r.lesson = "Tricky moves can score well in practical play, especially under time pressure—just be ready if your opponent finds the narrow refutation.";
 		} else if (cls == CLS_BEST) {
-			r.summary = r.onlyLegal ? "The only legal move." : (mating ? "Checkmate!" : "The best move - the engine's first choice.");
+			r.summary = mating ? "Checkmate!" : "The best move - the engine's first choice.";
 		} else if (cls == CLS_EXCELLENT) r.summary = "Excellent - practically as good as the very best move.";
 		else r.summary = "A good, solid move" + (r.drop >= 2 && !r.bestSan.empty() ? ", although " + r.bestSan + " was slightly more accurate." : ".");
 	}
@@ -645,7 +785,7 @@ inline Review reviewMove(const Position &P, const Move &m, const Analysis &befor
 	}
 	if (r.theme.empty() && bad) r.theme = "positional";
 	if (!r.theme.empty()) { r.themes.push_back(r.theme); r.think = thinkPrompt(r.theme); }
-	if (v.lvl == Level::Advanced && !bad && cls != CLS_BRILLIANT) r.lesson.clear();
+	if (v.lvl == Level::Advanced && !bad && cls != CLS_BRILLIANT && cls != CLS_TRICKY) r.lesson.clear();
 	for (auto &s : r.what) r.lines.push_back(s);
 	for (auto &s : r.why) r.lines.push_back(s);
 	for (auto &s : r.fix) r.lines.push_back(s);
@@ -682,13 +822,15 @@ inline bool makeNullMove(const Position &p, Position &out) {
 }
 
 // Review one move. Brilliant/Great candidates are verified with a deeper search before they are awarded.
-inline Review reviewOne(const Position &P, const Move &m, const AnalyseFn &an, int depth, const Voice &v, const ReviewCtx &ctx = ReviewCtx{}, int mpv = 3) {
+inline Review reviewOne(const Position &P, const Move &m, const AnalyseFn &an, int depth, const Voice &v,
+                        const ReviewCtx &ctx = ReviewCtx{}, int mpv = 3,
+                        const TrickyCheckFn &trickyFn = nullptr, int trickyDepth = 14) {
 	int k = std::max(1, std::min(5, mpv));
 	Position A = P.after(m);
-	Review r = reviewMove(P, m, an(P, depth, k), an(A, depth, k), v, ctx);
+	Review r = reviewMove(P, m, an(P, depth, k), an(A, depth, k), v, ctx, trickyFn, trickyDepth);
 	if (r.cls == CLS_BRILLIANT || r.cls == CLS_GREAT) {
 		int d2 = std::min(depth + 4, 24);
-		Review r2 = reviewMove(P, m, an(P, d2, k), an(A, d2, k), v, ctx);
+		Review r2 = reviewMove(P, m, an(P, d2, k), an(A, d2, k), v, ctx, trickyFn, trickyDepth);
 		r2.confirmed = true;
 		r = r2;
 	}
@@ -701,14 +843,29 @@ struct GameReview {
 };
 
 inline GameReview reviewGame(const std::vector<Position> &ps, const std::vector<Move> &mv, const AnalyseFn &an, int depth, const std::function<Voice(size_t)> &voiceOf,
-                             const std::function<void(size_t, size_t)> &progress = nullptr, const std::function<bool()> &cancelled = nullptr, int mpv = 3) {
+                             const std::function<void(size_t, size_t)> &progress = nullptr, const std::function<bool()> &cancelled = nullptr, int mpv = 3,
+                             const TrickyCheckFn &trickyFn = nullptr, int trickyDepth = 18) {
 	int k = std::max(1, std::min(5, mpv));
 	GameReview g;
 	for (size_t i = 0; i < mv.size(); i++) {
 		if (cancelled && cancelled()) return g;
 		ReviewCtx ctx;
-		if (i > 0) { ctx.hasPrev = true; ctx.prev = mv[i - 1]; ctx.prevWasCapture = capturedType(ps[i - 1], mv[i - 1]) != 0; }
-		Review r = reviewOne(ps[i], mv[i], an, depth, voiceOf(i), ctx, k);
+		if (i > 0) {
+			const auto &prev = g.reviews[i - 1];
+			ctx.hasPrev = true;
+			ctx.prev = mv[i - 1];
+			ctx.prevWasCapture = capturedType(ps[i - 1], mv[i - 1]) != 0;
+			ctx.prevDropKnown = true;
+			ctx.prevDrop = prev.drop;
+			ctx.prevNewForcedMate = prev.newForcedMate;
+			// Mover's win probability before opponent's previous error = 100 - opponent's wpBest
+			ctx.wpBeforeOppError = 100.0 - prev.wpBest;
+		}
+		if (i >= 2) {
+			// Material already offered on this player's own previous turn (after ply i-2)
+			ctx.prevOfferedMaterial = offeredMaterialPoints(ps[i - 1], ps[i].stm);
+		}
+		Review r = reviewOne(ps[i], mv[i], an, depth, voiceOf(i), ctx, k, trickyFn, trickyDepth);
 		r.ply = (int)i;
 		g.reviews.push_back(r);
 		if (progress) progress(i + 1, mv.size());

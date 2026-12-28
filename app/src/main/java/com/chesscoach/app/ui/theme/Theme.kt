@@ -325,15 +325,18 @@ fun parseHexColor(hex: String, fallback: Color = Color(0xFFB3BCC7)): Color {
 fun moveClassColor(cls: String, fallbackHex: String = ""): Color {
     val light = CoachColors.isLight
     return when (cls) {
-        "Brilliant" -> if (light) Color(0xFF0A8599) else Color(0xFF1BC5DE)
-        "Great" -> if (light) Color(0xFF1D63C9) else Color(0xFF4A90FF)
-        "Best" -> if (light) Color(0xFF288A3E) else Color(0xFF43B860)
-        "Excellent" -> if (light) Color(0xFF4E8C22) else Color(0xFF87CF42)
-        "Good" -> if (light) Color(0xFF237A6B) else Color(0xFF4BB8A6)
-        "Book" -> if (light) Color(0xFF966D2E) else Color(0xFFD4A862)
-        "Inaccuracy" -> if (light) Color(0xFFA67C00) else Color(0xFFF0BE28)
-        "Mistake" -> if (light) Color(0xFFC76200) else Color(0xFFF28320)
-        "Blunder" -> if (light) Color(0xFFC22E27) else Color(0xFFEA4B42)
+        "Forced" -> if (light) Color(0xFF5D6D7E) else Color(0xFF95A5A6)
+        "Book" -> if (light) Color(0xFF8A653A) else Color(0xFFA88865)
+        "Brilliant" -> if (light) Color(0xFF0F8C86) else Color(0xFF1BACA6)
+        "Great" -> if (light) Color(0xFF336690) else Color(0xFF5C8BB0)
+        "Best" -> if (light) Color(0xFF558024) else Color(0xFF96BC4B)
+        "Miss" -> if (light) Color(0xFFCC4437) else Color(0xFFFF7769)
+        "Tricky" -> if (light) Color(0xFF7A3A94) else Color(0xFF9B59B6)
+        "Blunder" -> if (light) Color(0xFFA82421) else Color(0xFFCA3431)
+        "Mistake" -> if (light) Color(0xFFBA6E15) else Color(0xFFE58F2A)
+        "Inaccuracy" -> if (light) Color(0xFFA87D0E) else Color(0xFFF7C045)
+        "Good" -> if (light) Color(0xFF4D7340) else Color(0xFF95AF8A)
+        "Excellent" -> if (light) Color(0xFF4D7340) else Color(0xFF96AF8B)
         else -> if (fallbackHex.isNotEmpty()) parseHexColor(fallbackHex, CoachColors.TextPrimary) else CoachColors.TextPrimary
     }
 }

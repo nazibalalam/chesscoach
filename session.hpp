@@ -96,7 +96,7 @@ struct SideSummary {
 	std::string playerName;
 	double accuracy = 0.0;
 	int avgCpLoss = 0;
-	int counts[9] = {0, 0, 0, 0, 0, 0, 0, 0, 0};
+	int counts[12] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
 	double phaseAcc[3] = {-1, -1, -1};
 	std::vector<StoryMoment> critical;
 	std::vector<std::pair<std::string, int>> adviceCounts;
@@ -217,6 +217,32 @@ class ManagedEngine {
 		return a;
 	}
 
+	// Uncached analysis with cleared engine hash (used by depth-4 Tricky obvious-reply check).
+	Analysis analyseClearedHash(const Position &P, int depth, int mpv = 1) {
+		std::lock_guard<std::mutex> lk(mu_);
+		if (P.legal().empty()) {
+			Analysis a;
+			Line l;
+			if (P.inCheck()) { l.score.mate = true; l.score.v = -1000; }
+			a.lines.push_back(l);
+			return a;
+		}
+		std::string err;
+		if (!ensureAliveLocked(err)) throw std::runtime_error(err.empty() ? "engine not running" : err);
+		try {
+			eng_->newGame();
+			return evalPosition(*eng_, P, depth, 0, mpv);
+		} catch (const std::exception &) {
+			if (!restartLocked(err)) throw std::runtime_error(err.empty() ? "engine closed unexpectedly" : err);
+			eng_->newGame();
+			return evalPosition(*eng_, P, depth, 0, mpv);
+		}
+	}
+
+	void configureSideStrength(int elo, bool limitStrength) {
+		configureOpponentElo(elo, limitStrength);
+	}
+
   private:
 	bool ensureAliveLocked(std::string &err) {
 		if (eng_ && eng_->isRunning()) return true;
@@ -258,10 +284,24 @@ class Session {
 	bool showBestArrow = true;
 	bool flipped = false;
 
-	// State
+	// State & per-side controller configuration (PvP / PvC / CvP / CvC)
 	Mode mode = Mode::Free;
 	int human = WHITE;
+	bool whiteIsEngine = false;
+	bool blackIsEngine = false;
+	int whiteElo = 1400;
+	int blackElo = 1400;
+	bool whiteLimitStrength = true;
+	bool blackLimitStrength = true;
 	int analyseAs = -1;
+
+	bool isSideEngine(int color) const { return color == WHITE ? whiteIsEngine : blackIsEngine; }
+	bool isEngineTurn() const { return !gameOver && cursor == (int)moves.size() && isSideEngine(pos.back().stm); }
+	bool hasEngineSide() const { return whiteIsEngine || blackIsEngine; }
+	bool hasHumanSide() const { return !whiteIsEngine || !blackIsEngine; }
+	bool isCvC() const { return whiteIsEngine && blackIsEngine; }
+	int eloForSide(int color) const { return color == WHITE ? whiteElo : blackElo; }
+	bool limitStrengthForSide(int color) const { return color == WHITE ? whiteLimitStrength : blackLimitStrength; }
 	Position start;
 	std::vector<Move> moves;
 	std::vector<Position> pos;
@@ -304,7 +344,11 @@ class Session {
 		if (!progress.path.empty()) progress.save();
 	}
 
-	int mySide() const { return mode == Mode::Play ? human : analyseAs; }
+	int mySide() const {
+		if (isCvC()) return -1;
+		if (mode == Mode::Play && whiteIsEngine != blackIsEngine) return human;
+		return analyseAs;
+	}
 
 	int bumpGeneration() { return ++generation; }
 
@@ -313,6 +357,8 @@ class Session {
 		analyseAs = -1;
 		mode = m;
 		human = humanColor;
+		whiteIsEngine = (m == Mode::Play && humanColor == BLACK);
+		blackIsEngine = (m == Mode::Play && humanColor == WHITE);
 		start = p;
 		moves.clear();
 		pos.assign(1, p);
@@ -333,6 +379,25 @@ class Session {
 		prevSan.clear();
 		prevIdx = 0;
 		flipped = (m == Mode::Play && humanColor == BLACK);
+	}
+
+	void configureControllers(bool wEngine, bool bEngine, int wElo, int bElo, bool wLimit, bool bLimit) {
+		whiteIsEngine = wEngine;
+		blackIsEngine = bEngine;
+		whiteElo = std::max(800, std::min(3190, wElo));
+		blackElo = std::max(800, std::min(3190, bElo));
+		whiteLimitStrength = wLimit;
+		blackLimitStrength = bLimit;
+		if (wEngine != bEngine) {
+			mode = Mode::Play;
+			human = wEngine ? BLACK : WHITE;
+			flipped = (human == BLACK);
+		} else if (wEngine && bEngine) {
+			mode = Mode::Play;
+			human = WHITE;
+		} else {
+			mode = Mode::Free;
+		}
 	}
 
 	void newGame(Mode m, int humanColor) {
@@ -436,8 +501,8 @@ class Session {
 
 	bool userMayMove(int color) const {
 		if (previewing) return false;
-		if (mode == Mode::Play) {
-			return !gameOver && color == human && cursor == (int)moves.size() && pos.back().stm == color;
+		if (hasEngineSide()) {
+			return !gameOver && !isSideEngine(color) && cursor == (int)moves.size() && pos.back().stm == color;
 		}
 		return currentPosition().stm == color;
 	}
@@ -473,13 +538,12 @@ class Session {
 		return applyMove(m, user);
 	}
 
+	// Always undo exactly 1 ply. When landing on an engine-controlled turn, the UI/ViewModel
+	// triggers Stockfish to re-move immediately (if auto-play is active) or via Move now.
 	bool undo() {
 		if (moves.empty()) return false;
 		if (previewing) endPreview();
 		int n = (int)moves.size() - 1;
-		if (mode == Mode::Play) {
-			while (n > 0 && pos[n].stm != human) n--;
-		}
 		truncateTo(std::max(0, n));
 		bumpGeneration();
 		cursor = (int)moves.size();
@@ -650,7 +714,7 @@ class Session {
 	}
 
 	// ---- engine-backed review & coaching helpers
-	Review computeReviewAt(int ply, const AnalyseFn &an, int dp) const {
+	Review computeReviewAt(int ply, const AnalyseFn &an, int dp, const TrickyCheckFn &trickyFn = nullptr, int trickyDepth = 14) const {
 		const Position &P = pos[ply];
 		const Move &m = moves[ply];
 		bool you = P.stm == mySide();
@@ -659,8 +723,18 @@ class Session {
 			ctx.hasPrev = true;
 			ctx.prev = moves[ply - 1];
 			ctx.prevWasCapture = capturedType(pos[ply - 1], moves[ply - 1]) != 0;
+			if (ply - 1 < (int)has.size() && has[ply - 1]) {
+				const auto &prev = reviews[ply - 1];
+				ctx.prevDropKnown = true;
+				ctx.prevDrop = prev.drop;
+				ctx.prevNewForcedMate = prev.newForcedMate;
+				ctx.wpBeforeOppError = 100.0 - prev.wpBest;
+			}
 		}
-		Review r = reviewOne(P, m, an, dp, you ? Voice::youV(level) : Voice::side(P.stm, level), ctx);
+		if (ply >= 2) {
+			ctx.prevOfferedMaterial = offeredMaterialPoints(pos[ply - 1], pos[ply].stm);
+		}
+		Review r = reviewOne(P, m, an, dp, you ? Voice::youV(level) : Voice::side(P.stm, level), ctx, 3, trickyFn, trickyDepth);
 		r.ply = ply;
 		return r;
 	}

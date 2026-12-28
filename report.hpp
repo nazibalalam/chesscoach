@@ -63,8 +63,8 @@ inline void printSummary(const Game &g, const std::vector<Review> &rv, const std
 		char b[32];
 		snprintf(b, sizeof b, "%.1f%%", acc / n);
 		std::cout << " " << ui::bold(colorName(c)) << "   accuracy " << ui::bold(b) << "   avg. centipawn loss " << (int)(cpl / n) << "\n";
-		std::cout << "   " << ui::paint("1;38;5;45", "Brilliant ") << cnt["Brilliant"] << "   " << ui::paint("1;38;5;75", "Great ") << cnt["Great"] << "   " << ui::green("Best ") << cnt["Best"] << "   Excellent " << cnt["Excellent"] << "   Good " << cnt["Good"] << "   Book " << cnt["Book"] << "\n";
-		std::cout << "   " << ui::yellow("Inaccuracies ") << cnt["Inaccuracy"] << "   " << ui::paint("1;38;5;208", "Mistakes ") << cnt["Mistake"] << "   " << ui::red("Blunders ") << cnt["Blunder"] << "\n";
+		std::cout << "   " << ui::paint("1;38;5;45", "Brilliant ") << cnt["Brilliant"] << "   " << ui::paint("1;38;5;75", "Great ") << cnt["Great"] << "   " << ui::green("Best ") << cnt["Best"] << "   Excellent " << cnt["Excellent"] << "   Good " << cnt["Good"] << "   Book " << cnt["Book"] << "   Forced " << cnt["Forced"] << "\n";
+		std::cout << "   " << ui::magenta("Tricky ") << cnt["Tricky"] << "   " << ui::yellow("Inaccuracies ") << cnt["Inaccuracy"] << "   " << ui::paint("1;38;5;208", "Mistakes ") << cnt["Mistake"] << "   " << ui::paint("1;38;5;209", "Misses ") << cnt["Miss"] << "   " << ui::red("Blunders ") << cnt["Blunder"] << "\n";
 		const char *pn[] = {"Opening", "Middlegame", "Endgame"};
 		std::cout << "   ";
 		for (int i = 0; i < 3; i++) if (phN[i]) { snprintf(b, sizeof b, "%s %.0f%%   ", pn[i], phAcc[i] / phN[i]); std::cout << b; }

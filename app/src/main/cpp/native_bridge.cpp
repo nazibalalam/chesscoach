@@ -101,6 +101,37 @@ Java_com_chesscoach_app_nativebridge_NativeBridge_nativeNewGame(
 }
 
 JNIEXPORT jstring JNICALL
+Java_com_chesscoach_app_nativebridge_NativeBridge_nativeNewGameWithControllers(
+    JNIEnv *env, jobject, jstring gameId, jstring title,
+    jboolean whiteIsEngine, jboolean blackIsEngine,
+    jint whiteElo, jint blackElo,
+    jboolean whiteLimitStrength, jboolean blackLimitStrength,
+    jboolean assisted, jboolean excludedFromProgress) {
+	return safeCall(env, [&] {
+		return core().newGameWithControllersJson(
+		    fromJString(env, gameId), fromJString(env, title),
+		    whiteIsEngine == JNI_TRUE, blackIsEngine == JNI_TRUE,
+		    whiteElo, blackElo,
+		    whiteLimitStrength == JNI_TRUE, blackLimitStrength == JNI_TRUE,
+		    assisted == JNI_TRUE, excludedFromProgress == JNI_TRUE);
+	});
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_chesscoach_app_nativebridge_NativeBridge_nativeConfigureControllers(
+    JNIEnv *env, jobject,
+    jboolean whiteIsEngine, jboolean blackIsEngine,
+    jint whiteElo, jint blackElo,
+    jboolean whiteLimitStrength, jboolean blackLimitStrength) {
+	return safeCall(env, [&] {
+		return core().configureControllersJson(
+		    whiteIsEngine == JNI_TRUE, blackIsEngine == JNI_TRUE,
+		    whiteElo, blackElo,
+		    whiteLimitStrength == JNI_TRUE, blackLimitStrength == JNI_TRUE);
+	});
+}
+
+JNIEXPORT jstring JNICALL
 Java_com_chesscoach_app_nativebridge_NativeBridge_nativeStartFromPosition(
     JNIEnv *env, jobject, jstring gameId, jstring title, jstring fen,
     jint humanColor, jint elo, jboolean assisted, jboolean excludedFromProgress) {
@@ -126,6 +157,30 @@ Java_com_chesscoach_app_nativebridge_NativeBridge_nativeRestoreGame(
 		    assisted == JNI_TRUE, excludedFromProgress == JNI_TRUE,
 		    fromJString(env, whiteName), fromJString(env, blackName), fromJString(env, eventName),
 		    cursorPly);
+	});
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_chesscoach_app_nativebridge_NativeBridge_nativeRestoreGameWithControllers(
+    JNIEnv *env, jobject,
+    jstring gameId, jstring title, jstring mode, jint humanColor, jint analyseAs,
+    jstring startFen, jobjectArray uciMoves, jstring result, jboolean resigned,
+    jboolean isVariation, jint branchPly, jboolean assisted, jboolean excludedFromProgress,
+    jstring whiteName, jstring blackName, jstring eventName, jint cursorPly,
+    jboolean whiteIsEngine, jboolean blackIsEngine,
+    jint whiteElo, jint blackElo,
+    jboolean whiteLimitStrength, jboolean blackLimitStrength) {
+	return safeCall(env, [&] {
+		return core().restoreGameJson(
+		    fromJString(env, gameId), fromJString(env, title), fromJString(env, mode),
+		    humanColor, analyseAs, fromJString(env, startFen), fromStringArray(env, uciMoves),
+		    fromJString(env, result), resigned == JNI_TRUE, isVariation == JNI_TRUE, branchPly,
+		    assisted == JNI_TRUE, excludedFromProgress == JNI_TRUE,
+		    fromJString(env, whiteName), fromJString(env, blackName), fromJString(env, eventName),
+		    cursorPly, true,
+		    whiteIsEngine == JNI_TRUE, blackIsEngine == JNI_TRUE,
+		    whiteElo, blackElo,
+		    whiteLimitStrength == JNI_TRUE, blackLimitStrength == JNI_TRUE);
 	});
 }
 

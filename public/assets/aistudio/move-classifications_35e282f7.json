@@ -1,0 +1,136 @@
+{
+  "howToApply": "Check classifications in ascending priority and assign the first one that matches.",
+  "definitions": {
+    "winProbability": "Engine win chance from 0 to 100, for the player making the move.",
+    "loss": "Win probability with the engine's #1 move minus win probability with the played move, in percentage points, never below 0.",
+    "bestMove": "The engine's #1 move, or any move with an identical score (same centipawns or same mate distance).",
+    "newForcedMate": "The move gives the opponent a forced mate that the #1 move would have avoided.",
+    "materialValues": { "pawn": 1, "knight": 3, "bishop": 3, "rook": 5, "queen": 9 },
+    "sacrifice": "After the move, the opponent can start an exchange that leaves the player at least 2 points of material down compared with before the move, counting anything the move captured. Material already on offer on the player's previous turn does not count again.",
+    "obviousCapture": "A recapture on the square where the opponent just captured, or the capture of an undefended knight, bishop, rook or queen.",
+    "obviousReply": "An obviousCapture, or the move the engine already picks at depth 4 with a cleared hash.",
+    "opponentError": "The opponent's previous move had a loss above 10 or was a newForcedMate, whatever label it received."
+  },
+  "moveClassifications": [
+    {
+      "id": "brilliant",
+      "label": "Brilliant",
+      "symbol": "!!",
+      "colorName": "Cyan / Turquoise",
+      "hexColor": "#1BACA6",
+      "icon": "double-exclamation",
+      "priority": 3,
+      "description": "A sacrifice with a loss of 2 or less, where more than one legal move exists, the player's win probability afterwards is at least 45, and the second-best move is neither a forced mate nor +6.0 or higher for the player."
+    },
+    {
+      "id": "great",
+      "label": "Great",
+      "symbol": "!",
+      "colorName": "Blue",
+      "hexColor": "#5C8BB0",
+      "icon": "single-exclamation",
+      "priority": 4,
+      "description": "A best move that is not an obvious capture, where either every other legal move loses at least 15, or it follows an opponent error and is the only move that keeps the player's win probability at 70 or higher."
+    },
+    {
+      "id": "best",
+      "label": "Best",
+      "symbol": "★",
+      "colorName": "Bright Green",
+      "hexColor": "#96BC4B",
+      "icon": "star",
+      "priority": 5,
+      "description": "A best move when more than one legal move exists."
+    },
+    {
+      "id": "excellent",
+      "label": "Excellent",
+      "symbol": "",
+      "colorName": "Light Green",
+      "hexColor": "#96AF8B",
+      "icon": "thumbs-up",
+      "priority": 12,
+      "description": "Not a best move, with a loss of 2 or less."
+    },
+    {
+      "id": "good",
+      "label": "Good",
+      "symbol": "",
+      "colorName": "Muted / Olive Green",
+      "hexColor": "#95AF8A",
+      "icon": "checkmark",
+      "priority": 11,
+      "description": "A loss above 2, up to and including 5."
+    },
+    {
+      "id": "book",
+      "label": "Book",
+      "symbol": "",
+      "colorName": "Brown / Tan",
+      "hexColor": "#A88865",
+      "icon": "open-book",
+      "priority": 2,
+      "description": "The resulting position matches an entry in the ECO opening database and the engine evaluation is -1.5 or better for the player."
+    },
+    {
+      "id": "forced",
+      "label": "Forced",
+      "symbol": "□",
+      "colorName": "Grey / Light Blue",
+      "hexColor": "#95A5A6",
+      "icon": "box-arrow",
+      "priority": 1,
+      "description": "The player has only one legal move."
+    },
+    {
+      "id": "tricky",
+      "label": "Tricky",
+      "symbol": "!?",
+      "colorName": "Purple",
+      "hexColor": "#9B59B6",
+      "icon": "wand",
+      "priority": 7,
+      "description": "A loss from 3 to 12 with no newForcedMate, where the opponent has at least two legal replies, their second-best is at least 25 worse for them than their best, and the best one is not an obviousReply."
+    },
+    {
+      "id": "inaccuracy",
+      "label": "Inaccuracy",
+      "symbol": "?!",
+      "colorName": "Yellow",
+      "hexColor": "#F7C045",
+      "icon": "question-exclamation",
+      "priority": 10,
+      "description": "A loss above 5, up to and including 10."
+    },
+    {
+      "id": "mistake",
+      "label": "Mistake",
+      "symbol": "?",
+      "colorName": "Orange",
+      "hexColor": "#E58F2A",
+      "icon": "single-question",
+      "priority": 9,
+      "description": "A loss above 10, up to and including 20."
+    },
+    {
+      "id": "miss",
+      "label": "Miss",
+      "symbol": "✕",
+      "colorName": "Red / Coral",
+      "hexColor": "#FF7769",
+      "icon": "cross",
+      "priority": 6,
+      "description": "Follows an opponent error, has a loss above 10 with no newForcedMate, and leaves the player's win probability no more than 5 below what it was before that error."
+    },
+    {
+      "id": "blunder",
+      "label": "Blunder",
+      "symbol": "??",
+      "colorName": "Dark Red",
+      "hexColor": "#CA3431",
+      "icon": "double-question",
+      "priority": 8,
+      "description": "A loss above 20, or a newForcedMate."
+    }
+  ]
+}

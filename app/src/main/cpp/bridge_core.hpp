@@ -212,8 +212,8 @@ inline std::string serializeSnapshot(
 	}
 
 	std::string prevUserReviewJson = "null";
-	if (!s.previewing && s.mode == Session::Mode::Play && rPly > 0 && rPly < (int)s.pos.size() &&
-	    s.pos[rPly].stm != s.human && rPly - 1 < (int)s.has.size() && s.has[rPly - 1] && s.pos[rPly - 1].stm == s.human) {
+	if (!s.previewing && s.whiteIsEngine != s.blackIsEngine && rPly > 0 && rPly < (int)s.pos.size() &&
+	    s.isSideEngine(s.pos[rPly].stm) && rPly - 1 < (int)s.has.size() && s.has[rPly - 1] && !s.isSideEngine(s.pos[rPly - 1].stm)) {
 		prevUserReviewJson = serializeReview(s.reviews[rPly - 1], rPly - 1, s.explainTerms && s.level != Level::Advanced);
 	}
 
@@ -250,8 +250,8 @@ inline std::string serializeSnapshot(
 
 	std::vector<std::string> oppWarnings;
 	std::string oppOpportunity;
-	if (!s.previewing && s.mode == Session::Mode::Play && rPly >= 0 && rPly < (int)s.moves.size() &&
-	    s.pos[rPly].stm != s.human && !(rPly < (int)s.has.size() && s.has[rPly])) {
+	if (!s.previewing && s.hasEngineSide() && rPly >= 0 && rPly < (int)s.moves.size() &&
+	    s.isSideEngine(s.pos[rPly].stm) && !(rPly < (int)s.has.size() && s.has[rPly])) {
 		const Position &A = s.pos[rPly + 1];
 		// Only report deterministic game rules before Stockfish evaluates the move.
 		if (A.inCheck()) oppWarnings.push_back("Your king is in check.");
@@ -288,6 +288,15 @@ inline std::string serializeSnapshot(
 	    .kv("lastTo", lastMv.null() ? -1 : lastMv.to)
 	    .kv("mode", s.mode == Session::Mode::Play ? "play" : "free")
 	    .kv("human", s.human)
+	    .kv("whiteIsEngine", s.whiteIsEngine)
+	    .kv("blackIsEngine", s.blackIsEngine)
+	    .kv("whiteElo", s.whiteElo)
+	    .kv("blackElo", s.blackElo)
+	    .kv("whiteLimitStrength", s.whiteLimitStrength)
+	    .kv("blackLimitStrength", s.blackLimitStrength)
+	    .kv("isEngineTurn", s.isEngineTurn())
+	    .kv("isCvC", s.isCvC())
+	    .kv("hasEngineSide", s.hasEngineSide())
 	    .kv("analyseAs", s.analyseAs)
 	    .kv("flipped", s.flipped)
 	    .kv("cursor", s.cursor)
@@ -359,6 +368,9 @@ class BridgeCore {
 	std::atomic<bool> pendingCoachClear_{false};
 	std::atomic<int> pendingOppElo_{-1};
 	std::atomic<bool> pendingLimitStrength_{true};
+	std::mutex oppCfgMu_;
+	int lastConfiguredOppElo_ = -1;
+	bool lastConfiguredOppLimit_ = true;
 
 	std::string enginePath_;
 	std::string engineNameCache_;
@@ -427,6 +439,12 @@ class BridgeCore {
 		    .kv("title", meta_.gameTitle)
 		    .kv("mode", session_->mode == Session::Mode::Play ? "play" : "free")
 		    .kv("human", session_->human)
+		    .kv("whiteIsEngine", session_->whiteIsEngine)
+		    .kv("blackIsEngine", session_->blackIsEngine)
+		    .kv("whiteElo", session_->whiteElo)
+		    .kv("blackElo", session_->blackElo)
+		    .kv("whiteLimitStrength", session_->whiteLimitStrength)
+		    .kv("blackLimitStrength", session_->blackLimitStrength)
 		    .kv("analyseAs", session_->analyseAs)
 		    .kv("startFen", session_->start.fen())
 		    .kv("uciMoves", ucis)
@@ -488,7 +506,63 @@ class BridgeCore {
 		sharedProgress_ = Progress();
 		sharedProgress_.loadFromDir(filesDir);
 		defaultLevel_ = (Level)std::max(0, std::min(2, sharedProgress_.level));
+		if (!filesDir.empty()) {
+			Book::get().loadFromDir(filesDir + "/openings");
+		}
 		applyDefaultsToLocked(*session_);
+	}
+
+	TrickyCheckFn makeTrickyChecker(int sessionId, int cancelSnap, int gen) {
+		return [this, sessionId, cancelSnap, gen](
+		           const Position &P, const Move &move, const Position &after,
+		           int deepDepth, std::string *refutationSan, double *gapOut) -> bool {
+			if (!isSessionValid(sessionId, cancelSnap, gen)) return false;
+			if (after.legal().size() < 2) return false;
+
+			// Reference rule (tricky.py): before["pv"][0] != move at deepDepth
+			Analysis beforeDeep = coachEng_.analyseCached(P, deepDepth, 1, 0);
+			if (!isSessionValid(sessionId, cancelSnap, gen)) return false;
+			if (beforeDeep.lines.empty() || beforeDeep.lines[0].pv.empty()) return false;
+			Move bestBefore;
+			if (findLegal(P, beforeDeep.lines[0].pv[0], bestBefore) && bestBefore == move) return false;
+
+			// Two lines after move at deepDepth (14 live, 18 full review)
+			Analysis afterDeep = coachEng_.analyseCached(after, deepDepth, 2, 0);
+			if (!isSessionValid(sessionId, cancelSnap, gen)) return false;
+			if (afterDeep.lines.size() < 2 || afterDeep.lines[0].pv.empty() || afterDeep.lines[1].pv.empty()) return false;
+
+			const Score &sBeforeMover = beforeDeep.lines[0].score;
+			const Score &sBestOpp = afterDeep.lines[0].score;
+			const Score &sSecondOpp = afterDeep.lines[1].score;
+			Score sBestMover = sBestOpp.neg();
+
+			double loss = winPct(sBeforeMover) - winPct(sBestMover);
+			if (loss < 3.0 || loss > 12.0) return false;
+
+			bool facesMateAfter = sBestMover.mate && sBestMover.v < 0;
+			bool facesMateBefore = sBeforeMover.mate && sBeforeMover.v < 0;
+			if (facesMateAfter && !facesMateBefore) return false;
+
+			double gap = winPct(sBestOpp) - winPct(sSecondOpp);
+			if (gap < 25.0) return false;
+
+			Move reply;
+			if (!findLegal(after, afterDeep.lines[0].pv[0], reply)) return false;
+			if (isObviousReplyCapture(P, move, after, reply)) return false;
+
+			// Hash-cleared shallow depth-4 reply check
+			Analysis shallow = coachEng_.analyseClearedHash(after, 4, 1);
+			if (!isSessionValid(sessionId, cancelSnap, gen)) return false;
+			if (!shallow.lines.empty() && !shallow.lines[0].pv.empty()) {
+				Move shallowReply;
+				if (findLegal(after, shallow.lines[0].pv[0], shallowReply) && shallowReply == reply) {
+					return false;
+				}
+			}
+			if (refutationSan) *refutationSan = after.san(reply);
+			if (gapOut) *gapOut = gap;
+			return true;
+		};
 	}
 
 	std::string reloadProgressJson() {
@@ -521,6 +595,11 @@ class BridgeCore {
 		std::string nm = ok1 ? coachEng_.name() : (ok2 ? oppEng_.name() : "");
 		if (ok2) {
 			oppEng_.configureOpponentElo(oppElo, limitStrength);
+			{
+				std::lock_guard<std::mutex> clk(oppCfgMu_);
+				lastConfiguredOppElo_ = oppElo;
+				lastConfiguredOppLimit_ = limitStrength;
+			}
 			pendingOppElo_.store(-1);
 		}
 		{
@@ -570,21 +649,81 @@ class BridgeCore {
 	std::string newGameJson(const std::string &gameId, const std::string &title,
 	                        bool playMode, int humanColor, int elo, bool assisted = false,
 	                        bool excludedFromProgress = false) {
+		bool wEngine = playMode && humanColor == BLACK;
+		bool bEngine = playMode && humanColor == WHITE;
+		return newGameWithControllersJson(
+		    gameId, title, wEngine, bEngine, elo, elo,
+		    defaultLimitStrength_, defaultLimitStrength_, assisted, excludedFromProgress);
+	}
+
+	std::string newGameWithControllersJson(const std::string &gameId, const std::string &title,
+	                                       bool whiteIsEngine, bool blackIsEngine,
+	                                       int whiteElo, int blackElo,
+	                                       bool whiteLimitStrength, bool blackLimitStrength,
+	                                       bool assisted = false, bool excludedFromProgress = false) {
 		std::lock_guard<std::mutex> lk(stateMu_);
-		int clampedElo = std::max(800, std::min(3190, elo));
-		defaultOppElo_ = clampedElo;
+		int wElo = std::max(800, std::min(3190, whiteElo));
+		int bElo = std::max(800, std::min(3190, blackElo));
+		bool anyEngine = whiteIsEngine || blackIsEngine;
+		bool isCvC = whiteIsEngine && blackIsEngine;
+		bool singleHuman = (whiteIsEngine != blackIsEngine);
+		int humanColor = whiteIsEngine ? BLACK : WHITE;
+		if (anyEngine) defaultOppElo_ = whiteIsEngine && !blackIsEngine ? wElo : bElo;
+
 		applyDefaultsToLocked(*session_);
-		session_->oppElo = clampedElo;
-		session_->newGame(playMode ? Session::Mode::Play : Session::Mode::Free, humanColor);
+		session_->oppElo = defaultOppElo_;
+		session_->newGame(anyEngine ? Session::Mode::Play : Session::Mode::Free, humanColor);
+		session_->configureControllers(whiteIsEngine, blackIsEngine, wElo, bElo, whiteLimitStrength, blackLimitStrength);
+
+		auto sideName = [](bool isEng, int elo, bool lim, const char *humanLabel) -> std::string {
+			if (!isEng) return humanLabel;
+			return lim ? ("Stockfish " + std::to_string(elo)) : "Stockfish Max";
+		};
+		session_->tags["Event"] = isCvC ? "Computer vs Computer" : (singleHuman ? "Practice game vs Stockfish" : "Player vs Player");
+		session_->tags["White"] = sideName(whiteIsEngine, wElo, whiteLimitStrength, singleHuman ? "You" : "White");
+		session_->tags["Black"] = sideName(blackIsEngine, bElo, blackLimitStrength, singleHuman ? "You" : "Black");
+
+		std::string defaultTitle = isCvC
+		                               ? (sideName(true, wElo, whiteLimitStrength, "") + " vs " + sideName(true, bElo, blackLimitStrength, ""))
+		                               : (singleHuman ? (humanColor == WHITE ? "White vs Stockfish" : "Black vs Stockfish") : "Player vs Player");
 		meta_.gameId = gameId.empty() ? "game-default" : gameId;
-		meta_.gameTitle = title.empty() ? (playMode ? (humanColor == WHITE ? "White vs Stockfish" : "Black vs Stockfish") : "Analysis") : title;
+		meta_.gameTitle = title.empty() ? defaultTitle : title;
 		meta_.isVariation = false;
 		meta_.branchPly = -1;
 		meta_.assisted = assisted;
-		meta_.excludedFromProgress = excludedFromProgress;
+		meta_.excludedFromProgress = excludedFromProgress || isCvC || !singleHuman;
 		meta_.resigned = false;
 		bumpSessionLocked();
-		if (playMode) pendingOppElo_.store(clampedElo);
+		if (anyEngine) {
+			std::lock_guard<std::mutex> clk(oppCfgMu_);
+			lastConfiguredOppElo_ = -1;
+		}
+		return snapshotLocked();
+	}
+
+	std::string configureControllersJson(bool whiteIsEngine, bool blackIsEngine,
+	                                     int whiteElo, int blackElo,
+	                                     bool whiteLimitStrength, bool blackLimitStrength) {
+		std::lock_guard<std::mutex> lk(stateMu_);
+		int wElo = std::max(800, std::min(3190, whiteElo));
+		int bElo = std::max(800, std::min(3190, blackElo));
+		session_->configureControllers(whiteIsEngine, blackIsEngine, wElo, bElo, whiteLimitStrength, blackLimitStrength);
+		bool isCvC = whiteIsEngine && blackIsEngine;
+		bool singleHuman = (whiteIsEngine != blackIsEngine);
+		auto sideName = [](bool isEng, int elo, bool lim, const char *humanLabel) -> std::string {
+			if (!isEng) return humanLabel;
+			return lim ? ("Stockfish " + std::to_string(elo)) : "Stockfish Max";
+		};
+		session_->tags["White"] = sideName(whiteIsEngine, wElo, whiteLimitStrength, singleHuman ? "You" : "White");
+		session_->tags["Black"] = sideName(blackIsEngine, bElo, blackLimitStrength, singleHuman ? "You" : "Black");
+		session_->tags["Event"] = isCvC ? "Computer vs Computer" : (singleHuman ? "Practice game vs Stockfish" : "Player vs Player");
+		if (isCvC) meta_.excludedFromProgress = true;
+		{
+			std::lock_guard<std::mutex> clk(oppCfgMu_);
+			lastConfiguredOppElo_ = -1;
+		}
+		cancelGen_.fetch_add(1);
+		session_->bumpGeneration();
 		return snapshotLocked();
 	}
 
@@ -633,7 +772,14 @@ class BridgeCore {
 	    const std::string &whiteName,
 	    const std::string &blackName,
 	    const std::string &eventName,
-	    int cursorPly = -1) {
+	    int cursorPly = -1,
+	    bool hasControllers = false,
+	    bool whiteIsEngine = false,
+	    bool blackIsEngine = false,
+	    int whiteElo = 1400,
+	    int blackElo = 1400,
+	    bool whiteLimitStrength = true,
+	    bool blackLimitStrength = true) {
 		std::lock_guard<std::mutex> lk(stateMu_);
 		Position startPos;
 		if (!startFen.empty() && !startPos.setFen(startFen)) {
@@ -642,13 +788,24 @@ class BridgeCore {
 		bool playMode = (modeStr == "play");
 		applyDefaultsToLocked(*session_);
 		session_->resetState(playMode ? Session::Mode::Play : Session::Mode::Free, humanColor, startPos);
+		if (hasControllers) {
+			session_->configureControllers(whiteIsEngine, blackIsEngine, whiteElo, blackElo, whiteLimitStrength, blackLimitStrength);
+			playMode = whiteIsEngine || blackIsEngine;
+		} else {
+			session_->whiteIsEngine = playMode && humanColor == BLACK;
+			session_->blackIsEngine = playMode && humanColor == WHITE;
+			session_->whiteElo = session_->oppElo;
+			session_->blackElo = session_->oppElo;
+			session_->whiteLimitStrength = session_->limitStrength;
+			session_->blackLimitStrength = session_->limitStrength;
+		}
 		session_->analyseAs = playMode ? -1 : analyseAs;
 		if (!startFen.empty() && startFen != Position().fen()) {
 			session_->tags["FEN"] = startFen;
 		}
-		session_->tags["White"] = whiteName.empty() ? (playMode ? (humanColor == WHITE ? "You" : "Stockfish") : "White") : whiteName;
-		session_->tags["Black"] = blackName.empty() ? (playMode ? (humanColor == BLACK ? "You" : "Stockfish") : "Black") : blackName;
-		session_->tags["Event"] = eventName.empty() ? (playMode ? "Practice game vs Stockfish" : "Analysis") : eventName;
+		session_->tags["White"] = whiteName.empty() ? (playMode ? (session_->whiteIsEngine ? "Stockfish" : "You") : "White") : whiteName;
+		session_->tags["Black"] = blackName.empty() ? (playMode ? (session_->blackIsEngine ? "Stockfish" : "You") : "Black") : blackName;
+		session_->tags["Event"] = eventName.empty() ? (playMode ? (session_->isCvC() ? "Computer vs Computer" : "Practice game vs Stockfish") : "Analysis") : eventName;
 
 		for (const auto &u : uciMoves) {
 			Move m;
@@ -660,7 +817,7 @@ class BridgeCore {
 		                       : (int)session_->moves.size();
 
 		meta_.gameId = gameId.empty() ? "game-default" : gameId;
-		meta_.gameTitle = title.empty() ? (playMode ? (humanColor == WHITE ? "White vs Stockfish" : "Black vs Stockfish") : "Analysis") : title;
+		meta_.gameTitle = title.empty() ? (playMode ? (session_->isCvC() ? "Computer vs Computer" : (humanColor == WHITE ? "White vs Stockfish" : "Black vs Stockfish")) : "Analysis") : title;
 		meta_.isVariation = isVariation;
 		meta_.branchPly = branchPly;
 		meta_.assisted = assisted;
@@ -679,7 +836,10 @@ class BridgeCore {
 			checkTerminalStateLocked();
 		}
 		bumpSessionLocked();
-		if (playMode) pendingOppElo_.store(session_->oppElo);
+		if (playMode) {
+			std::lock_guard<std::mutex> clk(oppCfgMu_);
+			lastConfiguredOppElo_ = -1;
+		}
 		return snapshotLocked();
 	}
 
@@ -753,14 +913,15 @@ class BridgeCore {
 		Session &s = *session_;
 		if (s.previewing) return J::errorJson("Finish line preview first.");
 
-		if (user && s.mode == Session::Mode::Play) {
+		if (user && s.hasEngineSide()) {
 			if (s.gameOver) return J::errorJson("Game is already over.");
 			if (s.cursor != (int)s.moves.size()) return J::errorJson("Go to the latest move to play.");
-			if (s.pos.back().stm != s.human) return J::errorJson("Not your turn.");
+			int sideToMove = s.pos.back().stm;
+			if (s.isSideEngine(sideToMove)) return J::errorJson("Not your turn.");
 			Move checkM;
 			if (!findLegal(s.pos.back(), uci, checkM)) return J::errorJson("Illegal move");
 			int pc = s.pos.back().b[checkM.from];
-			if (!pc || colorOf(pc) != s.human) return J::errorJson("Not your piece.");
+			if (!pc || colorOf(pc) != sideToMove) return J::errorJson("Not your piece.");
 		}
 
 		bool atEnd = s.cursor == (int)s.moves.size();
@@ -795,12 +956,13 @@ class BridgeCore {
 
 	std::string resignJson() {
 		std::lock_guard<std::mutex> lk(stateMu_);
-		if (session_->mode != Session::Mode::Play || session_->gameOver) {
+		if (!session_->hasEngineSide() || session_->isCvC() || session_->gameOver) {
 			return J::errorJson("No active game to resign.");
 		}
+		int humanSide = session_->whiteIsEngine ? BLACK : WHITE;
 		meta_.resigned = true;
 		session_->gameOver = true;
-		session_->result = session_->human == WHITE ? "0-1" : "1-0";
+		session_->result = humanSide == WHITE ? "0-1" : "1-0";
 		session_->bumpGeneration();
 		cancelGen_.fetch_add(1);
 		return snapshotLocked();
@@ -952,7 +1114,8 @@ class BridgeCore {
 
 	// ---- engine-backed operations (must be called on cc-coach / cc-opponent threads!)
 	std::string requestOpponentMoveJson(int sessionId) {
-		int gen, ms, cancelSnap;
+		int gen, ms, cancelSnap, sideElo;
+		bool sideLimit;
 		std::string fen;
 		size_t moveCount;
 		{
@@ -961,18 +1124,30 @@ class BridgeCore {
 				return J::Obj().kv("ok", false).kv("cancelled", true).done();
 			}
 			Session &s = *session_;
-			if (s.mode != Session::Mode::Play || s.gameOver || s.pos.back().stm == s.human || s.cursor != (int)s.moves.size()) {
+			if (!s.isEngineTurn()) {
 				return J::Obj().kv("ok", false).kv("skipped", true).done();
 			}
+			int stm = s.pos.back().stm;
 			gen = s.generation.load();
 			cancelSnap = cancelGen_.load();
 			ms = s.oppMs;
+			sideElo = s.eloForSide(stm);
+			sideLimit = s.limitStrengthForSide(stm);
 			fen = s.pos.back().fen();
 			moveCount = s.moves.size();
 		}
-		int pendingElo = pendingOppElo_.exchange(-1);
-		if (pendingElo >= 800) {
-			oppEng_.configureOpponentElo(pendingElo, pendingLimitStrength_.load());
+		pendingOppElo_.store(-1);
+		bool needCfg = false;
+		{
+			std::lock_guard<std::mutex> clk(oppCfgMu_);
+			if (lastConfiguredOppElo_ != sideElo || lastConfiguredOppLimit_ != sideLimit) {
+				needCfg = true;
+				lastConfiguredOppElo_ = sideElo;
+				lastConfiguredOppLimit_ = sideLimit;
+			}
+		}
+		if (needCfg) {
+			oppEng_.configureSideStrength(sideElo, sideLimit);
 		}
 		try {
 			Position P;
@@ -1019,6 +1194,16 @@ class BridgeCore {
 				ctx.hasPrev = true;
 				ctx.prev = s.moves[ply - 1];
 				ctx.prevWasCapture = capturedType(s.pos[ply - 1], s.moves[ply - 1]) != 0;
+				if (ply - 1 < (int)s.has.size() && s.has[ply - 1]) {
+					const auto &prev = s.reviews[ply - 1];
+					ctx.prevDropKnown = true;
+					ctx.prevDrop = prev.drop;
+					ctx.prevNewForcedMate = prev.newForcedMate;
+					ctx.wpBeforeOppError = 100.0 - prev.wpBest;
+				}
+			}
+			if (ply >= 2) {
+				ctx.prevOfferedMaterial = offeredMaterialPoints(s.pos[ply - 1], s.pos[ply].stm);
 			}
 		}
 		int stMs = 0, mpvCfg = 3;
@@ -1030,7 +1215,8 @@ class BridgeCore {
 		if (pendingCoachClear_.exchange(false)) coachEng_.clearCache();
 		try {
 			AnalyseFn an = [this, stMs](const Position &p, int d, int mpv) { return coachEng_.analyseCached(p, d, mpv, stMs); };
-			Review r = reviewOne(P, m, an, dp, you ? Voice::youV(lv) : Voice::side(P.stm, lv), ctx, mpvCfg);
+			TrickyCheckFn trickyFn = makeTrickyChecker(sessionId, cancelSnap, gen);
+			Review r = reviewOne(P, m, an, dp, you ? Voice::youV(lv) : Voice::side(P.stm, lv), ctx, mpvCfg, trickyFn, 14);
 			r.ply = ply;
 			Analysis b = an(P, dp, mpvCfg), a = an(A, dp, mpvCfg);
 			Score bw = whitePov(b.lines.empty() ? Score{} : b.lines[0].score, P.stm);
@@ -1079,6 +1265,7 @@ class BridgeCore {
 		if (pendingCoachClear_.exchange(false)) coachEng_.clearCache();
 		try {
 			AnalyseFn an = [this, stMs](const Position &p, int d, int mpv) { return coachEng_.analyseCached(p, d, mpv, stMs); };
+			TrickyCheckFn trickyFn = makeTrickyChecker(sessionId, cancelSnap, gen);
 			GameReview gr = reviewGame(
 			    ps, mv, an, dp,
 			    [&](size_t i) { return youv[i] ? Voice::youV(lv) : Voice::side(ps[i].stm, lv); },
@@ -1088,7 +1275,7 @@ class BridgeCore {
 				    if (cancelGen_.load() != cancelSnap) return true;
 				    return false;
 			    },
-			    mpvCfg);
+			    mpvCfg, trickyFn, 18);
 			if (gr.reviews.size() != mv.size()) {
 				return J::Obj().kv("ok", false).kv("cancelled", true).done();
 			}
@@ -1314,7 +1501,7 @@ class BridgeCore {
 		for (size_t i = 0; i < gs.sides.size(); i++) {
 			if (i) sidesJson += ",";
 			const auto &sd = gs.sides[i];
-			std::vector<int> counts(sd.counts, sd.counts + 9);
+			std::vector<int> counts(sd.counts, sd.counts + 12);
 			std::string advJson = "[";
 			for (size_t k = 0; k < sd.adviceCounts.size(); k++) {
 				if (k) advJson += ",";

@@ -1,6 +1,9 @@
 // book.hpp - a compact opening book: names, theory moves and the ideas behind the main openings.
 // Lookup is by *position* (not by move order) so transpositions are recognised.
 #pragma once
+#include <fstream>
+#include <mutex>
+#include <sstream>
 #include <unordered_map>
 
 #include "board.hpp"
@@ -162,62 +165,149 @@ struct BookEntry {
 };
 
 class Book {
+	struct DynamicLine {
+		std::string eco, name, moves;
+	};
 	std::unordered_map<std::string, BookEntry> map_;
 	std::vector<std::string> errors_;
+	std::string loadedDir_;
+	std::mutex mu_;
 
-  public:
-	Book() {
-		const auto &lines = openingLines();
+	void rebuildFrom(const std::vector<DynamicLine> &lines) {
+		std::unordered_map<std::string, BookEntry> nextMap;
+		std::vector<std::string> nextErrors;
 		// pass 1: names that END a line are the most specific names for their position
 		std::unordered_map<std::string, std::pair<std::string, std::string>> endName;
-		struct Path { std::vector<Position> pos; std::vector<std::string> san; std::vector<std::string> keys; };
+		struct Path {
+			std::vector<std::string> san;
+			std::vector<std::string> keys;
+		};
 		std::vector<Path> paths;
-		for (auto &l : lines) {
+		paths.reserve(lines.size());
+		for (const auto &l : lines) {
 			Game g;
 			std::string err;
-			if (!parsePgn(l.moves, g, err)) { errors_.push_back(std::string(l.name) + ": " + err); paths.emplace_back(); continue; }
+			if (!parsePgn(l.moves, g, err) || g.moves.empty()) {
+				nextErrors.push_back(l.name + ": " + (err.empty() ? "no moves" : err));
+				paths.emplace_back();
+				continue;
+			}
 			Path p;
+			p.san.reserve(g.moves.size());
+			p.keys.reserve(g.moves.size() + 1);
 			Position cur = g.start;
-			p.pos.push_back(cur);
 			p.keys.push_back(cur.key());
-			for (auto &m : g.moves) {
+			for (const auto &m : g.moves) {
 				p.san.push_back(cur.san(m));
 				cur = cur.after(m);
-				p.pos.push_back(cur);
 				p.keys.push_back(cur.key());
 			}
-			endName[p.keys.back()] = {l.name, l.eco};
+			// Prefer the first (or canonical) ending name; Lichess TSVs put core names cleanly.
+			auto it = endName.find(p.keys.back());
+			if (it == endName.end()) {
+				endName[p.keys.back()] = {l.name, l.eco};
+			}
 			paths.push_back(std::move(p));
 		}
 		// pass 2: fill the map, each unnamed position inherits the nearest named ancestor on its line
 		for (size_t li = 0; li < paths.size(); li++) {
-			auto &p = paths[li];
-			if (p.keys.size() < 2) continue; // line failed to parse (reported in errors())
+			const auto &p = paths[li];
+			if (p.keys.size() < 2) continue;
 			std::string curName = lines[li].name, curEco = lines[li].eco;
-			// the name that applies to position i is the deepest *ending* name at or before i; before the first, the line's own name
 			std::vector<std::pair<std::string, std::string>> nm(p.keys.size(), {curName, curEco});
 			std::string lastName, lastEco;
 			bool have = false;
 			for (size_t i = 0; i < p.keys.size(); i++) {
 				auto it = endName.find(p.keys[i]);
-				if (it != endName.end()) { lastName = it->second.first; lastEco = it->second.second; have = true; }
+				if (it != endName.end()) {
+					lastName = it->second.first;
+					lastEco = it->second.second;
+					have = true;
+				}
 				if (have) nm[i] = {lastName, lastEco};
 			}
 			for (size_t i = 1; i < p.keys.size(); i++) {
-				auto &e = map_[p.keys[i]];
-				if (e.name.empty()) { e.name = nm[i].first; e.eco = nm[i].second; e.ply = (int)i; }
+				auto &e = nextMap[p.keys[i]];
+				if (e.name.empty()) {
+					e.name = nm[i].first;
+					e.eco = nm[i].second;
+					e.ply = (int)i;
+				}
 				if (i < p.keys.size() - 1) {
 					auto &v = e.next;
-					if (std::find(v.begin(), v.end(), p.san[i]) == v.end()) v.push_back(p.san[i]);
+					if (std::find(v.begin(), v.end(), p.san[i]) == v.end() && v.size() < 12) {
+						v.push_back(p.san[i]);
+					}
 				}
 			}
-			// the start position also lists the first moves
-			auto &st = map_[p.keys[0]];
+			auto &st = nextMap[p.keys[0]];
 			if (st.name.empty()) st.name = "Starting position";
-			if (std::find(st.next.begin(), st.next.end(), p.san[0]) == st.next.end()) st.next.push_back(p.san[0]);
+			if (std::find(st.next.begin(), st.next.end(), p.san[0]) == st.next.end()) {
+				st.next.push_back(p.san[0]);
+			}
 		}
+		map_ = std::move(nextMap);
+		errors_ = std::move(nextErrors);
 	}
-	static const Book &get() { static Book b; return b; }
+
+	static std::vector<DynamicLine> builtInLines() {
+		std::vector<DynamicLine> out;
+		const auto &base = openingLines();
+		out.reserve(base.size());
+		for (const auto &l : base) out.push_back({l.eco, l.name, l.moves});
+		return out;
+	}
+
+  public:
+	Book() {
+		rebuildFrom(builtInLines());
+	}
+
+	// Load lichess-org/chess-openings TSV volumes (a.tsv..e.tsv) from `dir`.
+	// Format per line: eco\tname\tpgn (first header line skipped).
+	// Returns the number of TSV opening lines loaded (0 if directory had no readable TSVs).
+	size_t loadFromDir(const std::string &dir) {
+		std::lock_guard<std::mutex> lk(mu_);
+		if (dir.empty()) return 0;
+		if (dir == loadedDir_ && !map_.empty()) return map_.size();
+		std::vector<DynamicLine> tsvLines;
+		static const char *files[] = {"a.tsv", "b.tsv", "c.tsv", "d.tsv", "e.tsv"};
+		std::string baseDir = dir;
+		while (baseDir.size() > 1 && baseDir.back() == '/') baseDir.pop_back();
+		for (const char *fn : files) {
+			std::ifstream in(baseDir + "/" + fn);
+			if (!in) continue;
+			std::string line;
+			bool first = true;
+			while (std::getline(in, line)) {
+				if (!line.empty() && line.back() == '\r') line.pop_back();
+				if (line.empty()) continue;
+				if (first) {
+					first = false;
+					if (line.rfind("eco\t", 0) == 0) continue;
+				}
+				size_t t1 = line.find('\t');
+				if (t1 == std::string::npos) continue;
+				size_t t2 = line.find('\t', t1 + 1);
+				if (t2 == std::string::npos) continue;
+				std::string eco = line.substr(0, t1);
+				std::string name = line.substr(t1 + 1, t2 - t1 - 1);
+				std::string pgn = line.substr(t2 + 1);
+				if (!eco.empty() && !name.empty() && !pgn.empty()) {
+					tsvLines.push_back({std::move(eco), std::move(name), std::move(pgn)});
+				}
+			}
+		}
+		if (tsvLines.empty()) return 0;
+		// Append built-in fallback lines so classic short family labels remain present if omitted.
+		auto builtIn = builtInLines();
+		tsvLines.insert(tsvLines.end(), builtIn.begin(), builtIn.end());
+		rebuildFrom(tsvLines);
+		loadedDir_ = dir;
+		return map_.size();
+	}
+
+	static Book &get() { static Book b; return b; }
 	const std::vector<std::string> &errors() const { return errors_; }
 	size_t size() const { return map_.size(); }
 	const BookEntry *find(const Position &p) const {

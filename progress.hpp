@@ -18,13 +18,13 @@ struct GameRecord {
 	std::string white, black, result, opening;
 	int userColor = -1; // -1: both sides reviewed
 	double accuracy = 0, accPhase[3] = {-1, -1, -1};
-	int counts[9] = {0, 0, 0, 0, 0, 0, 0, 0, 0}; // Brilliant Great Best Excellent Good Book Inaccuracy Mistake Blunder
+	int counts[12] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}; // Brilliant Great Best Excellent Good Book Inaccuracy Mistake Blunder Forced Miss Tricky
 	int moves = 0;
 	std::map<std::string, int> themes; // theme id -> number of mistakes
 };
 inline int clsIndex(const std::string &c) {
-	static const char *N[] = {"Brilliant", "Great", "Best", "Excellent", "Good", "Book", "Inaccuracy", "Mistake", "Blunder"};
-	for (int i = 0; i < 9; i++) if (c == N[i]) return i;
+	static const char *N[] = {"Brilliant", "Great", "Best", "Excellent", "Good", "Book", "Inaccuracy", "Mistake", "Blunder", "Forced", "Miss", "Tricky"};
+	for (int i = 0; i < 12; i++) if (c == N[i]) return i;
 	return 2;
 }
 struct PuzzleStat { int attempts = 0, solved = 0, fails = 0; long last = 0; };
@@ -94,8 +94,13 @@ struct Progress {
 					g.ts = std::stol(t[1]); g.white = t[2]; g.black = t[3]; g.result = t[4]; g.opening = t[5];
 					g.userColor = std::stoi(t[6]); g.accuracy = std::stod(t[7]); g.moves = std::stoi(t[8]);
 					for (int i = 0; i < 9; i++) g.counts[i] = std::stoi(t[9 + i]);
-					for (int i = 0; i < 3; i++) g.accPhase[i] = std::stod(t[18 + i]);
-					for (auto &kv : split(t[21], ',')) { auto p2 = split(kv, '='); if (p2.size() == 2 && !p2[0].empty()) g.themes[p2[0]] = std::stoi(p2[1]); }
+					size_t phaseIdx = 18;
+					if (t.size() >= 25) {
+						for (int i = 9; i < 12; i++) g.counts[i] = std::stoi(t[9 + i]);
+						phaseIdx = 21;
+					}
+					for (int i = 0; i < 3; i++) g.accPhase[i] = std::stod(t[phaseIdx + i]);
+					for (auto &kv : split(t[phaseIdx + 3], ',')) { auto p2 = split(kv, '='); if (p2.size() == 2 && !p2[0].empty()) g.themes[p2[0]] = std::stoi(p2[1]); }
 					games.push_back(g);
 				}
 			} catch (...) { /* skip a damaged line */ }
@@ -116,7 +121,7 @@ struct Progress {
 			for (auto &q : quizzes) f << "quiz\t" << q.ts << "\t" << q.kind << "\t" << q.score << "\t" << q.total << "\n";
 			for (auto &g : games) {
 				f << "game\t" << g.ts << "\t" << clean(g.white) << "\t" << clean(g.black) << "\t" << clean(g.result) << "\t" << clean(g.opening) << "\t" << g.userColor << "\t" << g.accuracy << "\t" << g.moves;
-				for (int i = 0; i < 9; i++) f << "\t" << g.counts[i];
+				for (int i = 0; i < 12; i++) f << "\t" << g.counts[i];
 				for (int i = 0; i < 3; i++) f << "\t" << g.accPhase[i];
 				f << "\t";
 				bool first = true;

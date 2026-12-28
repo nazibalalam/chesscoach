@@ -22,6 +22,12 @@ data class CoachSettings(
     val oppMs: Int = 450,              // 100..5000 ms
     val oppElo: Int = 1400,            // 800..3190
     val limitStrength: Boolean = true, // false = full Stockfish strength
+    val whiteElo: Int = 1400,          // 800..3190 (per-side White CPU Elo)
+    val blackElo: Int = 1400,          // 800..3190 (per-side Black CPU Elo)
+    val whiteLimitStrength: Boolean = true,
+    val blackLimitStrength: Boolean = true,
+    val cvcAutoPlay: Boolean = true,   // Auto-advance computer turns when enabled
+    val cvcDelayMs: Int = 1200,        // 400, 1200, or 2500 ms delay between CvC moves
     val multiPv: Int = 3,              // 1..5 candidate lines
     val searchTimeMs: Int = 0,         // 0 = use depth, else 100..10000 ms per move
     val level: Int = 0,                // 0 Beginner, 1 Intermediate, 2 Advanced
@@ -48,6 +54,9 @@ data class CoachSettings(
         hashMb = normalizeHashMb(hashMb),
         oppMs = oppMs.coerceIn(100, 5000),
         oppElo = oppElo.coerceIn(800, 3190),
+        whiteElo = whiteElo.coerceIn(800, 3190),
+        blackElo = blackElo.coerceIn(800, 3190),
+        cvcDelayMs = normalizeDelayMs(cvcDelayMs),
         multiPv = multiPv.coerceIn(1, 5),
         searchTimeMs = if (searchTimeMs <= 0) 0 else searchTimeMs.coerceIn(100, 10000),
         level = level.coerceIn(0, 2),
@@ -64,6 +73,12 @@ data class CoachSettings(
         put("oppMs", oppMs)
         put("oppElo", oppElo)
         put("limitStrength", limitStrength)
+        put("whiteElo", whiteElo)
+        put("blackElo", blackElo)
+        put("whiteLimitStrength", whiteLimitStrength)
+        put("blackLimitStrength", blackLimitStrength)
+        put("cvcAutoPlay", cvcAutoPlay)
+        put("cvcDelayMs", cvcDelayMs)
         put("multiPv", multiPv)
         put("searchTimeMs", searchTimeMs)
         put("level", level)
@@ -87,9 +102,13 @@ data class CoachSettings(
 
     companion object {
         val allowedHashSizes = listOf(16, 32, 64, 128, 256)
+        val allowedCvcDelays = listOf(400, 1200, 2500)
 
         private fun normalizeHashMb(value: Int): Int =
             allowedHashSizes.minByOrNull { kotlin.math.abs(it - value) } ?: 32
+
+        private fun normalizeDelayMs(value: Int): Int =
+            allowedCvcDelays.minByOrNull { kotlin.math.abs(it - value) } ?: 1200
 
         fun fromJson(o: JSONObject): CoachSettings = CoachSettings(
             depth = o.optInt("depth", 12),
@@ -98,6 +117,12 @@ data class CoachSettings(
             oppMs = o.optInt("oppMs", 450),
             oppElo = o.optInt("oppElo", 1400),
             limitStrength = o.optBoolean("limitStrength", true),
+            whiteElo = o.optInt("whiteElo", o.optInt("oppElo", 1400)),
+            blackElo = o.optInt("blackElo", o.optInt("oppElo", 1400)),
+            whiteLimitStrength = o.optBoolean("whiteLimitStrength", o.optBoolean("limitStrength", true)),
+            blackLimitStrength = o.optBoolean("blackLimitStrength", o.optBoolean("limitStrength", true)),
+            cvcAutoPlay = o.optBoolean("cvcAutoPlay", true),
+            cvcDelayMs = o.optInt("cvcDelayMs", 1200),
             multiPv = o.optInt("multiPv", 3),
             searchTimeMs = o.optInt("searchTimeMs", 0),
             level = o.optInt("level", 0),
@@ -129,6 +154,12 @@ class SettingsStore(private val context: Context) {
         val OPP_MS = intPreferencesKey("opp_ms")
         val OPP_ELO = intPreferencesKey("opp_elo")
         val LIMIT_STRENGTH = booleanPreferencesKey("limit_strength")
+        val WHITE_ELO = intPreferencesKey("white_elo")
+        val BLACK_ELO = intPreferencesKey("black_elo")
+        val WHITE_LIMIT_STRENGTH = booleanPreferencesKey("white_limit_strength")
+        val BLACK_LIMIT_STRENGTH = booleanPreferencesKey("black_limit_strength")
+        val CVC_AUTO_PLAY = booleanPreferencesKey("cvc_auto_play")
+        val CVC_DELAY_MS = intPreferencesKey("cvc_delay_ms")
         val MULTI_PV = intPreferencesKey("multi_pv")
         val SEARCH_TIME_MS = intPreferencesKey("search_time_ms")
         val LEVEL = intPreferencesKey("level")
@@ -157,6 +188,12 @@ class SettingsStore(private val context: Context) {
         oppMs = p[Keys.OPP_MS] ?: 450,
         oppElo = p[Keys.OPP_ELO] ?: 1400,
         limitStrength = p[Keys.LIMIT_STRENGTH] ?: true,
+        whiteElo = p[Keys.WHITE_ELO] ?: (p[Keys.OPP_ELO] ?: 1400),
+        blackElo = p[Keys.BLACK_ELO] ?: (p[Keys.OPP_ELO] ?: 1400),
+        whiteLimitStrength = p[Keys.WHITE_LIMIT_STRENGTH] ?: (p[Keys.LIMIT_STRENGTH] ?: true),
+        blackLimitStrength = p[Keys.BLACK_LIMIT_STRENGTH] ?: (p[Keys.LIMIT_STRENGTH] ?: true),
+        cvcAutoPlay = p[Keys.CVC_AUTO_PLAY] ?: true,
+        cvcDelayMs = p[Keys.CVC_DELAY_MS] ?: 1200,
         multiPv = p[Keys.MULTI_PV] ?: 3,
         searchTimeMs = p[Keys.SEARCH_TIME_MS] ?: 0,
         level = p[Keys.LEVEL] ?: 0,
@@ -191,6 +228,12 @@ class SettingsStore(private val context: Context) {
             p[Keys.OPP_MS] = next.oppMs
             p[Keys.OPP_ELO] = next.oppElo
             p[Keys.LIMIT_STRENGTH] = next.limitStrength
+            p[Keys.WHITE_ELO] = next.whiteElo
+            p[Keys.BLACK_ELO] = next.blackElo
+            p[Keys.WHITE_LIMIT_STRENGTH] = next.whiteLimitStrength
+            p[Keys.BLACK_LIMIT_STRENGTH] = next.blackLimitStrength
+            p[Keys.CVC_AUTO_PLAY] = next.cvcAutoPlay
+            p[Keys.CVC_DELAY_MS] = next.cvcDelayMs
             p[Keys.MULTI_PV] = next.multiPv
             p[Keys.SEARCH_TIME_MS] = next.searchTimeMs
             p[Keys.LEVEL] = next.level

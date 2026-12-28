@@ -39,6 +39,26 @@ object NativeBridge {
         assisted: Boolean,
         excludedFromProgress: Boolean
     ): String
+    external fun nativeNewGameWithControllers(
+        gameId: String,
+        title: String,
+        whiteIsEngine: Boolean,
+        blackIsEngine: Boolean,
+        whiteElo: Int,
+        blackElo: Int,
+        whiteLimitStrength: Boolean,
+        blackLimitStrength: Boolean,
+        assisted: Boolean,
+        excludedFromProgress: Boolean
+    ): String
+    external fun nativeConfigureControllers(
+        whiteIsEngine: Boolean,
+        blackIsEngine: Boolean,
+        whiteElo: Int,
+        blackElo: Int,
+        whiteLimitStrength: Boolean,
+        blackLimitStrength: Boolean
+    ): String
     external fun nativeStartFromPosition(
         gameId: String,
         title: String,
@@ -66,6 +86,31 @@ object NativeBridge {
         blackName: String,
         eventName: String,
         cursorPly: Int
+    ): String
+    external fun nativeRestoreGameWithControllers(
+        gameId: String,
+        title: String,
+        mode: String,
+        humanColor: Int,
+        analyseAs: Int,
+        startFen: String,
+        uciMoves: Array<String>,
+        result: String,
+        resigned: Boolean,
+        isVariation: Boolean,
+        branchPly: Int,
+        assisted: Boolean,
+        excludedFromProgress: Boolean,
+        whiteName: String,
+        blackName: String,
+        eventName: String,
+        cursorPly: Int,
+        whiteIsEngine: Boolean,
+        blackIsEngine: Boolean,
+        whiteElo: Int,
+        blackElo: Int,
+        whiteLimitStrength: Boolean,
+        blackLimitStrength: Boolean
     ): String
     external fun nativeSetGameMeta(
         gameId: String,
