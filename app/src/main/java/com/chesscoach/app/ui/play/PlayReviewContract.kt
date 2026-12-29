@@ -71,6 +71,8 @@ data class PlayReviewUiState(
         }
     val currentMoveReviewed: Boolean
         get() = snapshot.cursor > 0 && snapshot.moves.getOrNull(snapshot.cursor - 1)?.reviewed == true
+    val hasCoachOverlay: Boolean
+        get() = hint != null || posAnalysis != null || threatsHtml != null
 }
 
 /** Pure action callbacks emitted by Play & Review UI. */
@@ -112,6 +114,8 @@ interface PlayReviewActions {
     fun onOpenFen()
     fun onSavePgn(annotated: Boolean)
     fun onSharePgn()
+    fun onCopyFen()
+    fun onCopyPgn()
     fun onResign()
     fun onRetryEngines()
     fun onRetryOpponentMove()
@@ -130,6 +134,9 @@ interface PlayReviewActions {
 
     // Navigation & view controls
     fun onGoToPly(ply: Int)
+    fun onGoToNode(nodeId: Int)
+    fun onReturnToGame()
+    fun onDeleteVariation()
     fun onStepBack()
     fun onStepFwd()
     fun onUndo()
@@ -151,7 +158,7 @@ interface PlayReviewActions {
     fun onStartPreviewLine(fen: String, ucis: List<String>, stepIdx: Int = 0)
     fun onStepPreview(delta: Int)
     fun onEndPreview()
-    fun onToggleArrows()
+    fun onDismissCoachOverlay()
     fun onHandleActionLink(action: String, arg: String)
 }
 
@@ -244,6 +251,8 @@ fun rememberPlayReviewBinding(
     onOpenFen: () -> Unit,
     onSavePgn: (Boolean) -> Unit,
     onSharePgn: () -> Unit,
+    onCopyFen: () -> Unit,
+    onCopyPgn: () -> Unit,
 ): Pair<PlayReviewUiState, PlayReviewActions> {
     val snap by vm.snapshot.collectAsState()
     val selectedSq by vm.selectedSq.collectAsState()
@@ -319,7 +328,7 @@ fun rememberPlayReviewBinding(
         defaultBlackLimitStrength = settings.blackLimitStrength,
     )
 
-    val actions = remember(vm, onBack, onOpenSettings, onOpenPgnFile, onPastePgn, onOpenExampleGames, onOpenFen, onSavePgn, onSharePgn) {
+    val actions = remember(vm, onBack, onOpenSettings, onOpenPgnFile, onPastePgn, onOpenExampleGames, onOpenFen, onSavePgn, onSharePgn, onCopyFen, onCopyPgn) {
         object : PlayReviewActions {
             override fun onBack() = onBack()
             override fun onOpenSettings() = onOpenSettings()
@@ -369,6 +378,8 @@ fun rememberPlayReviewBinding(
             override fun onOpenFen() = onOpenFen()
             override fun onSavePgn(annotated: Boolean) = onSavePgn(annotated)
             override fun onSharePgn() = onSharePgn()
+            override fun onCopyFen() = onCopyFen()
+            override fun onCopyPgn() = onCopyPgn()
             override fun onResign() = vm.resign()
             override fun onRetryEngines() = vm.startEngines()
             override fun onRetryOpponentMove() = vm.retryOpponentMove()
@@ -383,6 +394,9 @@ fun rememberPlayReviewBinding(
             override fun onTakeBackSafetyMove() = vm.takeBackSafetyMove()
             override fun onPlayThroughSafetyWarning() = vm.playThroughSafetyWarning()
             override fun onGoToPly(ply: Int) = vm.goTo(ply)
+            override fun onGoToNode(nodeId: Int) = vm.goToNode(nodeId)
+            override fun onReturnToGame() = vm.returnToGame()
+            override fun onDeleteVariation() = vm.deleteVariation()
             override fun onStepBack() = vm.stepBack()
             override fun onStepFwd() = vm.stepFwd()
             override fun onUndo() = vm.undo()
@@ -396,7 +410,7 @@ fun rememberPlayReviewBinding(
             override fun onShowSummary() = vm.showSummaryInCoach()
             override fun onStartGuidedReview() = vm.startGuidedReview()
             override fun onPractiseMistakes() = vm.practiseGameMistakes()
-            override fun onAskAboutMove(rv: ReviewDto) = vm.askAboutMove("Explain move ${rv.label}")
+            override fun onAskAboutMove(rv: ReviewDto) = vm.askAboutMove("Explain my last move")
             override fun onAskCoach(question: String) = vm.askCoach(question)
             override fun onStartPreview(kind: String, ply: Int, altIndex: Int, stepIdx: Int) =
                 vm.startPreview(kind, ply, altIndex, stepIdx)
@@ -404,7 +418,7 @@ fun rememberPlayReviewBinding(
                 vm.startPreviewLine(fen, ucis, stepIdx)
             override fun onStepPreview(delta: Int) = vm.stepPreview(delta)
             override fun onEndPreview() = vm.endPreview()
-            override fun onToggleArrows() = vm.toggleBestArrow()
+            override fun onDismissCoachOverlay() = vm.dismissCoachOverlay()
             override fun onHandleActionLink(action: String, arg: String) = vm.handleActionLink(action, arg)
         }
     }

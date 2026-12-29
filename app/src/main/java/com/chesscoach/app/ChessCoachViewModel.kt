@@ -23,6 +23,7 @@ import com.chesscoach.app.nativebridge.FocusOutcome
 import com.chesscoach.app.nativebridge.GameSummaryDto
 import com.chesscoach.app.nativebridge.GuidedReviewItem
 import com.chesscoach.app.nativebridge.HintDto
+import com.chesscoach.app.nativebridge.ImportValidationDto
 import com.chesscoach.app.nativebridge.LegalMoveDto
 import com.chesscoach.app.nativebridge.LegalMovesSeqDto
 import com.chesscoach.app.nativebridge.LessonDetailDto
@@ -62,6 +63,7 @@ enum class AppTab(val label: String) {
 }
 
 enum class PlayPanelTab(val label: String) {
+    SUMMARY("Summary"),
     COACH("Coach"),
     MOVES("Moves"),
     ASK("Ask"),
@@ -938,6 +940,12 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun dismissCoachOverlay() {
+        _hint.value = null
+        _posAnalysis.value = null
+        _threatsHtml.value = null
+    }
+
     private fun clearOverlays() {
         _selectedSq.value = -1
         _legalFromSelected.value = emptyList()
@@ -1104,32 +1112,10 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
         _threatsHtml.value = null
         _opponentError.value = null
 
+        val prevInVariation = _snapshot.value.inVariation
         val isCustomEngineMove = _customMoveForEngine.value && _snapshot.value.isEngineTurn
         val raw = NativeBridge.nativeApplyUciMove(uci, !isCustomEngineMove)
         if (isCustomEngineMove) _customMoveForEngine.value = false
-        val branch = BridgeParser.parseVariationBranch(raw)
-        if (branch != null) {
-            // Task 4: Create a new variation copy, leaving original game untouched!
-            val baseTitle = branch.parentTitle.removeSuffix(" (variation)")
-            val varTitle = "$baseTitle (variation)"
-            val varId = newUuid()
-            NativeBridge.nativeCancelActiveWork()
-            val restored = NativeBridge.nativeRestoreGame(
-                varId, varTitle, "free", _snapshot.value.human, branch.analyseAs,
-                branch.startFen, branch.newMoves.toTypedArray(), "", false,
-                true, branch.branchPly, false, false,
-                _snapshot.value.whiteName, _snapshot.value.blackName, "Variation",
-                branch.newMoves.size
-            )
-            BridgeParser.parseSnapshot(restored)?.let { newSnap ->
-                applySnapshot(newSnap)
-                persistCurrentGameLocked()
-                refreshSavedGamesLocked()
-                refreshAllLegalMovesLocked()
-                _toast.value = "Opened variation copy"
-            }
-            return
-        }
 
         val parsed = BridgeParser.parseSnapshot(raw) ?: return
         val finalSnap = if (markAssisted && !parsed.assisted) {
@@ -1142,15 +1128,19 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
         refreshSavedGamesLocked()
         refreshAllLegalMovesLocked()
 
-        val ply = finalSnap.totalPlies - 1
+        if (!prevInVariation && finalSnap.inVariation) {
+            _toast.value = "Started variation — original game is safe"
+        }
+
+        val ply = (finalSnap.cursor - 1).coerceAtLeast(0)
         val sid = finalSnap.sessionId
-        if (finalSnap.gameOver && finalSnap.totalPlies >= 4 && finalSnap.coachReady) {
+        if (!finalSnap.inVariation && finalSnap.gameOver && finalSnap.totalPlies >= 4 && finalSnap.coachReady) {
             runFullReview()
         } else {
-            if (ply >= 0 && finalSnap.coachReady) {
-                reviewPlyOnce(sid, ply, force = true)
+            if (finalSnap.cursor > 0 && finalSnap.coachReady) {
+                reviewPlyOnce(sid, ply, force = !finalSnap.inVariation)
             }
-            if (shouldAutoPlayEngineTurn(finalSnap)) {
+            if (!finalSnap.inVariation && shouldAutoPlayEngineTurn(finalSnap)) {
                 maybeRequestOpponentMove(manual = false, delayBeforeMoveMs = 0L)
             }
         }
@@ -1332,8 +1322,8 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
                         applySnapshot(reviewed)
                         val sum = BridgeParser.parseSummary(NativeBridge.nativeGetSummary())
                         _summary.value = sum
-                        // Task 7: goTo(0) done by C++; show Coach tab (Game Summary at cursor == 0)
-                        _playPanelTab.value = PlayPanelTab.COACH
+                        // Show dedicated Summary tab after full review completes
+                        _playPanelTab.value = PlayPanelTab.SUMMARY
                         refreshAllLegalMovesLocked()
                         if (!excluded) {
                             harvestPostReviewDrillsLocked(reviewed)
@@ -1472,16 +1462,30 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
             val lines = if (linesArr != null) {
                 List(linesArr.length()) { i ->
                     linesArr.getJSONObject(i).let {
+                        val pvArr = it.optJSONArray("pvUcis")
+                        val pvUcis = if (pvArr != null) List(pvArr.length()) { j -> pvArr.optString(j) } else emptyList()
                         PosAnalysisLineDto(
-                            it.optString("san"), it.optString("uci"), it.optString("evalText"),
-                            it.optString("pvText"), it.optString("idea")
+                            san = it.optString("san"),
+                            uci = it.optString("uci"),
+                            evalText = it.optString("evalText"),
+                            pvText = it.optString("pvText"),
+                            idea = it.optString("idea"),
+                            pvUcis = pvUcis,
                         )
                     }
                 }
             } else emptyList()
             val pw = o.optJSONArray("pressureWhite")?.let { a -> List(a.length()) { a.optString(it) } } ?: emptyList()
             val pb = o.optJSONArray("pressureBlack")?.let { a -> List(a.length()) { a.optString(it) } } ?: emptyList()
-            _posAnalysis.value = PosAnalysisDto(o.optString("evalText"), o.optString("words"), o.optInt("sideToMove"), pw, pb, lines)
+            _posAnalysis.value = PosAnalysisDto(
+                evalText = o.optString("evalText"),
+                words = o.optString("words"),
+                sideToMove = o.optInt("sideToMove"),
+                pressureWhite = pw,
+                pressureBlack = pb,
+                lines = lines,
+                fen = o.optString("fen", snap.fen),
+            )
         }
     }
 
@@ -1505,8 +1509,7 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun showSummaryInCoach() {
-        _playPanelTab.value = PlayPanelTab.COACH
-        goTo(0)
+        _playPanelTab.value = PlayPanelTab.SUMMARY
         viewModelScope.launch(stateDispatcher) {
             _summary.value = BridgeParser.parseSummary(NativeBridge.nativeGetSummary())
         }
@@ -1558,6 +1561,7 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
                     summary = ans.summary,
                     sections = ans.sections,
                     steps = ans.steps,
+                    alts = ans.alts,
                     previewFen = ans.previewFen,
                     previewUcis = ans.previewUcis,
                     followUps = ans.followUps,
@@ -1583,8 +1587,9 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
                 persistCurrentGameLocked()
                 refreshSavedGamesLocked()
                 refreshAllLegalMovesLocked()
+                if (snap.statusNote.isNotEmpty()) _toast.value = snap.statusNote
                 if (snap.cursor > 0) reviewPlyOnce(snap.sessionId, snap.cursor - 1)
-                if (shouldAutoPlayEngineTurn(snap)) {
+                if (!snap.inVariation && shouldAutoPlayEngineTurn(snap)) {
                     maybeRequestOpponentMove(manual = false)
                 }
             }
@@ -1600,6 +1605,50 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
             BridgeParser.parseSnapshot(NativeBridge.nativeGoTo(ply))?.let {
                 applySnapshot(it)
                 refreshAllLegalMovesLocked()
+                if (it.cursor > 0) reviewPlyOnce(it.sessionId, it.cursor - 1)
+            }
+        }
+    }
+
+    fun goToNode(nodeId: Int) {
+        pendingCvCDelayJob?.cancel()
+        pendingCvCDelayJob = null
+        _customMoveForEngine.value = false
+        clearOverlays()
+        viewModelScope.launch(stateDispatcher) {
+            BridgeParser.parseSnapshot(NativeBridge.nativeGoToNode(nodeId))?.let {
+                applySnapshot(it)
+                refreshAllLegalMovesLocked()
+                if (it.cursor > 0) reviewPlyOnce(it.sessionId, it.cursor - 1)
+            }
+        }
+    }
+
+    fun returnToGame() {
+        pendingCvCDelayJob?.cancel()
+        pendingCvCDelayJob = null
+        _customMoveForEngine.value = false
+        clearOverlays()
+        viewModelScope.launch(stateDispatcher) {
+            BridgeParser.parseSnapshot(NativeBridge.nativeReturnToGame())?.let {
+                applySnapshot(it)
+                refreshAllLegalMovesLocked()
+                if (it.cursor > 0) reviewPlyOnce(it.sessionId, it.cursor - 1)
+            }
+        }
+    }
+
+    fun deleteVariation() {
+        pendingCvCDelayJob?.cancel()
+        pendingCvCDelayJob = null
+        _customMoveForEngine.value = false
+        clearOverlays()
+        NativeBridge.nativeCancelActiveWork()
+        viewModelScope.launch(stateDispatcher) {
+            BridgeParser.parseSnapshot(NativeBridge.nativeDeleteVariation())?.let {
+                applySnapshot(it)
+                refreshAllLegalMovesLocked()
+                if (it.statusNote.isNotEmpty()) _toast.value = it.statusNote
                 if (it.cursor > 0) reviewPlyOnce(it.sessionId, it.cursor - 1)
             }
         }
@@ -1883,6 +1932,10 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
                 _toast.value = o.optString("error", "Invalid FEN")
             }
         }
+    }
+
+    suspend fun validateImport(text: String): ImportValidationDto = withContext(stateDispatcher) {
+        BridgeParser.parseImportValidation(NativeBridge.nativeValidateImport(text))
     }
 
     suspend fun exportPgnText(annotated: Boolean): Result<String> = withContext(stateDispatcher) {

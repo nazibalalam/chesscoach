@@ -27,29 +27,31 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.outlined.ListAlt
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Analytics
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.CompareArrows
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Lightbulb
 import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.School
+import androidx.compose.material.icons.outlined.SubdirectoryArrowRight
 import androidx.compose.material.icons.outlined.Timeline
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -69,6 +71,7 @@ import com.chesscoach.app.nativebridge.MoveItemDto
 import com.chesscoach.app.nativebridge.PvStepDto
 import com.chesscoach.app.nativebridge.ReviewDto
 import com.chesscoach.app.nativebridge.SessionSnapshot
+import com.chesscoach.app.nativebridge.SideLineRowDto
 import com.chesscoach.app.nativebridge.TermDto
 import com.chesscoach.app.ui.components.EvalGraph
 import com.chesscoach.app.ui.components.LocalMotionPreferences
@@ -95,6 +98,81 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 @Composable
+fun SummaryPanel(
+    state: PlayReviewUiState,
+    actions: PlayReviewActions,
+) {
+    val snap = state.snapshot
+    val summary = state.summary
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = StudioMetrics.SpaceMd, vertical = StudioMetrics.SpaceSm),
+        verticalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceSm),
+    ) {
+        if (summary?.hasAnyReview == true) {
+            SummaryContent(state = state, actions = actions)
+        } else {
+            StudioEmptyState(
+                icon = Icons.Outlined.Analytics,
+                title = "No game summary yet",
+                description = if (snap.totalPlies == 0) {
+                    "Play a game or import a PGN, then run Review game to see accuracy scores and key moments."
+                } else {
+                    "Run Review game to unlock accuracy scores, key moments, and study recommendations."
+                },
+                actionLabel = if (snap.totalPlies > 0) "Review game" else null,
+                onAction = if (snap.totalPlies > 0) actions::onRunFullReview else null,
+            )
+        }
+    }
+}
+
+@Composable
+private fun CoachOverlayHeader(
+    title: String,
+    titleColor: Color,
+    badgeText: String? = null,
+    badgeHighlighted: Boolean = false,
+    onClose: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceXs),
+            modifier = Modifier.weight(1f),
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                color = titleColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (!badgeText.isNullOrBlank()) {
+                StudioBadge(text = badgeText, highlighted = badgeHighlighted)
+            }
+        }
+        IconButton(
+            onClick = onClose,
+            modifier = Modifier.testTag("coach_overlay_close_button"),
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Close,
+                contentDescription = "Close",
+                tint = LocalThemeSpec.current.colors.textSecondary,
+                modifier = Modifier.size(StudioMetrics.IconMd),
+            )
+        }
+    }
+}
+
+@Composable
 fun CoachPanel(
     state: PlayReviewUiState,
     actions: PlayReviewActions,
@@ -103,7 +181,6 @@ fun CoachPanel(
     val c = spec.colors
     val snap = state.snapshot
     val review = snap.review
-    val summary = state.summary
 
     Column(
         modifier = Modifier
@@ -116,18 +193,13 @@ fun CoachPanel(
             state.hint != null -> {
                 val hint = state.hint
                 StudioCard(role = SurfaceRole.Surface, padding = StudioMetrics.SpaceMd) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            "Hint: ${hint.san.ifBlank { "Suggested idea" }}",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = c.accent,
-                        )
-                        StudioBadge(text = "Coach", highlighted = true)
-                    }
+                    CoachOverlayHeader(
+                        title = "Hint: ${hint.san.ifBlank { "Suggested idea" }}",
+                        titleColor = c.accent,
+                        badgeText = hint.evalText.ifBlank { "Coach" },
+                        badgeHighlighted = true,
+                        onClose = actions::onDismissCoachOverlay,
+                    )
                     if (hint.reason.isNotBlank()) {
                         Text(
                             hint.reason,
@@ -149,22 +221,13 @@ fun CoachPanel(
 
             state.posAnalysis != null -> {
                 val pa = state.posAnalysis
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceXs),
-                    ) {
-                        Text("Best moves", style = MaterialTheme.typography.titleSmall, color = c.textPrimary)
-                        if (pa.lines.isNotEmpty()) {
-                            StudioBadge(text = "Top ${pa.lines.size} PV")
-                        }
-                    }
-                    StudioBadge(text = pa.evalText, highlighted = true)
-                }
+                CoachOverlayHeader(
+                    title = "Top 3 moves",
+                    titleColor = c.textPrimary,
+                    badgeText = pa.evalText,
+                    badgeHighlighted = true,
+                    onClose = actions::onDismissCoachOverlay,
+                )
                 if (pa.words.isNotBlank()) {
                     Text(pa.words, style = MaterialTheme.typography.bodySmall, color = c.textSecondary)
                 }
@@ -188,18 +251,47 @@ fun CoachPanel(
                         }
                     }
                 }
-                pa.lines.forEachIndexed { idx, ln ->
-                    StudioCard(role = SurfaceRole.Raised, padding = StudioMetrics.SpaceMd) {
+                pa.lines.take(3).forEachIndexed { idx, ln ->
+                    val canPreview = pa.fen.isNotBlank() && ln.pvUcis.isNotEmpty()
+                    StudioCard(
+                        role = SurfaceRole.Raised,
+                        padding = StudioMetrics.SpaceMd,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(
+                                if (canPreview) {
+                                    Modifier.clickable {
+                                        actions.onStartPreviewLine(pa.fen, ln.pvUcis, 1)
+                                    }
+                                } else {
+                                    Modifier
+                                }
+                            )
+                            .testTag("top_move_card_$idx"),
+                    ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(
-                                "${idx + 1}. ${ln.san}",
-                                style = MaterialTheme.typography.titleSmall.copy(fontFamily = MonoFontFamily),
-                                color = c.accent,
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceXs),
+                            ) {
+                                if (canPreview) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.PlayArrow,
+                                        contentDescription = "Preview moves",
+                                        tint = c.accent,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                                Text(
+                                    "${idx + 1}. ${ln.san}",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontFamily = MonoFontFamily),
+                                    color = c.accent,
+                                )
+                            }
                             StudioBadge(text = ln.evalText)
                         }
                         if (ln.idea.isNotBlank()) {
@@ -224,7 +316,11 @@ fun CoachPanel(
 
             state.threatsHtml != null -> {
                 StudioCard(role = SurfaceRole.Surface, padding = StudioMetrics.SpaceMd) {
-                    Text("Current threats", style = MaterialTheme.typography.titleSmall, color = c.warning)
+                    CoachOverlayHeader(
+                        title = "Threats",
+                        titleColor = c.warning,
+                        onClose = actions::onDismissCoachOverlay,
+                    )
                     Text(
                         simpleHtmlToAnnotated(state.threatsHtml),
                         style = MaterialTheme.typography.bodyMedium,
@@ -234,17 +330,19 @@ fun CoachPanel(
                 }
             }
 
-            snap.cursor == 0 && summary?.hasAnyReview == true -> {
-                SummaryContent(
-                    state = state,
-                    actions = actions,
+            snap.previewing -> {
+                StudioEmptyState(
+                    icon = Icons.Outlined.PlayArrow,
+                    title = "Previewing moves",
+                    description = "Step ${snap.previewIdx} of ${snap.previewMoves.size}. Use Back, Next, or Done below the board to return to the game.",
+                    actionLabel = "Done",
+                    onAction = actions::onEndPreview,
                 )
             }
 
             review != null -> {
                 MoveReviewContent(
                     review = review,
-                    hasSummary = summary?.hasAnyReview == true,
                     actions = actions,
                 )
             }
@@ -456,7 +554,6 @@ private fun SummaryContent(
 @Composable
 private fun MoveReviewContent(
     review: ReviewDto,
-    hasSummary: Boolean,
     actions: PlayReviewActions,
 ) {
     val spec = LocalThemeSpec.current
@@ -505,6 +602,16 @@ private fun MoveReviewContent(
                 StudioBadge(text = review.special, accentColor = badgeCol)
             }
         }
+        if (!review.isBest && review.bestSan.isNotBlank()) {
+            Text(
+                text = "Better option was ${review.bestSan}",
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                color = c.accent,
+                modifier = Modifier
+                    .padding(top = StudioMetrics.SpaceXs)
+                    .testTag("better_option_headline"),
+            )
+        }
         if (review.summary.isNotBlank()) {
             Text(
                 normalizeSentenceSpacing(review.summary),
@@ -512,6 +619,42 @@ private fun MoveReviewContent(
                 color = c.textPrimary,
                 modifier = Modifier.padding(top = StudioMetrics.SpaceXs),
             )
+        }
+
+        if (review.prevOppErrorKind == "missed_punishment" || review.prevOppErrorKind == "punished_blunder") {
+            val isPunished = review.prevOppErrorKind == "punished_blunder"
+            val bannerBg = if (isPunished) c.accentSoft else c.warningSoft
+            val bannerTint = if (isPunished) c.accent else c.warning
+            val bannerShape = RoundedCornerShape(spec.shapes.md)
+            val bannerText = if (isPunished) {
+                "You punished your opponent's mistake on the previous move."
+            } else {
+                "Your opponent slipped on the previous move — there was a stronger punishment."
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = StudioMetrics.SpaceSm)
+                    .clip(bannerShape)
+                    .background(bannerBg)
+                    .border(StudioMetrics.Hairline, bannerTint.copy(alpha = 0.45f), bannerShape)
+                    .padding(StudioMetrics.SpaceSm)
+                    .testTag("opp_error_banner"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceSm),
+            ) {
+                Icon(
+                    imageVector = if (isPunished) Icons.Outlined.AutoAwesome else Icons.Outlined.WarningAmber,
+                    contentDescription = null,
+                    tint = bannerTint,
+                    modifier = Modifier.size(18.dp),
+                )
+                Text(
+                    text = bannerText,
+                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                    color = c.textPrimary,
+                )
+            }
         }
 
         if (
@@ -573,35 +716,34 @@ private fun MoveReviewContent(
             }
         }
 
-        Row(
-            modifier = Modifier
-                .padding(top = StudioMetrics.SpaceMd)
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceXs),
+    }
+
+    // Card 2: The better line, step by step (collapsed by default)
+    if (review.bestSteps.isNotEmpty()) {
+        val firstStep = review.bestSteps.first()
+        val stepsSubtitle = "${firstStep.moveLabel} — ${normalizeSentenceSpacing(firstStep.note)}"
+        ExpandableCoachSection(
+            key = "steps_${review.ply}",
+            title = "The better line, step by step",
+            subtitle = stepsSubtitle,
+            icon = Icons.Outlined.Timeline,
+            badgeText = "${review.bestSteps.size} moves",
+            initiallyExpanded = false,
+            accentColor = c.accent,
+            role = SurfaceRole.Raised,
+            contentPadding = 0.dp,
+            testTag = "coach_section_steps",
         ) {
-            StudioButton(label = "Ask why", compact = true, onClick = { actions.onAskAboutMove(review) })
-            if (review.hasBestPv) {
-                StudioButton(label = "Better line", compact = true, onClick = { actions.onStartPreview("best", review.ply) })
-            }
-            if (review.hasAfterPv && isFlaggedCls(review.cls)) {
-                StudioButton(label = "Continuation", compact = true, onClick = { actions.onStartPreview("played", review.ply) })
-            }
-            if (review.lesson.isNotBlank()) {
-                StudioButton(
-                    label = "Related lesson",
-                    compact = true,
-                    variant = StudioButtonVariant.Secondary,
-                    onClick = { actions.onHandleActionLink("lesson", review.lesson) },
-                )
-            }
-            StudioButton(label = "Arrows", compact = true, onClick = actions::onToggleArrows)
-            if (hasSummary) {
-                StudioButton(label = "Summary", compact = true, variant = StudioButtonVariant.Subtle, onClick = actions::onShowSummary)
-            }
+            PvStepsList(
+                steps = review.bestSteps,
+                accentColor = c.accent,
+                stepTagPrefix = "best_step",
+                onStepClick = { idx -> actions.onStartPreview("best", review.ply, 0, idx + 1) },
+            )
         }
     }
 
-    // Layer 2: Expandable analytical insight section
+    // Card 3: Analysis & insight (collapsed by default)
     val hasWhyDetails = review.what.isNotEmpty() || review.why.isNotEmpty() || review.fix.isNotEmpty() || review.idea.isNotEmpty()
     if (hasWhyDetails) {
         val whySubtitle = normalizeSentenceSpacing(
@@ -617,7 +759,7 @@ private fun MoveReviewContent(
             title = "Analysis & insight",
             subtitle = whySubtitle,
             icon = Icons.Outlined.Info,
-            initiallyExpanded = isFlaggedCls(review.cls),
+            initiallyExpanded = false,
             accentColor = badgeCol,
             testTag = "coach_section_why",
         ) {
@@ -658,58 +800,94 @@ private fun MoveReviewContent(
         }
     }
 
-    // Layer 3: Step-by-step narrated Stockfish continuation with interactive board preview
-    if (review.bestSteps.isNotEmpty() || (isFlaggedCls(review.cls) && review.afterSteps.isNotEmpty())) {
-        val stepsTitle = if (isFlaggedCls(review.cls) && review.bestSteps.isNotEmpty()) {
-            "The better line, step by step"
-        } else {
-            "Stockfish continuation"
+    // Card 4: Top 3 moves (includes played move at its real rank with a Played badge, previewable)
+    if (review.alts.isNotEmpty()) {
+        val displayedAlts = review.alts.take(3)
+        val topAlt = displayedAlts.first()
+        val topAltSummary = buildString {
+            append("#${if (topAlt.rank > 0) topAlt.rank else 1} ${topAlt.san}")
+            if (topAlt.eval.isNotBlank()) append(" (${topAlt.eval})")
         }
-        val firstStep = review.bestSteps.firstOrNull() ?: review.afterSteps.firstOrNull()
-        val stepsSubtitle = firstStep?.let { "${it.moveLabel} — ${normalizeSentenceSpacing(it.note)}" }.orEmpty()
-        val stepCount = if (review.bestSteps.isNotEmpty()) review.bestSteps.size else review.afterSteps.size
         ExpandableCoachSection(
-            key = "steps_${review.ply}",
-            title = stepsTitle,
-            subtitle = stepsSubtitle,
-            icon = Icons.Outlined.Timeline,
-            badgeText = "$stepCount moves",
-            initiallyExpanded = isFlaggedCls(review.cls) || review.bestSteps.size <= 4,
+            key = "alts_${review.ply}",
+            title = "Top 3 moves",
+            subtitle = topAltSummary,
+            icon = Icons.Outlined.Analytics,
+            badgeText = "${displayedAlts.size}",
+            initiallyExpanded = false,
             accentColor = c.accent,
             role = SurfaceRole.Raised,
             contentPadding = 0.dp,
-            testTag = "coach_section_steps",
+            testTag = "coach_section_alts",
         ) {
             Column {
-                if (review.bestSteps.isNotEmpty()) {
-                    PvStepsList(
-                        steps = review.bestSteps,
-                        accentColor = c.accent,
-                        stepTagPrefix = "best_step",
-                        onStepClick = { idx -> actions.onStartPreview("best", review.ply, 0, idx + 1) },
-                    )
-                }
-                if (isFlaggedCls(review.cls) && review.afterSteps.isNotEmpty()) {
-                    if (review.bestSteps.isNotEmpty()) {
+                displayedAlts.forEachIndexed { idx, alt ->
+                    val displayRank = if (alt.rank > 0) alt.rank else (idx + 1)
+                    val canPreviewLine = review.beforeFen.isNotBlank() && alt.pvUcis.isNotEmpty()
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = StudioMetrics.MinTouchTarget)
+                            .clickable {
+                                if (canPreviewLine) {
+                                    actions.onStartPreviewLine(review.beforeFen, alt.pvUcis, 1)
+                                } else {
+                                    actions.onStartPreview("alt", review.ply, alt.index)
+                                }
+                            }
+                            .padding(horizontal = StudioMetrics.SpaceMd, vertical = StudioMetrics.SpaceSm),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceXs),
+                            ) {
+                                Icon(
+                                    Icons.Outlined.PlayArrow,
+                                    contentDescription = "Preview moves",
+                                    tint = c.accent,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    "$displayRank. ${alt.san}",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontFamily = MonoFontFamily),
+                                    color = if (alt.isPlayed) c.textPrimary else c.accent,
+                                )
+                                if (alt.isPlayed) {
+                                    StudioBadge(text = "Played", highlighted = true)
+                                }
+                            }
+                            if (alt.eval.isNotBlank()) {
+                                StudioBadge(text = alt.eval)
+                            }
+                        }
+                        if (alt.idea.isNotBlank()) {
+                            Text(normalizeSentenceSpacing(alt.idea), style = MaterialTheme.typography.bodySmall, color = c.textPrimary)
+                        }
+                        if (alt.line.isNotBlank()) {
+                            Text(
+                                alt.line,
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
+                                color = c.textMuted,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    if (idx < displayedAlts.lastIndex) {
                         StudioDivider()
                     }
-                    Text(
-                        text = "If played (${review.san})",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = badgeCol,
-                        modifier = Modifier.padding(horizontal = StudioMetrics.SpaceMd, vertical = StudioMetrics.SpaceXs),
-                    )
-                    PvStepsList(
-                        steps = review.afterSteps,
-                        accentColor = badgeCol,
-                        stepTagPrefix = "after_step",
-                        onStepClick = { idx -> actions.onStartPreview("played", review.ply, 0, idx + 2) },
-                    )
                 }
             }
         }
     }
 
+    // Other collapsed sections
     if (review.threatsBefore.isNotEmpty() || review.threatsAfter.isNotEmpty()) {
         val threatCount = review.threatsBefore.size + review.threatsAfter.size
         val threatSummary = normalizeSentenceSpacing(
@@ -721,7 +899,7 @@ private fun MoveReviewContent(
             subtitle = threatSummary,
             icon = Icons.Outlined.WarningAmber,
             badgeText = "$threatCount",
-            initiallyExpanded = isFlaggedCls(review.cls) || review.threatsAfter.isNotEmpty(),
+            initiallyExpanded = false,
             accentColor = c.warning,
             role = SurfaceRole.Inset,
             testTag = "coach_section_threats",
@@ -767,7 +945,7 @@ private fun MoveReviewContent(
             subtitle = review.eco.ifBlank { if (review.theoryMoves.isNotEmpty()) "Theory available" else "Opening guidance" },
             icon = Icons.AutoMirrored.Outlined.MenuBook,
             badgeText = openingBadge,
-            initiallyExpanded = review.book || review.leftBook,
+            initiallyExpanded = false,
             accentColor = openingAccent,
             role = SurfaceRole.Raised,
             testTag = "coach_section_opening",
@@ -794,75 +972,132 @@ private fun MoveReviewContent(
         }
     }
 
-    if (review.alts.isNotEmpty()) {
-        val topAlt = review.alts.first()
-        val topAltSummary = buildString {
-            append("Top: ${topAlt.san}")
-            if (topAlt.eval.isNotBlank()) append(" (${topAlt.eval})")
-        }
+    if (review.compare.isNotEmpty()) {
         ExpandableCoachSection(
-            key = "alts_${review.ply}",
-            title = "Stockfish candidate lines",
-            subtitle = topAltSummary,
-            icon = Icons.Outlined.Analytics,
-            badgeText = "${review.alts.size} PV",
-            initiallyExpanded = review.alts.size <= 2,
-            accentColor = c.accent,
+            key = "compare_${review.ply}",
+            title = "Played vs best comparison",
+            subtitle = "${review.compare.size} positional differences",
+            icon = Icons.Outlined.CompareArrows,
+            initiallyExpanded = false,
+            accentColor = c.info,
             role = SurfaceRole.Raised,
-            contentPadding = 0.dp,
-            testTag = "coach_section_alts",
+            testTag = "coach_section_compare",
         ) {
-            Column {
-                review.alts.forEachIndexed { idx, alt ->
-                    Column(
+            Column(verticalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceXs)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "Metric",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = c.textMuted,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        "Played",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = c.textMuted,
+                        modifier = Modifier.width(56.dp),
+                    )
+                    Text(
+                        "Best",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = c.textMuted,
+                        modifier = Modifier.width(56.dp),
+                    )
+                }
+                StudioDivider()
+                review.compare.forEachIndexed { idx, row ->
+                    val playedColor = when {
+                        row.verdict > 0 -> c.danger
+                        row.verdict < 0 -> c.accent
+                        else -> c.textSecondary
+                    }
+                    val bestColor = when {
+                        row.verdict > 0 -> c.accent
+                        row.verdict < 0 -> c.danger
+                        else -> c.textSecondary
+                    }
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = StudioMetrics.MinTouchTarget)
-                            .clickable { actions.onStartPreview("alt", review.ply, alt.index) }
-                            .padding(horizontal = StudioMetrics.SpaceMd, vertical = StudioMetrics.SpaceSm),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                            .padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceXs),
-                            ) {
-                                Icon(
-                                    Icons.Outlined.PlayArrow,
-                                    contentDescription = "Preview line",
-                                    tint = c.accent,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                                Text(
-                                    "${idx + 1}. ${alt.san}",
-                                    style = MaterialTheme.typography.titleSmall.copy(fontFamily = MonoFontFamily),
-                                    color = c.accent,
-                                )
-                            }
-                            if (alt.eval.isNotBlank()) {
-                                StudioBadge(text = alt.eval)
-                            }
-                        }
-                        if (alt.idea.isNotBlank()) {
-                            Text(normalizeSentenceSpacing(alt.idea), style = MaterialTheme.typography.bodySmall, color = c.textPrimary)
-                        }
-                        if (alt.line.isNotBlank()) {
-                            Text(
-                                alt.line,
-                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
-                                color = c.textMuted,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
+                        Text(
+                            row.label,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = c.textPrimary,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            row.played,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontFamily = MonoFontFamily,
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                            color = playedColor,
+                            modifier = Modifier.width(56.dp),
+                        )
+                        Text(
+                            row.best,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontFamily = MonoFontFamily,
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                            color = bestColor,
+                            modifier = Modifier.width(56.dp),
+                        )
                     }
-                    if (idx < review.alts.lastIndex) {
+                    if (idx < review.compare.lastIndex) {
                         StudioDivider()
                     }
+                }
+            }
+        }
+    }
+
+    review.concept?.let { concept ->
+        ExpandableCoachSection(
+            key = "concept_${review.ply}",
+            title = "Key concept: ${concept.name}",
+            subtitle = "How to spot it & next-game habit",
+            icon = Icons.Outlined.School,
+            initiallyExpanded = false,
+            accentColor = c.brilliant,
+            role = SurfaceRole.Raised,
+            testTag = "coach_section_concept",
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceSm)) {
+                Text(
+                    concept.idea,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = c.textPrimary,
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        "How to spot it",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = c.info,
+                    )
+                    Text(
+                        concept.spot,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = c.textSecondary,
+                    )
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        "Next-game habit",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = c.accent,
+                    )
+                    Text(
+                        concept.habit,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = c.textSecondary,
+                    )
                 }
             }
         }
@@ -1013,11 +1248,16 @@ private fun ExpandableCoachSection(
 fun MovesPanel(
     snap: SessionSnapshot,
     onGoToPly: (Int) -> Unit,
+    onGoToNode: (Int) -> Unit = {},
+    onReturnToGame: () -> Unit = {},
+    onDeleteVariation: () -> Unit = {},
 ) {
     val spec = LocalThemeSpec.current
     val c = spec.colors
+    val displayMoves = if (snap.mainMoves.isNotEmpty()) snap.mainMoves else snap.moves
+    val sideLinesByPly = remember(snap.sideLines) { snap.sideLines.groupBy { it.afterPly } }
 
-    if (snap.moves.isEmpty()) {
+    if (displayMoves.isEmpty() && snap.sideLines.isEmpty()) {
         StudioEmptyState(
             icon = Icons.AutoMirrored.Outlined.ListAlt,
             title = "No moves yet",
@@ -1033,6 +1273,32 @@ fun MovesPanel(
             .padding(horizontal = StudioMetrics.SpaceMd, vertical = StudioMetrics.SpaceSm),
         verticalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceSm),
     ) {
+        if (snap.inVariation) {
+            StudioCard(role = SurfaceRole.AccentSoft, padding = StudioMetrics.SpaceSm) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceXs),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.SubdirectoryArrowRight,
+                        contentDescription = null,
+                        tint = c.accent,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = if (snap.branchPointPly >= 0) {
+                            "Exploring variation (from move ${snap.branchPointPly / 2 + 1})"
+                        } else {
+                            "Exploring variation"
+                        },
+                        style = MaterialTheme.typography.labelLarge,
+                        color = c.textPrimary,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+
         if (snap.evalGraph.size >= 2) {
             StudioCard(role = SurfaceRole.Surface, padding = StudioMetrics.SpaceSm) {
                 EvalGraph(
@@ -1045,7 +1311,10 @@ fun MovesPanel(
         }
 
         StudioCard(role = SurfaceRole.Surface, padding = StudioMetrics.SpaceXs) {
-            snap.moves.chunked(2).forEachIndexed { idx, row ->
+            sideLinesByPly[0]?.forEach { sl ->
+                SideLineRowItem(row = sl, onGoToNode = onGoToNode)
+            }
+            displayMoves.chunked(2).forEachIndexed { idx, row ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceXs),
@@ -1063,13 +1332,18 @@ fun MovesPanel(
                             .padding(start = StudioMetrics.SpaceXs),
                     )
                     row.forEach { m: MoveItemDto ->
-                        val isCur = snap.cursor == m.ply + 1
+                        val isCur = if (snap.hasSideLines && m.nodeId >= 0) {
+                            snap.activeNodeId == m.nodeId
+                        } else {
+                            snap.cursor == m.ply + 1
+                        }
                         val isHighlightedCls = isFlaggedCls(m.cls) || m.cls == "Brilliant" || m.cls == "Great" || m.cls == "Tricky"
                         val col = if (m.reviewed && isHighlightedCls) moveClassColor(m.cls, m.color) else c.textPrimary
                         val shape = RoundedCornerShape(spec.shapes.sm)
                         Row(
                             modifier = Modifier
                                 .weight(1f)
+                                .minimumInteractiveComponentSize()
                                 .heightIn(min = 38.dp)
                                 .clip(shape)
                                 .then(
@@ -1079,7 +1353,10 @@ fun MovesPanel(
                                         Modifier
                                     }
                                 )
-                                .clickable { onGoToPly(m.ply + 1) }
+                                .clickable {
+                                    if (snap.hasSideLines && m.nodeId >= 0) onGoToNode(m.nodeId)
+                                    else onGoToPly(m.ply + 1)
+                                }
                                 .padding(horizontal = StudioMetrics.SpaceSm, vertical = StudioMetrics.SpaceXs),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
@@ -1104,6 +1381,86 @@ fun MovesPanel(
                         }
                     }
                     if (row.size == 1) Spacer(Modifier.weight(1f))
+                }
+                row.forEach { m ->
+                    sideLinesByPly[m.ply + 1]?.forEach { sl ->
+                        SideLineRowItem(row = sl, onGoToNode = onGoToNode)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SideLineRowItem(
+    row: SideLineRowDto,
+    onGoToNode: (Int) -> Unit,
+) {
+    val spec = LocalThemeSpec.current
+    val c = spec.colors
+    val indentDp = ((row.depth.coerceAtMost(3) * 14) + 12).dp
+    val shape = RoundedCornerShape(spec.shapes.sm)
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = indentDp, end = StudioMetrics.SpaceXs, top = 2.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Icon(
+            imageVector = Icons.Outlined.SubdirectoryArrowRight,
+            contentDescription = "Variation",
+            tint = c.textMuted,
+            modifier = Modifier
+                .padding(top = 14.dp)
+                .size(14.dp),
+        )
+        FlowRow(
+            modifier = Modifier.weight(1f),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            row.moves.forEach { mv ->
+                val isHighlightedCls = isFlaggedCls(mv.cls) || mv.cls == "Brilliant" || mv.cls == "Great" || mv.cls == "Tricky"
+                val textCol = when {
+                    mv.isActive -> c.accent
+                    mv.reviewed && isHighlightedCls -> moveClassColor(mv.cls, mv.color)
+                    else -> c.textSecondary
+                }
+                Row(
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(shape)
+                        .background(if (mv.isActive) c.accentSoft else c.inset)
+                        .border(
+                            StudioMetrics.Hairline,
+                            if (mv.isActive) c.accent.copy(alpha = 0.55f) else c.border.copy(alpha = 0.6f),
+                            shape,
+                        )
+                        .clickable { onGoToNode(mv.nodeId) }
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                        .testTag("variation_move_${mv.nodeId}"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    Text(
+                        mv.label,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = MonoFontFamily,
+                            fontWeight = if (mv.isActive) FontWeight.Bold else FontWeight.Normal,
+                        ),
+                        color = textCol,
+                    )
+                    if (mv.symbol.isNotBlank()) {
+                        Text(
+                            mv.symbol,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = textCol,
+                        )
+                    }
                 }
             }
         }
@@ -1268,14 +1625,56 @@ fun AskPanel(
 ) {
     val spec = LocalThemeSpec.current
     val c = spec.colors
-    var draft by remember { mutableStateOf("") }
+    val chatScroll = rememberScrollState()
+
+    val categories = remember {
+        listOf(
+            "This Move" to listOf(
+                "Explain my last move",
+                "Why wasn't it best?",
+                "Better move here?",
+            ),
+            "Position" to listOf(
+                "Top 3 moves",
+                "What's the threat?",
+                "Best plan",
+                "Position evaluation",
+                "Tactical scan",
+                "Opening check",
+            ),
+            "Concepts" to listOf(
+                "Opening principles",
+                "Middlegame thinking",
+                "Endgame principles",
+                "How do I think?",
+                "How to avoid blunders",
+                "How to calculate",
+                "Converting an advantage",
+                "Castling",
+                "En passant",
+                "Stalemate",
+                "Piece values",
+                "Time management",
+            ),
+            "Training" to listOf(
+                "How do I improve?",
+                "Give me a puzzle",
+                "Help",
+            ),
+        )
+    }
+    var selectedCategory by remember { mutableStateOf(0) }
+
+    LaunchedEffect(history.size, loading) {
+        chatScroll.animateScrollTo(chatScroll.maxValue)
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(chatScroll)
                 .padding(horizontal = StudioMetrics.SpaceMd, vertical = StudioMetrics.SpaceSm),
             verticalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceSm),
         ) {
@@ -1283,7 +1682,7 @@ fun AskPanel(
                 StudioEmptyState(
                     icon = Icons.Outlined.Forum,
                     title = "Ask the coach",
-                    description = "Ask about plans, threats, tactics, openings, or Stockfish candidate moves.",
+                    description = "Pick a question bubble below to analyze your move, threats, plans, or chess concepts.",
                 )
             }
             history.forEach { item ->
@@ -1303,6 +1702,7 @@ fun AskPanel(
                     val hasStructured = item.title.isNotBlank() ||
                         item.sections.isNotEmpty() ||
                         item.steps.isNotEmpty() ||
+                        item.alts.isNotEmpty() ||
                         item.summary.isNotBlank()
                     val headerAccent = if (item.badgeColor.isNotBlank()) {
                         parseHexColor(item.badgeColor, c.accent)
@@ -1409,6 +1809,92 @@ fun AskPanel(
                                 }
                             }
 
+                            if (item.alts.isNotEmpty()) {
+                                Spacer(Modifier.size(StudioMetrics.SpaceSm))
+                                StudioCard(
+                                    role = SurfaceRole.Inset,
+                                    padding = 0.dp,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text(
+                                        text = "Top 3 moves",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = c.accent,
+                                        modifier = Modifier.padding(horizontal = StudioMetrics.SpaceMd, vertical = StudioMetrics.SpaceXs),
+                                    )
+                                    StudioDivider()
+                                    item.alts.take(3).forEachIndexed { idx, alt ->
+                                        val canPreview = alt.previewFen.isNotBlank() && alt.pvUcis.isNotEmpty()
+                                        val rank = if (alt.rank > 0) alt.rank else (idx + 1)
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = StudioMetrics.MinTouchTarget)
+                                                .then(
+                                                    if (canPreview) {
+                                                        Modifier.clickable { onPreviewLine(alt.previewFen, alt.pvUcis, 1) }
+                                                    } else {
+                                                        Modifier
+                                                    }
+                                                )
+                                                .padding(horizontal = StudioMetrics.SpaceMd, vertical = StudioMetrics.SpaceXs)
+                                                .testTag("ask_alt_line_$idx"),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceXs),
+                                                ) {
+                                                    if (canPreview) {
+                                                        Icon(
+                                                            imageVector = Icons.Outlined.PlayArrow,
+                                                            contentDescription = "Preview moves",
+                                                            tint = c.accent,
+                                                            modifier = Modifier.size(16.dp),
+                                                        )
+                                                    }
+                                                    Text(
+                                                        text = "$rank. ${alt.san}",
+                                                        style = MaterialTheme.typography.titleSmall.copy(fontFamily = MonoFontFamily),
+                                                        color = if (alt.isPlayed) c.textPrimary else c.accent,
+                                                    )
+                                                    if (alt.isPlayed) {
+                                                        StudioBadge(text = "Played", highlighted = true)
+                                                    }
+                                                }
+                                                if (alt.eval.isNotBlank()) {
+                                                    StudioBadge(text = alt.eval)
+                                                }
+                                            }
+                                            if (alt.idea.isNotBlank()) {
+                                                Text(
+                                                    text = normalizeSentenceSpacing(alt.idea),
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = c.textPrimary,
+                                                )
+                                            }
+                                            if (alt.line.isNotBlank()) {
+                                                Text(
+                                                    text = alt.line,
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
+                                                    color = c.textMuted,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                        }
+                                        if (idx < item.alts.take(3).lastIndex) {
+                                            StudioDivider()
+                                        }
+                                    }
+                                }
+                            }
+
                             if (item.steps.isNotEmpty()) {
                                 Spacer(Modifier.size(StudioMetrics.SpaceSm))
                                 val canPreview = item.previewUcis.isNotEmpty()
@@ -1425,7 +1911,7 @@ fun AskPanel(
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
                                         Text(
-                                            text = "Stockfish line, step by step",
+                                            text = "The better line, step by step",
                                             style = MaterialTheme.typography.labelLarge,
                                             color = c.accent,
                                         )
@@ -1515,74 +2001,83 @@ fun AskPanel(
             }
         }
 
-        val quickPrompts = remember {
-            listOf(
-                "Explain my last move",
-                "What's the threat?",
-                "Best plan here?",
-                "Other options?",
-            )
-        }
-        Row(
+        // Categorized scrollable fixed-question bubble tray (no free-text typing)
+        StudioDivider()
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = StudioMetrics.SpaceSm, vertical = StudioMetrics.Space2xs),
-            horizontalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceXs),
+                .background(c.surface)
+                .padding(top = 4.dp, bottom = StudioMetrics.SpaceXs),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            quickPrompts.forEach { prompt ->
-                StudioButton(
-                    label = prompt,
-                    compact = true,
-                    variant = StudioButtonVariant.Subtle,
-                    enabled = !loading,
-                    onClick = { onSend(prompt) },
-                )
-            }
-        }
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = StudioMetrics.SpaceSm, vertical = StudioMetrics.SpaceXs),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceXs),
-        ) {
-            OutlinedTextField(
-                value = draft,
-                onValueChange = { draft = it },
-                placeholder = { Text("Ask about this position…", color = c.textMuted) },
-                singleLine = true,
-                shape = RoundedCornerShape(spec.shapes.md),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = c.accent,
-                    unfocusedBorderColor = c.border,
-                    focusedTextColor = c.textPrimary,
-                    unfocusedTextColor = c.textPrimary,
-                    focusedContainerColor = c.inset,
-                    unfocusedContainerColor = c.inset,
-                ),
+            Row(
                 modifier = Modifier
-                    .weight(1f)
-                    .testTag("ask_input"),
-            )
-            IconButton(
-                onClick = {
-                    val q = draft.trim()
-                    if (q.isNotEmpty()) {
-                        draft = ""
-                        onSend(q)
-                    }
-                },
-                enabled = draft.isNotBlank() && !loading,
-                modifier = Modifier.testTag("ask_send_button"),
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = StudioMetrics.SpaceSm),
+                horizontalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceXs),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.Send,
-                    contentDescription = "Send question",
-                    tint = if (draft.isNotBlank() && !loading) c.accent else c.textMuted,
-                    modifier = Modifier.size(StudioMetrics.IconMd),
-                )
+                categories.forEachIndexed { idx, (catName, _) ->
+                    val active = idx == selectedCategory
+                    val shape = RoundedCornerShape(spec.shapes.xl)
+                    Box(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(shape)
+                            .background(if (active) c.accentSoft else Color.Transparent)
+                            .border(
+                                StudioMetrics.Hairline,
+                                if (active) c.accent.copy(alpha = 0.55f) else Color.Transparent,
+                                shape,
+                            )
+                            .clickable { selectedCategory = idx }
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                            .testTag("ask_category_${catName.lowercase().replace(' ', '_')}"),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = catName,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                            ),
+                            color = if (active) c.accent else c.textMuted,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+
+            val questions = categories.getOrNull(selectedCategory)?.second.orEmpty()
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = StudioMetrics.SpaceSm),
+                horizontalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceXs),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                questions.forEachIndexed { idx, prompt ->
+                    val shape = RoundedCornerShape(spec.shapes.xl)
+                    Box(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(shape)
+                            .background(c.surfaceRaised)
+                            .border(StudioMetrics.Hairline, c.border, shape)
+                            .clickable(enabled = !loading) { onSend(prompt) }
+                            .padding(horizontal = 12.dp, vertical = 7.dp)
+                            .testTag("ask_bubble_${selectedCategory}_$idx"),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = prompt,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (loading) c.textMuted else c.textPrimary,
+                            maxLines = 1,
+                        )
+                    }
+                }
             }
         }
     }

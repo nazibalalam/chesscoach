@@ -75,13 +75,40 @@ inline std::string serializeReview(const Review &r, int ply, bool includeTerms) 
 		const auto &al = r.alts[i];
 		altsJson += J::Obj()
 		                .kv("index", (int)i)
+		                .kv("rank", al.rank > 0 ? al.rank : (int)i + 1)
+		                .kv("isPlayed", al.isPlayed)
 		                .kv("san", al.san)
 		                .kv("eval", fmtEval(whitePov(al.score, r.mover)))
 		                .kv("idea", al.idea)
 		                .kv("line", al.line)
+		                .kv("pvUcis", al.pv)
 		                .done();
 	}
 	altsJson += "]";
+
+	std::string compareJson = "[";
+	for (size_t i = 0; i < r.compare.size(); i++) {
+		if (i) compareJson += ",";
+		const auto &row = r.compare[i];
+		compareJson += J::Obj()
+		                   .kv("label", row.label)
+		                   .kv("played", row.played)
+		                   .kv("best", row.best)
+		                   .kv("verdict", row.verdict)
+		                   .done();
+	}
+	compareJson += "]";
+
+	std::string conceptJson = "null";
+	if (isBadCls(r.cls) && !r.theme.empty()) {
+		Concept c = conceptFor(r.theme);
+		conceptJson = J::Obj()
+		                  .kv("name", c.name)
+		                  .kv("idea", c.idea)
+		                  .kv("spot", c.spot)
+		                  .kv("habit", c.habit)
+		                  .done();
+	}
 
 	return J::Obj()
 	    .kv("ply", ply)
@@ -124,6 +151,11 @@ inline std::string serializeReview(const Review &r, int ply, bool includeTerms) 
 	    .kv("book", r.book)
 	    .kv("leftBook", r.leftBook)
 	    .kv("theoryMoves", r.theoryMoves)
+	    .kv("betterWalk", r.betterWalk)
+	    .kv("punishWalk", r.punishWalk)
+	    .kv("prevOppErrorKind", r.prevOppErrorKind)
+	    .kvRaw("compare", compareJson)
+	    .kvRaw("concept", conceptJson)
 	    .kvRaw("bestSteps", serializePvSteps(r.bestSteps))
 	    .kvRaw("afterSteps", serializePvSteps(r.afterSteps))
 	    .kvRaw("terms", termsJson)
@@ -175,8 +207,10 @@ inline std::string serializeSnapshot(
 		if (i) movesJson += ",";
 		bool reviewed = i < s.has.size() && s.has[i];
 		const Review *rv = reviewed ? &s.reviews[i] : nullptr;
+		int nid = (i + 1 < s.line.size()) ? s.line[i + 1] : -1;
 		movesJson += J::Obj()
 		                 .kv("ply", (int)i)
+		                 .kv("nodeId", nid)
 		                 .kv("fullmove", s.pos[i].full)
 		                 .kv("stm", s.pos[i].stm)
 		                 .kv("san", s.pos[i].san(s.moves[i]))
@@ -195,6 +229,105 @@ inline std::string serializeSnapshot(
 		                 .done();
 	}
 	movesJson += "]";
+
+	bool hasSideLines = s.hasSideLines();
+	std::string mainMovesJson = "[]";
+	std::string sideLinesJson = "[]";
+	if (hasSideLines) {
+		auto mlIds = s.tree.mainLine();
+		mainMovesJson = "[";
+		for (size_t i = 1; i < mlIds.size(); i++) {
+			if (i > 1) mainMovesJson += ",";
+			int parId = mlIds[i - 1];
+			int curId = mlIds[i];
+			const auto &parNode = s.tree.n[parId];
+			const auto &curNode = s.tree.n[curId];
+			bool reviewed = curNode.has;
+			const Review *rv = reviewed ? &curNode.review : nullptr;
+			mainMovesJson += J::Obj()
+			                     .kv("ply", (int)(i - 1))
+			                     .kv("nodeId", curId)
+			                     .kv("fullmove", parNode.pos.full)
+			                     .kv("stm", parNode.pos.stm)
+			                     .kv("san", parNode.pos.san(curNode.m))
+			                     .kv("uci", curNode.m.uci())
+			                     .kv("reviewed", reviewed)
+			                     .kv("cls", rv ? rv->cls : "")
+			                     .kv("symbol", rv ? std::string(clsSymbol(rv->cls)) : "")
+			                     .kv("color", rv ? clsHexColor(rv->cls) : "")
+			                     .kv("theme", rv ? rv->theme : "")
+			                     .kv("drop", rv ? rv->drop : 0.0)
+			                     .kv("bestSan", rv ? rv->bestSan : "")
+			                     .kv("bestUci", (rv && !rv->best.null()) ? rv->best.uci() : "")
+			                     .kv("leftBook", rv ? rv->leftBook : false)
+			                     .kv("theoryMoves", rv ? rv->theoryMoves : std::vector<std::string>{})
+			                     .kv("beforeFen", rv ? rv->before.fen() : "")
+			                     .done();
+		}
+		mainMovesJson += "]";
+
+		std::string slOut = "[";
+		bool firstRow = true;
+		auto emitSideLine = [&](auto &self, int startId, int afterPly, int depth) -> void {
+			if (!s.tree.alive(startId)) return;
+			std::vector<int> chain;
+			std::vector<std::pair<int, int>> nested; // (childNodeId, nextDepth)
+			int cur = startId;
+			while (s.tree.alive(cur)) {
+				chain.push_back(cur);
+				int next = -1;
+				for (int k : s.tree.n[cur].kids) {
+					if (!s.tree.alive(k)) continue;
+					if (next < 0) next = k;
+					else nested.push_back({k, depth + 1});
+				}
+				cur = next;
+			}
+			if (!firstRow) slOut += ",";
+			firstRow = false;
+			std::string mArr = "[";
+			for (size_t idx = 0; idx < chain.size(); idx++) {
+				if (idx) mArr += ",";
+				int cid = chain[idx];
+				int pid = s.tree.n[cid].parent;
+				const auto &pNode = s.tree.n[pid];
+				const auto &cNode = s.tree.n[cid];
+				std::string num;
+				if (pNode.pos.stm == WHITE) num = std::to_string(pNode.pos.full) + ".";
+				else if (idx == 0) num = std::to_string(pNode.pos.full) + "...";
+				std::string label = num.empty() ? pNode.pos.san(cNode.m) : (num + " " + pNode.pos.san(cNode.m));
+				const Review *rv = cNode.has ? &cNode.review : nullptr;
+				mArr += J::Obj()
+				            .kv("nodeId", cid)
+				            .kv("label", label)
+				            .kv("san", pNode.pos.san(cNode.m))
+				            .kv("reviewed", cNode.has)
+				            .kv("cls", rv ? rv->cls : "")
+				            .kv("symbol", rv ? std::string(clsSymbol(rv->cls)) : "")
+				            .kv("color", rv ? clsHexColor(rv->cls) : "")
+				            .kv("isActive", cid == s.activeNodeId)
+				            .done();
+			}
+			mArr += "]";
+			slOut += J::Obj()
+			             .kv("afterPly", afterPly)
+			             .kv("depth", depth)
+			             .kvRaw("moves", mArr)
+			             .done();
+			for (const auto &np : nested) self(self, np.first, afterPly, np.second);
+		};
+
+		for (size_t i = 0; i < mlIds.size(); i++) {
+			int mid = mlIds[i];
+			for (int k : s.tree.n[mid].kids) {
+				if (s.tree.alive(k) && !s.tree.n[k].original) {
+					emitSideLine(emitSideLine, k, (int)i, 0);
+				}
+			}
+		}
+		slOut += "]";
+		sideLinesJson = std::move(slOut);
+	}
 
 	std::string evalJson = "[";
 	for (size_t i = 0; i < s.evalW.size(); i++) {
@@ -270,6 +403,11 @@ inline std::string serializeSnapshot(
 	    .kv("tabId", meta.gameId)
 	    .kv("isVariation", meta.isVariation)
 	    .kv("branchPly", meta.branchPly)
+	    .kv("inVariation", s.inVariation())
+	    .kv("hasSideLines", hasSideLines)
+	    .kv("activeNodeId", s.activeNodeId)
+	    .kv("treeLocked", s.tree.locked)
+	    .kv("branchPointPly", s.branchPointPly())
 	    .kv("assisted", meta.assisted)
 	    .kv("excludedFromProgress", meta.excludedFromProgress)
 	    .kv("resigned", meta.resigned)
@@ -330,6 +468,8 @@ inline std::string serializeSnapshot(
 	    .kvRaw("previewMoves", previewMovesJson)
 	    .kvRaw("arrows", arrowsJson)
 	    .kvRaw("moves", movesJson)
+	    .kvRaw("mainMoves", mainMovesJson)
+	    .kvRaw("sideLines", sideLinesJson)
 	    .kvRaw("evalGraph", evalJson)
 	    .kvRaw("review", reviewJson)
 	    .kvRaw("prevUserReview", prevUserReviewJson)
@@ -407,6 +547,7 @@ class BridgeCore {
 	}
 
 	void checkTerminalStateLocked() {
+		if (session_->inVariation()) return;
 		Status st = session_->pos.back().status();
 		if (st != Status::Ongoing) {
 			session_->gameOver = true;
@@ -426,9 +567,10 @@ class BridgeCore {
 	}
 
 	std::string exportGameLocked() const {
+		auto ml = session_->mainLineMoves();
 		std::vector<std::string> ucis;
-		ucis.reserve(session_->moves.size());
-		for (const auto &m : session_->moves) ucis.push_back(m.uci());
+		ucis.reserve(ml.size());
+		for (const auto &m : ml) ucis.push_back(m.uci());
 		auto tagVal = [&](const char *k) -> std::string {
 			auto it = session_->tags.find(k);
 			return it != session_->tags.end() ? it->second : "";
@@ -749,7 +891,8 @@ class BridgeCore {
 	                                  bool assisted = false, bool excludedFromProgress = true) {
 		std::lock_guard<std::mutex> lk(stateMu_);
 		Position p;
-		if (!p.setFen(fen)) return J::errorJson("Invalid FEN.");
+		std::string fenErr;
+		if (!readFen(fen, p, fenErr)) return J::errorJson("Invalid FEN: " + fenErr + ".");
 		int clampedElo = std::max(800, std::min(3190, elo));
 		defaultOppElo_ = clampedElo;
 		applyDefaultsToLocked(*session_);
@@ -946,26 +1089,6 @@ class BridgeCore {
 		Move m;
 		if (!findLegal(basePos, uci, m)) return J::errorJson("Illegal move");
 
-		// Task 4: Protect original analysis game when exploring from an earlier ply
-		if (user && s.mode == Session::Mode::Free && !atEnd) {
-			if (!meta_.isVariation || s.cursor < meta_.branchPly) {
-				std::vector<std::string> newMoves;
-				newMoves.reserve(s.cursor + 1);
-				for (int i = 0; i < s.cursor; i++) newMoves.push_back(s.moves[i].uci());
-				newMoves.push_back(m.uci());
-				return J::Obj()
-				    .kv("ok", true)
-				    .kv("needsVariation", true)
-				    .kv("branchPly", s.cursor)
-				    .kv("parentTitle", meta_.gameTitle)
-				    .kv("startFen", s.start.fen())
-				    .kv("newMoves", newMoves)
-				    .kv("analyseAs", s.analyseAs)
-				    .kvRaw("snapshot", snapshotLocked())
-				    .done();
-			}
-		}
-
 		if (!s.applyMove(m, user)) return J::errorJson("Illegal move");
 		checkTerminalStateLocked();
 		return snapshotLocked();
@@ -988,9 +1111,12 @@ class BridgeCore {
 	std::string undoJson() {
 		std::lock_guard<std::mutex> lk(stateMu_);
 		meta_.resigned = false;
-		session_->undo();
+		bool changed = session_->undo();
 		checkTerminalStateLocked();
 		cancelGen_.fetch_add(1);
+		if (!changed && session_->tree.locked && !session_->inVariation()) {
+			return snapshotLocked("Original game moves are protected.");
+		}
 		return snapshotLocked();
 	}
 
@@ -998,6 +1124,25 @@ class BridgeCore {
 		std::lock_guard<std::mutex> lk(stateMu_);
 		session_->goTo(ply);
 		return snapshotLocked();
+	}
+
+	std::string goToNodeJson(int nodeId) {
+		std::lock_guard<std::mutex> lk(stateMu_);
+		session_->goToNode(nodeId);
+		return snapshotLocked();
+	}
+
+	std::string returnToGameJson() {
+		std::lock_guard<std::mutex> lk(stateMu_);
+		session_->returnToGame();
+		return snapshotLocked();
+	}
+
+	std::string deleteVariationJson() {
+		std::lock_guard<std::mutex> lk(stateMu_);
+		bool ok = session_->deleteVariation();
+		cancelGen_.fetch_add(1);
+		return snapshotLocked(ok ? "Variation deleted." : "");
 	}
 
 	std::string stepBackJson() {
@@ -1404,11 +1549,19 @@ class BridgeCore {
 			for (size_t i = 0; i < pr.lines.size(); i++) {
 				if (i) linesJson += ",";
 				const auto &ln = pr.lines[i];
-				linesJson += J::Obj().kv("san", ln.san).kv("uci", ln.uci).kv("evalText", ln.evalText).kv("pvText", ln.pvText).kv("idea", ln.idea).done();
+				linesJson += J::Obj()
+				                 .kv("san", ln.san)
+				                 .kv("uci", ln.uci)
+				                 .kv("evalText", ln.evalText)
+				                 .kv("pvText", ln.pvText)
+				                 .kv("idea", ln.idea)
+				                 .kv("pvUcis", ln.pv)
+				                 .done();
 			}
 			linesJson += "]";
 			return J::Obj()
 			    .kv("ok", true)
+			    .kv("fen", P.fen())
 			    .kv("evalText", pr.evalText)
 			    .kv("words", pr.words)
 			    .kv("sideToMove", pr.sideToMove)
@@ -1559,6 +1712,20 @@ class BridgeCore {
 	}
 
 	// ---- PGN / FEN
+	std::string validateImportJson(const std::string &text) {
+		Import imp = parseImport(text);
+		std::string kind = "none";
+		if (imp.kind == Import::Fen) kind = "fen";
+		else if (imp.kind == Import::Pgn) kind = "pgn";
+		return J::Obj()
+		    .kv("ok", true)
+		    .kv("valid", imp.kind != Import::None)
+		    .kv("kind", kind)
+		    .kv("summary", imp.summary)
+		    .kv("error", imp.error)
+		    .done();
+	}
+
 	std::string loadPgnJson(const std::string &gameId, const std::string &title, const std::string &text, int asSide) {
 		std::string err;
 		std::lock_guard<std::mutex> lk(stateMu_);
@@ -1829,6 +1996,18 @@ class BridgeCore {
 			}
 		}
 		AskParse q = parseQuestion(question, P);
+		// Prevent symmetric played moves (e.g. "Explain move 10. O-O") from being parsed as the opponent's move in P.
+		{
+			std::string ql = lower(question);
+			bool explicitPlayed = ql.rfind("explain move ", 0) == 0 ||
+			                      ql.find("my last move") != std::string::npos ||
+			                      ql.find("last move") != std::string::npos ||
+			                      ql.find("why wasn't it best") != std::string::npos;
+			if (hasPlayed && explicitPlayed) {
+				q.intent = Intent::WhyMove;
+				q.hasMove = false;
+			}
+		}
 		AskCtx ctx{P, lv, &progCopy, lastOp};
 		AskAnswer ans;
 		bool updatedSnap = false;
@@ -1964,6 +2143,23 @@ class BridgeCore {
 		}
 		sectionsJson += "]";
 
+		std::string altsJson = "[";
+		for (size_t i = 0; i < ans.alts.size(); i++) {
+			if (i) altsJson += ",";
+			const auto &al = ans.alts[i];
+			altsJson += J::Obj()
+			                .kv("rank", al.rank)
+			                .kv("isPlayed", al.isPlayed)
+			                .kv("san", al.san)
+			                .kv("eval", al.eval)
+			                .kv("idea", al.idea)
+			                .kv("line", al.line)
+			                .kv("previewFen", al.previewFen)
+			                .kv("pvUcis", al.pvUcis)
+			                .done();
+		}
+		altsJson += "]";
+
 		auto obj = J::Obj()
 		               .kv("ok", true)
 		               .kv("html", ans.html)
@@ -1981,6 +2177,7 @@ class BridgeCore {
 		               .kv("wpAfter", ans.wpAfter)
 		               .kv("summary", ans.summary)
 		               .kvRaw("sections", sectionsJson)
+		               .kvRaw("alts", altsJson)
 		               .kvRaw("steps", serializePvSteps(ans.steps))
 		               .kv("previewFen", ans.previewFen)
 		               .kv("previewUcis", ans.previewUcis)
@@ -2001,6 +2198,15 @@ class BridgeCore {
 			hasSel = (rp >= 0 && rp < (int)session_->has.size() && session_->has[rp]);
 		}
 		AskParse q = parseQuestion(question, P);
+		std::string ql = lower(question);
+		bool explicitPlayed = ql.rfind("explain move ", 0) == 0 ||
+		                      ql.find("my last move") != std::string::npos ||
+		                      ql.find("last move") != std::string::npos ||
+		                      ql.find("why wasn't it best") != std::string::npos;
+		if (hasPlayed && explicitPlayed) {
+			q.intent = Intent::WhyMove;
+			q.hasMove = false;
+		}
 		if (q.intent == Intent::WhyMove && hasSel && !q.hasMove) return false;
 		if (q.intent == Intent::WhyMove && !hasPlayed && !q.hasMove) return true;
 		return q.needsEngine();

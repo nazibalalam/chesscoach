@@ -31,6 +31,18 @@ inline void printReview(const Review &r, bool verbose) {
 	if (!r.alts.empty() && isBadCls(r.cls))
 		for (size_t i = 0; i < r.alts.size() && i < 2; i++) std::cout << "   " << ui::dim("alternative: " + r.alts[i].san + (r.alts[i].idea.empty() ? "" : " (" + r.alts[i].idea + ")") + "  " + r.alts[i].line) << "\n";
 	if (!r.lesson.empty()) std::cout << "   " << ui::blue("Lesson: ") << r.lesson << "\n";
+	if (verbose && !r.betterWalk.empty()) {
+		std::cout << "   " << ui::green("Better line, move by move:") << "\n";
+		for (auto &s : r.betterWalk) std::cout << "     " << s << "\n";
+	}
+	if (verbose && !r.punishWalk.empty()) {
+		std::cout << "   " << ui::red("How your move gets punished:") << "\n";
+		for (auto &s : r.punishWalk) std::cout << "     " << s << "\n";
+	}
+	if (isBadCls(r.cls) && !r.theme.empty()) {
+		Concept k = conceptFor(r.theme);
+		std::cout << "   " << ui::blue(k.name + ": ") << k.idea << "\n   How to spot it: " << k.spot << "\n";
+	}
 	if (!r.think.empty() && isBadCls(r.cls)) std::cout << "   " << ui::magenta("Ask yourself: ") << r.think << "\n";
 }
 
@@ -45,14 +57,13 @@ inline void printSummary(const Game &g, const std::vector<Review> &rv, const std
 	for (int c = 0; c < 2; c++) {
 		if (sideFilter >= 0 && sideFilter != c) continue;
 		std::map<std::string, int> cnt;
-		double acc = 0, cpl = 0;
+		double cpl = 0;
 		int n = 0;
 		double phAcc[3] = {0, 0, 0};
 		int phN[3] = {0, 0, 0};
 		for (auto &r : rv) {
 			if (r.mover != c) continue;
 			cnt[r.cls]++;
-			acc += r.accuracy();
 			cpl += r.cpLoss;
 			n++;
 			int ph = phaseOf(r.before);
@@ -61,7 +72,10 @@ inline void printSummary(const Game &g, const std::vector<Review> &rv, const std
 		}
 		if (!n) continue;
 		char b[32];
-		snprintf(b, sizeof b, "%.1f%%", acc / n);
+		std::vector<const Review *> all;
+		all.reserve(rv.size());
+		for (auto &r : rv) all.push_back(&r);
+		snprintf(b, sizeof b, "%.1f%%", gameAccuracy(all, c));
 		std::cout << " " << ui::bold(colorName(c)) << "   accuracy " << ui::bold(b) << "   avg. centipawn loss " << (int)(cpl / n) << "\n";
 		std::cout << "   " << ui::paint("1;38;5;45", "Brilliant ") << cnt["Brilliant"] << "   " << ui::paint("1;38;5;75", "Great ") << cnt["Great"] << "   " << ui::green("Best ") << cnt["Best"] << "   Excellent " << cnt["Excellent"] << "   Good " << cnt["Good"] << "   Book " << cnt["Book"] << "   Forced " << cnt["Forced"] << "\n";
 		std::cout << "   " << ui::magenta("Tricky ") << cnt["Tricky"] << "   " << ui::yellow("Inaccuracies ") << cnt["Inaccuracy"] << "   " << ui::paint("1;38;5;208", "Mistakes ") << cnt["Mistake"] << "   " << ui::paint("1;38;5;209", "Misses ") << cnt["Miss"] << "   " << ui::red("Blunders ") << cnt["Blunder"] << "\n";

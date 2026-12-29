@@ -250,13 +250,13 @@ inline GameRecord makeGameRecord(const std::vector<Review> &reviews, const std::
 	GameRecord g;
 	g.ts = (long)std::time(nullptr);
 	g.white = white; g.black = black; g.result = result; g.userColor = userColor;
-	double sum = 0, ps[3] = {0, 0, 0};
+	double ps[3] = {0, 0, 0};
 	int n = 0, pn[3] = {0, 0, 0};
 	for (auto &r : reviews) {
 		if (userColor >= 0 && r.mover != userColor) continue;
 		g.counts[clsIndex(r.cls)]++;
 		double a = r.accuracy();
-		sum += a; n++;
+		n++;
 		int ph = phaseOf(r.before);
 		ps[ph] += a; pn[ph]++;
 		if (isBadCls(r.cls) && !r.theme.empty()) g.themes[r.theme]++;
@@ -264,7 +264,22 @@ inline GameRecord makeGameRecord(const std::vector<Review> &reviews, const std::
 		else if (r.book) g.opening = r.openingName;
 	}
 	g.moves = n;
-	g.accuracy = n ? sum / n : 0;
+	std::vector<const Review *> all;
+	all.reserve(reviews.size());
+	for (auto &r : reviews) all.push_back(&r);
+	if (userColor >= 0) {
+		g.accuracy = gameAccuracy(all, userColor);
+	} else {
+		bool hasW = false, hasB = false;
+		for (auto *r : all) {
+			if (r->mover == WHITE) hasW = true;
+			else hasB = true;
+		}
+		if (hasW && hasB) g.accuracy = (gameAccuracy(all, WHITE) + gameAccuracy(all, BLACK)) / 2.0;
+		else if (hasW) g.accuracy = gameAccuracy(all, WHITE);
+		else if (hasB) g.accuracy = gameAccuracy(all, BLACK);
+		else g.accuracy = 0.0;
+	}
 	for (int p = 0; p < 3; p++) g.accPhase[p] = pn[p] >= 2 ? ps[p] / pn[p] : -1;
 	return g;
 }

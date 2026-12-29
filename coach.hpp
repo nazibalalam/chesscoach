@@ -9,7 +9,6 @@
 //   Inaccuracy 5-10%   Mistake 10-15%   Blunder > 15%   (capped one step when the position stays clearly won)
 #pragma once
 #include <array>
-#include <array>
 #include <cmath>
 #include <cstdio>
 #include <fstream>
@@ -19,6 +18,7 @@
 #include "book.hpp"
 #include "knowledge.hpp"
 #include "tactics.hpp"
+#include "teach.hpp"
 
 namespace ch {
 
@@ -177,6 +177,8 @@ inline double moveAccuracy(double drop) {
 // ------------------------------------------------------------------ Review
 struct AltLine {
 	Move move;
+	int rank = 0;
+	bool isPlayed = false;
 	std::string san, idea, line;
 	Score score; // mover's point of view
 	double wp = 50;
@@ -206,6 +208,10 @@ struct Review {
 	std::vector<std::string> bestPv, afterPv;
 	std::vector<PvStep> bestSteps, afterSteps;
 	std::vector<AltLine> alts;
+	// teaching helpers (teach.hpp) & opponent-error context
+	std::vector<std::string> betterWalk, punishWalk;
+	std::vector<CompareRow> compare;
+	std::string prevOppErrorKind; // "", "missed_punishment", or "punished_blunder"
 	// opening book
 	bool book = false, leftBook = false;
 	std::string openingName, eco, openingIdea;
@@ -215,6 +221,35 @@ struct Review {
 		return (book || cls == CLS_FORCED || cls == CLS_BRILLIANT || cls == CLS_GREAT) ? 100.0 : moveAccuracy(drop);
 	}
 };
+
+// Game accuracy as published by Lichess: the average of a volatility-weighted mean and a
+// harmonic mean, so one blunder is not hidden by many easy moves.
+inline double gameAccuracy(const std::vector<const Review *> &rv, int color) {
+	if (rv.empty()) return 0.0;
+	std::vector<double> w;
+	w.reserve(rv.size() + 1);
+	for (const auto *r : rv) w.push_back(r->mover == WHITE ? r->wpBest : 100.0 - r->wpBest);
+	w.push_back(rv.back()->mover == WHITE ? rv.back()->wpPlayed : 100.0 - rv.back()->wpPlayed);
+	int n = (int)rv.size(), win = std::max(2, std::min(8, n / 10));
+	double sum = 0.0, weights = 0.0, inv = 0.0;
+	int cnt = 0;
+	for (int i = 0; i < n; i++) {
+		if (rv[i]->mover != color) continue;
+		int a = std::max(0, std::min(i - win / 2, (int)w.size() - win));
+		int wEnd = std::min((int)w.size(), a + win);
+		int wLen = std::max(1, wEnd - a);
+		double mean = 0.0, var = 0.0;
+		for (int j = a; j < wEnd; j++) mean += w[j] / wLen;
+		for (int j = a; j < wEnd; j++) var += (w[j] - mean) * (w[j] - mean) / wLen;
+		double k = std::max(0.5, std::min(12.0, std::sqrt(var)));
+		double acc = rv[i]->accuracy();
+		sum += acc * k;
+		weights += k;
+		inv += 1.0 / std::max(1.0, acc);
+		cnt++;
+	}
+	return cnt && weights > 0.0 && inv > 0.0 ? (sum / weights + cnt / inv) / 2.0 : 0.0;
+}
 
 struct ReviewCtx {
 	bool hasPrev = false, prevWasCapture = false;
@@ -646,14 +681,16 @@ inline Review reviewMove(const Position &P, const Move &m, const Analysis &befor
 	for (auto &t : threatsAgainst(P, P.stm)) r.threatsBefore.push_back(t.text);
 	for (auto &t : threatsAgainst(A, P.stm)) r.threatsAfter.push_back(t.text);
 
-	// ---- alternatives (all candidate lines returned by Stockfish MultiPV)
+	// ---- alternatives (all candidate lines returned by Stockfish MultiPV, including played move at its real rank)
 	for (size_t i = 0; i < before.lines.size(); i++) {
 		auto &l = before.lines[i];
 		Move am;
-		if (l.pv.empty() || !findLegal(P, l.pv[0], am) || am == m) continue;
+		if (l.pv.empty() || !findLegal(P, l.pv[0], am)) continue;
 		double w = winPct(l.score);
 		AltLine a;
 		a.move = am;
+		a.rank = (int)i + 1;
+		a.isPlayed = (am == m);
 		a.san = P.san(am);
 		a.score = l.score;
 		a.wp = w;
@@ -893,6 +930,21 @@ inline Review reviewMove(const Position &P, const Move &m, const Analysis &befor
 	for (auto &s : r.why) r.lines.push_back(s);
 	for (auto &s : r.fix) r.lines.push_back(s);
 	if (!r.lesson.empty()) r.lines.push_back(r.lesson);
+	// Move-by-move walkthroughs and comparison table (teach.hpp)
+	size_t walk = v.lvl == Level::Beginner ? 4 : (v.lvl == Level::Intermediate ? 6 : 8);
+	if (!r.best.null() && !r.isBest && r.drop >= 2.0) {
+		r.betterWalk = walkLine(P, pvMovesOf(P, r.bestPv), walk);
+		r.compare = compareMoves(P, m, r.best);
+	}
+	if (bad) {
+		std::vector<Move> seq{m};
+		for (auto &mv : pvMovesOf(A, r.afterPv)) seq.push_back(mv);
+		r.punishWalk = walkLine(P, seq, walk + 1);
+	}
+	if (ctx.hasPrev && ctx.prevDropKnown) {
+		if (ctx.prevDrop >= 10.0 && !r.isBest && r.drop >= 5.0) r.prevOppErrorKind = "missed_punishment";
+		else if (ctx.prevDrop > 20.0 && r.isBest && r.drop < 1.0) r.prevOppErrorKind = "punished_blunder";
+	}
 	r.terms = termsIn(r.lines);
 	return r;
 }

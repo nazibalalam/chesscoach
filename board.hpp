@@ -452,9 +452,14 @@ inline int see(const Position &P, const Move &m) {
 		if (atk.empty()) break;
 		int best = -1, bv = 1000;
 		for (int a : atk) {
+			Position t = b;
+			t.b[to] = t.b[a];
+			t.b[a] = 0;
+			if (t.attacked(t.kingSq(side), 1 - side)) continue; // pinned or illegal king move
 			int v = seeVal(typeOf(b.b[a]));
 			if (v < bv) { bv = v; best = a; }
 		}
+		if (best < 0) break;
 		if (bv == 100 && !b.attackersOf(to, 1 - side).empty()) break; // king may not capture into a defended square
 		d++;
 		gain[d] = occupant - gain[d - 1];
@@ -524,7 +529,8 @@ inline bool parsePgn(const std::string &text, Game &g, std::string &err) {
 			if (d == std::string::npos) continue;
 			tok = tok.substr(d + 1);
 		}
-		if (tok.empty()) continue;
+		while (!tok.empty() && tok[0] == '.') tok.erase(0, 1); // "1 ... e5"
+		if (tok.empty() || tok == "!" || tok == "?" || tok == "!!" || tok == "??" || tok == "!?" || tok == "?!") continue;
 		Move m;
 		if (!p.parseSan(tok, m)) { err = "cannot parse move '" + tok + "' at move " + std::to_string(p.full); return false; }
 		g.moves.push_back(m);

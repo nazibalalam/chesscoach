@@ -120,7 +120,7 @@ inline AskParse parseQuestion(const std::string &raw, const Position &pos) {
 	}
 	if (hasAny(q, {"weakness", "my mistakes", "recurring", "what should i work on", "what should i study", "how do i improve", "how can i improve", "how to improve", "get better", "my level", "what am i doing wrong", "what do i need to improve"})) { r.intent = Intent::Weaknesses; return r; }
 	if (hasAny(q, {"alternative", "instead", "what else", "other move", "other options", "variation", "better move"}) && !hasAny(q, {"why"})) { r.intent = Intent::Alternatives; return r; }
-	if (hasAny(q, {"what opening", "which opening", "opening is this", "name of this opening", "opening name", "what's this opening", "theory", "book move", "opening idea"})) { r.intent = Intent::Opening; return r; }
+	if (hasAny(q, {"what opening", "which opening", "opening is this", "name of this opening", "opening name", "what's this opening", "opening check", "theory", "book move", "opening idea"})) { r.intent = Intent::Opening; return r; }
 	if (hasAny(q, {"threat", "threaten", "what does he want", "what does she want", "what is he doing", "what is she doing", "is my opponent attacking", "danger", "what is attacked", "what's attacked"})) { r.intent = Intent::Threats; return r; }
 	if (hasAny(q, {"who is better", "who's better", "who is winning", "who's winning", "evaluat", "am i winning", "am i better", "am i losing", "assess", "how is the position", "what's the score", "explain the position", "explain this position", "position mean", "what does the eval", "what does + mean"})) { r.intent = Intent::Evaluate; return r; }
 	if (hasAny(q, {"hanging", "loose", "free piece", "any tactic", "is there a tactic", "tactics here", "tactical", "any fork", "any pin", "can i win material", "win material", "anything undefended", "undefended"})) { r.intent = Intent::Tactics; return r; }
@@ -131,7 +131,7 @@ inline AskParse parseQuestion(const std::string &raw, const Position &pos) {
 		for (auto &t : glossary()) for (auto *tr : t.triggers) { std::string trs = lower(tr); while (!trs.empty() && trs.front() == ' ') trs.erase(trs.begin()); if (trs.size() > 3 && q.find(trs) != std::string::npos) defLike = true; }
 		if (!defLike || hasMv || hasAny(q, {"my move", "last move", "that move", "this move", "was it", "was that", "is it bad", "is this"})) { r.intent = Intent::WhyMove; return r; }
 	}
-	if (hasAny(q, {"best move", "what should i play", "what do i play", "what should i do", "what move", "suggest", "hint", "help me find", "what would you play", "what's the move", "your move", "recommend"})) { r.intent = Intent::BestMove; return r; }
+	if (hasAny(q, {"best move", "top 3", "top moves", "what should i play", "what do i play", "what should i do", "what move", "suggest", "hint", "help me find", "what would you play", "what's the move", "your move", "recommend"})) { r.intent = Intent::BestMove; return r; }
 	if (hasAny(q, {"plan", "strategy", "how should i proceed", "how do i proceed", "what to aim", "ideas in", "what are the ideas", "what is my goal", "what should i aim"})) { r.intent = Intent::Plan; return r; }
 	if (hasMv && hasAny(q, {"good", "bad", "ok", "okay", "should i", "what about", "how about", "can i", "does", "work", "safe", "play", "?", "is "})) { r.intent = Intent::Candidate; return r; }
 	// concepts with a canned answer
@@ -275,6 +275,12 @@ struct AskSection {
 	std::string heading;
 	std::vector<std::string> items;
 };
+struct AskAltLine {
+	int rank = 0;
+	bool isPlayed = false;
+	std::string san, eval, idea, line, previewFen;
+	std::vector<std::string> pvUcis;
+};
 struct AskAnswer {
 	std::string html;
 	std::string action, arg; // "lesson", "puzzles", "quiz", "review": the UI may offer a button
@@ -289,6 +295,7 @@ struct AskAnswer {
 	int wpBefore = -1, wpAfter = -1;
 	std::string summary;
 	std::vector<AskSection> sections;
+	std::vector<AskAltLine> alts;
 	std::vector<PvStep> steps;
 	std::string previewFen;
 	std::vector<std::string> previewUcis;
@@ -539,11 +546,28 @@ inline AskAnswer answerBest(const Position &p, const Analysis &a, Level lvl) {
 		if (!alts.empty()) r.sections.push_back({"Other Stockfish options", {joinAnd(alts) + "."}});
 	}
 
+	std::string fen = p.fen();
+	for (size_t i = 0; i < a.lines.size() && i < 3; i++) {
+		Move am;
+		if (a.lines[i].pv.empty() || !findLegal(p, a.lines[i].pv[0], am)) continue;
+		Score aw = whitePov(a.lines[i].score, p.stm);
+		auto ad = firstN(describeMove(p, am), 2);
+		AskAltLine al;
+		al.rank = (int)i + 1;
+		al.san = p.san(am);
+		al.eval = fmtEval(aw);
+		al.idea = ad.empty() ? "" : "it " + joinAnd(ad);
+		al.line = pvLine(p, a.lines[i].pv, lvl == Level::Beginner ? 4 : 6);
+		al.previewFen = fen;
+		al.pvUcis = a.lines[i].pv;
+		r.alts.push_back(al);
+	}
+
 	r.steps = narratePv(p, a.lines[0].pv, lvl == Level::Beginner ? 4 : 6);
-	r.previewFen = p.fen();
+	r.previewFen = fen;
 	r.previewUcis = a.lines[0].pv;
 	r.arrows.push_back(m.uci());
-	r.followUps = {"Is " + san + " safe?", "What's the threat?", "Other options?", "Best plan here?"};
+	r.followUps = {"What's the threat?", "Top 3 moves", "Best plan"};
 
 	r.html = "<b>" + sfTag(a, p) + " · Best move: " + san + "</b>"
 	         "<p>" + r.summary + "</p>"
@@ -557,15 +581,17 @@ inline AskAnswer answerAlternatives(const Position &p, const Analysis &a, Level 
 	if (a.lines.empty() || a.lines[0].pv.empty()) { r.html = "No legal moves available for Stockfish to compare."; return r; }
 	double bestWp = winPct(a.lines[0].score);
 	Score topW = whitePov(a.lines[0].score, p.stm);
-	r.title = "Top " + std::to_string(a.lines.size()) + " Stockfish candidate" + (a.lines.size() == 1 ? "" : "s");
+	int count = (int)std::min<size_t>(a.lines.size(), 3);
+	r.title = count == 3 ? "Top 3 moves" : "Top " + std::to_string(count) + " move" + (count == 1 ? "" : "s");
 	r.evalTag = sfTag(a, p);
 	r.evalAfter = fmtEval(topW);
 	r.wpAfter = (int)std::lround(bestWp);
-	r.summary = "Stockfish ranks the strongest candidate moves and their main continuations below.";
+	r.summary = "Tap any move line below to preview it on the board.";
 
 	r.html = "<b>" + sfTag(a, p) + " · " + r.title + "</b>";
-	std::vector<std::string> htmlItems, plainItems;
-	for (size_t i = 0; i < a.lines.size(); i++) {
+	std::string fen = p.fen();
+	std::vector<std::string> htmlItems;
+	for (size_t i = 0; i < a.lines.size() && i < 3; i++) {
 		const auto &ln = a.lines[i];
 		Move m;
 		if (ln.pv.empty() || !findLegal(p, ln.pv[0], m)) continue;
@@ -573,24 +599,27 @@ inline AskAnswer answerAlternatives(const Position &p, const Analysis &a, Level 
 		double drop = bestWp - winPct(ln.score);
 		auto d = firstN(describeMove(p, m), 2);
 		std::string lineStr = pvLine(p, ln.pv, lvl == Level::Beginner ? 4 : 6);
-		std::string tag = std::to_string(i + 1) + ". " + p.san(m) + " (" + fmtEval(w);
-		if (i > 0 && drop >= 0.5) tag += ", -" + std::to_string((int)std::lround(drop)) + "%";
-		tag += ")";
-		std::string plain = tag + (d.empty() ? "" : " — " + joinAnd(d) + ".") + " Line: " + lineStr;
-		plainItems.push_back(plain);
-		std::string row = "<b>" + std::to_string(i + 1) + ". " + p.san(m) + "</b> (" + fmtEval(w);
-		if (i > 0 && drop >= 0.5) row += ", -" + std::to_string((int)std::lround(drop)) + "%";
-		row += ")";
+		AskAltLine al;
+		al.rank = (int)i + 1;
+		al.san = p.san(m);
+		al.eval = fmtEval(w);
+		if (i > 0 && drop >= 0.5) al.eval += " (-" + std::to_string((int)std::lround(drop)) + "%)";
+		al.idea = d.empty() ? "" : "it " + joinAnd(d);
+		al.line = lineStr;
+		al.previewFen = fen;
+		al.pvUcis = ln.pv;
+		r.alts.push_back(al);
+
+		std::string row = "<b>" + std::to_string(i + 1) + ". " + p.san(m) + "</b> (" + al.eval + ")";
 		if (!d.empty()) row += " — " + joinAnd(d) + ".";
 		row += "<br><i>" + lineStr + "</i>";
 		htmlItems.push_back(row);
 		if (i < 3) r.arrows.push_back(m.uci());
 	}
-	r.sections.push_back({"Candidate comparison", plainItems});
 	r.steps = narratePv(p, a.lines[0].pv, lvl == Level::Beginner ? 4 : 6);
-	r.previewFen = p.fen();
+	r.previewFen = fen;
 	r.previewUcis = a.lines[0].pv;
-	r.followUps = {"What should I play here?", "What's the threat?", "Who is better?"};
+	r.followUps = {"Better move here?", "What's the threat?", "Position evaluation"};
 	r.html += bullets(htmlItems);
 	return r;
 }
@@ -994,6 +1023,20 @@ inline AskAnswer answerWhyReview(const Review &r, Level lvl, bool withLine = tru
 		a.previewFen = r.before.after(r.m).fen();
 		a.previewUcis = r.afterPv;
 	}
+	std::string beforeFen = r.before.fen();
+	for (size_t i = 0; i < r.alts.size() && i < 3; i++) {
+		const auto &src = r.alts[i];
+		AskAltLine al;
+		al.rank = src.rank > 0 ? src.rank : (int)i + 1;
+		al.isPlayed = src.isPlayed;
+		al.san = src.san;
+		al.eval = fmtEval(whitePov(src.score, r.mover));
+		al.idea = src.idea;
+		al.line = src.line;
+		al.previewFen = beforeFen;
+		al.pvUcis = src.pv;
+		a.alts.push_back(al);
+	}
 	if (!r.theme.empty()) {
 		if (auto *ti = themeInfo(r.theme)) {
 			if (ti->lesson && *ti->lesson) {
@@ -1003,9 +1046,9 @@ inline AskAnswer answerWhyReview(const Review &r, Level lvl, bool withLine = tru
 		}
 	}
 	if (isBadCls(r.cls)) {
-		a.followUps = {"What's the threat?", "Best plan here?", "Other options?", "Give me a puzzle"};
+		a.followUps = {"What's the threat?", "Best plan", "Top 3 moves", "Give me a puzzle"};
 	} else {
-		a.followUps = {"What's the threat?", "Best plan here?", "Any tactics here?"};
+		a.followUps = {"What's the threat?", "Best plan", "Tactical scan"};
 	}
 
 	std::string h = "<b>" + moveLabel(r) + sym + " - " + r.cls + "</b>";

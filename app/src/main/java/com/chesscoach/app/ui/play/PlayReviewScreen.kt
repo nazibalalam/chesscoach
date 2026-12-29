@@ -1,5 +1,7 @@
 package com.chesscoach.app.ui.play
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -47,6 +49,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -92,12 +95,43 @@ fun PlayReviewScreen(
     var showResignConfirm by remember { mutableStateOf(false) }
     var deleteTarget by remember { mutableStateOf<SavedGameRecord?>(null) }
 
-    val subtitle = remember(snap, state.savedGames.size) {
+    val statusText = remember(
+        snap,
+        state.engineThinking,
+        state.opponentError,
+        state.autoPlayEngines,
+        state.customMoveForEngine,
+    ) {
+        playStatusLabel(
+            snap = snap,
+            engineThinking = state.engineThinking,
+            opponentError = state.opponentError,
+            autoPlayEngines = state.autoPlayEngines,
+            customMoveForEngine = state.customMoveForEngine,
+        )
+    }
+    val subtitle = remember(snap, statusText) {
         buildList {
             if (snap.isVariation) add("Variation")
-            if (snap.openingName.isNotBlank()) add(snap.openingName)
-            if (isEmpty()) add("${state.savedGames.size} saved")
+            add(statusText)
+            when {
+                state.customMoveForEngine && snap.isEngineTurn -> add("Custom")
+                snap.assisted -> add("Assisted")
+                snap.whiteIsEngine != snap.blackIsEngine && !snap.gameOver && state.activeFocus != null ->
+                    add(state.activeFocus.shortPrompt)
+            }
         }.joinToString(" · ")
+    }
+
+    val hasSummaryActions = (state.summary?.hasAnyReview == true) ||
+        (!snap.allReviewed && snap.totalPlies > 0) ||
+        state.gameMistakeCount > 0
+    val hasMovesActions = snap.inVariation || (!snap.allReviewed && snap.totalPlies > 0)
+    val showBottomBubbles = when (state.panelTab) {
+        PlayPanelTab.SUMMARY -> hasSummaryActions
+        PlayPanelTab.COACH -> true
+        PlayPanelTab.MOVES -> hasMovesActions
+        PlayPanelTab.ASK -> false
     }
 
     StudioScaffold(
@@ -131,20 +165,43 @@ fun PlayReviewScreen(
                             .weight(1f)
                             .clip(RoundedCornerShape(spec.shapes.sm))
                             .clickable { actions.onOpenGamesSheet(true) }
-                            .padding(horizontal = StudioMetrics.SpaceXs, vertical = StudioMetrics.SpaceXs)
+                            .padding(horizontal = StudioMetrics.SpaceXs, vertical = 2.dp)
                             .testTag("play_games_title_button"),
+                        verticalArrangement = Arrangement.Center,
                     ) {
-                        Text(
-                            text = snap.gameTitle.ifBlank { "Analysis" },
-                            style = MaterialTheme.typography.titleMedium,
-                            color = c.textPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceXs),
+                        ) {
+                            Text(
+                                text = snap.gameTitle.ifBlank { "Analysis" },
+                                style = MaterialTheme.typography.titleMedium,
+                                color = c.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            Surface(
+                                onClick = { showModeSheet = true },
+                                shape = RoundedCornerShape(spec.shapes.xl),
+                                color = if (snap.hasEngineSide) c.accentSoft else c.inset,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("mode_switch_chip"),
+                            ) {
+                                Text(
+                                    text = modeBadgeLabel(snap),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = if (snap.hasEngineSide) c.accent else c.textSecondary,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                )
+                            }
+                        }
                         Text(
                             text = subtitle,
                             style = MaterialTheme.typography.labelSmall,
-                            color = c.textMuted,
+                            color = if (state.opponentError != null) c.danger else if (state.customMoveForEngine) c.accent else c.textMuted,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -191,6 +248,16 @@ fun PlayReviewScreen(
                                 text = { Text("Share PGN", color = c.textPrimary) },
                                 onClick = { showMenu = false; actions.onSharePgn() },
                             )
+                            DropdownMenuItem(
+                                text = { Text("Copy FEN", color = c.textPrimary) },
+                                onClick = { showMenu = false; actions.onCopyFen() },
+                                modifier = Modifier.testTag("menu_copy_fen"),
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Copy PGN", color = c.textPrimary) },
+                                onClick = { showMenu = false; actions.onCopyPgn() },
+                                modifier = Modifier.testTag("menu_copy_pgn"),
+                            )
                             if (state.unfinishedPlay) {
                                 StudioDivider()
                                 DropdownMenuItem(
@@ -218,58 +285,147 @@ fun PlayReviewScreen(
                 StudioDivider()
             }
         },
-        bottomBar = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .studioSurface(role = SurfaceRole.Surface, shape = RectangleShape, borderWidth = 0.dp),
-            ) {
-                StudioDivider()
-                Row(
+        bottomBar = if (showBottomBubbles) {
+            {
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = StudioMetrics.SpaceMd, vertical = StudioMetrics.SpaceXs),
-                    horizontalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceSm),
-                    verticalAlignment = Alignment.CenterVertically,
+                        .studioSurface(role = SurfaceRole.Surface, shape = RectangleShape, borderWidth = 0.dp),
                 ) {
-                    if (state.unfinishedPlay) {
-                        StudioButton(label = "Hint", variant = StudioButtonVariant.Primary, compact = true, onClick = actions::onRequestHint)
-                        StudioButton(label = "Threats", compact = true, onClick = actions::onShowThreats)
-                    } else if (snap.mode == "free") {
-                        if (!snap.allReviewed && snap.totalPlies > 0) {
-                            StudioButton(label = "Review game", variant = StudioButtonVariant.Primary, compact = true, onClick = actions::onRunFullReview)
+                    StudioDivider()
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = StudioMetrics.SpaceMd, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceXs),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        when (state.panelTab) {
+                            PlayPanelTab.SUMMARY -> {
+                                if (!snap.allReviewed && snap.totalPlies > 0) {
+                                    ActionBubblePill(
+                                        label = "Review game",
+                                        highlighted = true,
+                                        testTag = "bubble_review_game",
+                                        onClick = actions::onRunFullReview,
+                                    )
+                                }
+                                if (state.summary?.hasAnyReview == true) {
+                                    ActionBubblePill(
+                                        label = "Guided review",
+                                        highlighted = snap.allReviewed,
+                                        testTag = "bubble_guided_review",
+                                        onClick = actions::onStartGuidedReview,
+                                    )
+                                }
+                                if (state.gameMistakeCount > 0) {
+                                    ActionBubblePill(
+                                        label = "Practice mistakes (${state.gameMistakeCount})",
+                                        testTag = "bubble_practice_mistakes",
+                                        onClick = actions::onPractiseMistakes,
+                                    )
+                                }
+                            }
+
+                            PlayPanelTab.COACH -> {
+                                val review = snap.review
+                                if (review != null) {
+                                    ActionBubblePill(
+                                        label = "Ask why",
+                                        highlighted = true,
+                                        testTag = "bubble_ask_why",
+                                        onClick = { actions.onAskAboutMove(review) },
+                                    )
+                                    if (review.hasBestPv) {
+                                        ActionBubblePill(
+                                            label = "Better line",
+                                            testTag = "bubble_better_line",
+                                            onClick = { actions.onStartPreview("best", review.ply) },
+                                        )
+                                    }
+                                    if (review.lesson.isNotBlank()) {
+                                        ActionBubblePill(
+                                            label = "Related lesson",
+                                            testTag = "bubble_related_lesson",
+                                            onClick = { actions.onHandleActionLink("lesson", review.lesson) },
+                                        )
+                                    }
+                                }
+                                if (state.unfinishedPlay || snap.mode == "free") {
+                                    ActionBubblePill(
+                                        label = "Hint",
+                                        highlighted = review == null && state.unfinishedPlay,
+                                        testTag = "bubble_hint",
+                                        onClick = actions::onRequestHint,
+                                    )
+                                }
+                                ActionBubblePill(
+                                    label = "Top 3 moves",
+                                    highlighted = review == null && !state.unfinishedPlay && snap.allReviewed,
+                                    testTag = "bubble_top_moves",
+                                    onClick = actions::onAnalyzePosition,
+                                )
+                                ActionBubblePill(
+                                    label = "Threats",
+                                    testTag = "bubble_threats",
+                                    onClick = actions::onShowThreats,
+                                )
+                                if (!snap.allReviewed && snap.totalPlies > 0 && !state.unfinishedPlay) {
+                                    ActionBubblePill(
+                                        label = "Review game",
+                                        highlighted = review == null,
+                                        testTag = "bubble_review_game",
+                                        onClick = actions::onRunFullReview,
+                                    )
+                                }
+                                if (state.canOfferCustomMove) {
+                                    ActionBubblePill(
+                                        label = if (state.customMoveForEngine) "Cancel custom" else "Custom move",
+                                        highlighted = state.customMoveForEngine,
+                                        testTag = "custom_move_button",
+                                        onClick = actions::onToggleCustomMove,
+                                    )
+                                }
+                                if (state.currentMoveReviewed) {
+                                    ActionBubblePill(
+                                        label = "Play from here",
+                                        testTag = "bubble_play_from_here",
+                                        onClick = actions::onPlayFromHere,
+                                    )
+                                }
+                            }
+
+                            PlayPanelTab.MOVES -> {
+                                if (snap.inVariation) {
+                                    ActionBubblePill(
+                                        label = "Return to game",
+                                        highlighted = true,
+                                        testTag = "variation_return_button",
+                                        onClick = actions::onReturnToGame,
+                                    )
+                                    ActionBubblePill(
+                                        label = "Delete variation",
+                                        accentColor = c.danger,
+                                        testTag = "variation_delete_button",
+                                        onClick = actions::onDeleteVariation,
+                                    )
+                                } else if (!snap.allReviewed && snap.totalPlies > 0) {
+                                    ActionBubblePill(
+                                        label = "Review game",
+                                        highlighted = true,
+                                        testTag = "bubble_review_game",
+                                        onClick = actions::onRunFullReview,
+                                    )
+                                }
+                            }
+
+                            PlayPanelTab.ASK -> Unit
                         }
-                        StudioButton(
-                            label = "Hint",
-                            variant = if (snap.allReviewed) StudioButtonVariant.Primary else StudioButtonVariant.Secondary,
-                            compact = true,
-                            onClick = actions::onRequestHint,
-                        )
-                        StudioButton(label = "Best moves", compact = true, onClick = actions::onAnalyzePosition)
-                        StudioButton(label = "Threats", compact = true, onClick = actions::onShowThreats)
-                    } else {
-                        if (!snap.allReviewed && snap.totalPlies > 0) {
-                            StudioButton(label = "Review game", variant = StudioButtonVariant.Primary, compact = true, onClick = actions::onRunFullReview)
-                        }
-                        StudioButton(label = "Best moves", compact = true, onClick = actions::onAnalyzePosition)
-                        StudioButton(label = "Threats", compact = true, onClick = actions::onShowThreats)
-                    }
-                    if (state.canOfferCustomMove) {
-                        StudioButton(
-                            label = if (state.customMoveForEngine) "Cancel custom" else "Custom move",
-                            variant = if (state.customMoveForEngine) StudioButtonVariant.Primary else StudioButtonVariant.Secondary,
-                            compact = true,
-                            modifier = Modifier.testTag("custom_move_button"),
-                            onClick = actions::onToggleCustomMove,
-                        )
-                    }
-                    if (state.currentMoveReviewed) {
-                        StudioButton(label = "Play from here", compact = true, onClick = actions::onPlayFromHere)
                     }
                 }
             }
-        },
+        } else null,
     ) {
         // Full-review progress indicator
         state.reviewProgress?.let { (cur, total) ->
@@ -344,69 +500,30 @@ fun PlayReviewScreen(
             )
         }
 
-        // Status strip (turn / check / Assisted / Focus / live who's winning / Retry opponent)
-        val (winLabel, winSide) = remember(snap.evalText, snap.evalWinPct, state.liveEvaluating) {
-            whoIsWinningLabel(snap.evalText, snap.evalWinPct, state.liveEvaluating)
-        }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = StudioMetrics.SpaceMd, vertical = StudioMetrics.SpaceXs),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceSm),
-        ) {
-            Surface(
-                onClick = { showModeSheet = true },
-                shape = RoundedCornerShape(spec.shapes.sm),
-                color = if (snap.hasEngineSide) c.accentSoft else c.inset,
+        // Opponent error retry banner (only shown when an engine move fails)
+        if (state.opponentError != null) {
+            Row(
                 modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .testTag("mode_switch_chip"),
+                    .fillMaxWidth()
+                    .padding(horizontal = StudioMetrics.SpaceMd, vertical = StudioMetrics.Space2xs),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = modeBadgeLabel(snap),
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = if (snap.hasEngineSide) c.accent else c.textSecondary,
-                    modifier = Modifier.padding(horizontal = StudioMetrics.SpaceSm, vertical = 4.dp),
+                    text = state.opponentError,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = c.danger,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
-            }
-            Text(
-                text = playStatusLabel(
-                    snap,
-                    state.engineThinking,
-                    state.opponentError,
-                    state.autoPlayEngines,
-                    state.customMoveForEngine,
-                ),
-                style = MaterialTheme.typography.labelMedium,
-                color = if (state.opponentError != null) c.danger else if (state.customMoveForEngine) c.accent else c.textSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            when {
-                state.opponentError != null -> StudioButton(
+                StudioButton(
                     label = "Retry",
                     variant = StudioButtonVariant.Primary,
                     compact = true,
                     onClick = actions::onRetryOpponentMove,
                 )
-                state.customMoveForEngine && snap.isEngineTurn -> StudioBadge(text = "Custom", highlighted = true)
-                snap.assisted -> StudioBadge(text = "Assisted", accentColor = c.warning)
-                snap.whiteIsEngine != snap.blackIsEngine && !snap.gameOver && state.activeFocus != null -> StudioBadge(
-                    text = state.activeFocus.shortPrompt,
-                    highlighted = true,
-                )
             }
-            StudioBadge(
-                text = if (state.liveEvaluating && snap.evalText.isNotBlank()) "$winLabel …" else winLabel,
-                highlighted = winSide > 0,
-                accentColor = when {
-                    winSide > 0 -> c.accent
-                    winSide < 0 -> c.info
-                    else -> null
-                },
-            )
         }
 
         // Adaptive Board Stage (stacked on phones, side-by-side on tablets/landscape)
@@ -414,10 +531,10 @@ fun PlayReviewScreen(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth(),
-            portraitBoardFraction = 0.52f,
+            portraitBoardFraction = 0.54f,
             board = { boardSide ->
                 val boardShape = RoundedCornerShape(spec.shapes.sm)
-                val innerBoard = (boardSide - 26.dp).coerceAtLeast(160.dp)
+                val innerBoard = (boardSide - 34.dp).coerceAtLeast(160.dp)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceXs),
@@ -541,7 +658,7 @@ fun PlayReviewScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                "Line ${snap.previewIdx}/${snap.previewMoves.size}",
+                                "Previewing moves (${snap.previewIdx}/${snap.previewMoves.size})",
                                 style = MaterialTheme.typography.labelMedium.copy(
                                     fontFamily = MonoFontFamily,
                                     fontFeatureSettings = "tnum",
@@ -637,7 +754,7 @@ fun PlayReviewScreen(
                         }
                     }
 
-                    // Panel switcher (Coach / Moves / Ask)
+                    // Panel switcher (Summary / Coach / Moves / Ask)
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -645,6 +762,7 @@ fun PlayReviewScreen(
                     ) {
                         StudioSegmentedControl(
                             items = listOf(
+                                PlayPanelTab.SUMMARY to "Summary",
                                 PlayPanelTab.COACH to "Coach",
                                 PlayPanelTab.MOVES to "Moves",
                                 PlayPanelTab.ASK to "Ask",
@@ -658,8 +776,13 @@ fun PlayReviewScreen(
             },
             panel = {
                 when (state.panelTab) {
+                    PlayPanelTab.SUMMARY -> SummaryPanel(state = state, actions = actions)
                     PlayPanelTab.COACH -> CoachPanel(state = state, actions = actions)
-                    PlayPanelTab.MOVES -> MovesPanel(snap = snap, onGoToPly = actions::onGoToPly)
+                    PlayPanelTab.MOVES -> MovesPanel(
+                        snap = snap,
+                        onGoToPly = actions::onGoToPly,
+                        onGoToNode = actions::onGoToNode,
+                    )
                     PlayPanelTab.ASK -> AskPanel(
                         history = state.askHistory,
                         loading = state.askLoading,
@@ -772,6 +895,56 @@ fun PlayReviewScreen(
                 actions.onDeleteSavedGame(id)
             },
             onDismiss = { deleteTarget = null },
+        )
+    }
+}
+
+@Composable
+private fun ActionBubblePill(
+    label: String,
+    highlighted: Boolean = false,
+    accentColor: Color? = null,
+    enabled: Boolean = true,
+    testTag: String? = null,
+    onClick: () -> Unit,
+) {
+    val spec = LocalThemeSpec.current
+    val c = spec.colors
+    val tint = accentColor ?: c.accent
+    val bgColor = when {
+        highlighted -> tint
+        accentColor != null -> tint.copy(alpha = 0.14f)
+        else -> c.surfaceRaised
+    }
+    val fgColor = when {
+        !enabled -> c.textMuted
+        highlighted -> if (tint == c.accent) c.onAccent else Color.White
+        accentColor != null -> tint
+        else -> c.textPrimary
+    }
+    val borderColor = when {
+        highlighted -> tint
+        accentColor != null -> tint.copy(alpha = 0.45f)
+        else -> c.border
+    }
+    val shape = RoundedCornerShape(spec.shapes.xl)
+    Box(
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
+            .clip(shape)
+            .background(bgColor)
+            .border(StudioMetrics.Hairline, borderColor, shape)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 7.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+            color = fgColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }

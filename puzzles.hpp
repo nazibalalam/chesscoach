@@ -140,6 +140,13 @@ struct PuzzleSession {
 	}
 	// apply an accepted user move (after engine confirmation, or directly)
 	void accept(const Move &m) {
+		// An engine-approved move that differs from the stored line ends the puzzle: the rest no longer applies.
+		if (step < p.sol.size() && m.uci() != p.sol[step]) {
+			pos = pos.after(m);
+			step = p.sol.size();
+			solved = true;
+			return;
+		}
 		pos = pos.after(m);
 		step++;
 		if (step >= p.sol.size() || p.fromGame || pos.legal().empty()) { solved = true; return; }

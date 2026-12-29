@@ -1,5 +1,6 @@
 package com.chesscoach.app
 
+import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.graphics.Color as AndroidColor
@@ -100,6 +101,8 @@ import com.chesscoach.app.ui.theme.StudioMetrics
 import com.chesscoach.app.ui.theme.ThemePreset
 import com.chesscoach.app.ui.theme.ThemeRegistry
 import com.chesscoach.app.ui.theme.rememberResolvedThemeSpec
+import com.chesscoach.app.nativebridge.ImportValidationDto
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -487,6 +490,23 @@ private fun ChessCoachApp(
                                 }
                             }
                         },
+                        onCopyFen = {
+                            val fen = vm.snapshot.value.fen
+                            val cb = activity.getSystemService(ClipboardManager::class.java)
+                            cb?.setPrimaryClip(ClipData.newPlainText("FEN", fen))
+                            vm.showToast("FEN copied to clipboard")
+                        },
+                        onCopyPgn = {
+                            scope.launch {
+                                vm.exportPgnText(false).onSuccess { pgn ->
+                                    val cb = activity.getSystemService(ClipboardManager::class.java)
+                                    cb?.setPrimaryClip(ClipData.newPlainText("PGN", pgn))
+                                    vm.showToast("PGN copied to clipboard")
+                                }.onFailure { err ->
+                                    vm.showToast(err.message ?: "Could not copy PGN")
+                                }
+                            }
+                        },
                     )
                     PlayReviewScreen(state = playState, actions = playActions)
                 }
@@ -647,6 +667,16 @@ private fun ChessCoachApp(
 
         AppModal.PastePgn -> {
             val clipboard = activity.getSystemService(ClipboardManager::class.java)
+            var validation by remember { mutableStateOf(ImportValidationDto()) }
+            LaunchedEffect(pgnDraft) {
+                if (pgnDraft.isBlank()) {
+                    validation = ImportValidationDto()
+                } else {
+                    delay(160)
+                    validation = vm.validateImport(pgnDraft)
+                }
+            }
+            val canImport = validation.valid
             AlertDialog(
                 onDismissRequest = { navigator.dismissModal() },
                 containerColor = c.surfaceRaised,
@@ -671,17 +701,29 @@ private fun ChessCoachApp(
                             placeholder = { Text("1. e4 e5 2. Nf3 Nc6 … or paste FEN", color = c.textMuted) },
                             minLines = 5,
                             maxLines = 10,
+                            isError = pgnDraft.isNotBlank() && !validation.valid && validation.error.isNotBlank(),
                             shape = RoundedCornerShape(spec.shapes.md),
                             colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = c.accent,
-                                unfocusedBorderColor = c.border,
+                                focusedBorderColor = if (validation.valid) c.accent else c.border,
+                                unfocusedBorderColor = if (validation.valid) c.accent.copy(alpha = 0.65f) else c.border,
+                                errorBorderColor = c.danger,
                                 focusedTextColor = c.textPrimary,
                                 unfocusedTextColor = c.textPrimary,
                                 focusedContainerColor = c.inset,
                                 unfocusedContainerColor = c.inset,
                             ),
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("paste_pgn_input"),
                         )
+                        if (pgnDraft.isNotBlank() && (validation.summary.isNotBlank() || validation.error.isNotBlank())) {
+                            Text(
+                                text = if (validation.valid) "✓ ${validation.summary}" else validation.error,
+                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                                color = if (validation.valid) c.accent else c.danger,
+                                modifier = Modifier.testTag("paste_pgn_validation"),
+                            )
+                        }
                         Row(horizontalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceSm)) {
                             TextButton(onClick = {
                                 val clipText = clipboard?.primaryClip
@@ -704,15 +746,25 @@ private fun ChessCoachApp(
                     }
                 },
                 confirmButton = {
-                    TextButton(onClick = {
-                        val text = pgnDraft.trim()
-                        if (text.isEmpty()) {
-                            vm.showToast("Paste a PGN or FEN first")
-                            return@TextButton
-                        }
-                        navigator.showModal(AppModal.ChooseSide(text))
-                    }) {
-                        Text("Import", color = c.accent, fontWeight = FontWeight.SemiBold)
+                    TextButton(
+                        enabled = canImport,
+                        onClick = {
+                            val text = pgnDraft.trim()
+                            if (validation.kind == "fen") {
+                                navigator.dismissModal()
+                                openRoute(AppRoute.PlayReview)
+                                vm.loadFen(text)
+                            } else {
+                                navigator.showModal(AppModal.ChooseSide(text))
+                            }
+                        },
+                        modifier = Modifier.testTag("paste_pgn_import_button"),
+                    ) {
+                        Text(
+                            if (validation.kind == "fen") "Load position" else "Import",
+                            color = if (canImport) c.accent else c.textMuted,
+                            fontWeight = FontWeight.SemiBold,
+                        )
                     }
                 },
                 dismissButton = {
@@ -725,6 +777,16 @@ private fun ChessCoachApp(
 
         AppModal.SetFen -> {
             var fenMode by remember { mutableStateOf("analyse") }
+            var fenValidation by remember { mutableStateOf(ImportValidationDto()) }
+            LaunchedEffect(fenInput) {
+                if (fenInput.isBlank()) {
+                    fenValidation = ImportValidationDto()
+                } else {
+                    delay(160)
+                    fenValidation = vm.validateImport(fenInput)
+                }
+            }
+            val canLoadFen = fenValidation.valid && fenValidation.kind == "fen"
             AlertDialog(
                 onDismissRequest = { navigator.dismissModal() },
                 containerColor = c.surfaceRaised,
@@ -743,17 +805,34 @@ private fun ChessCoachApp(
                             onValueChange = { fenInput = it },
                             placeholder = { Text("Paste FEN string", color = c.textMuted) },
                             singleLine = true,
+                            isError = fenInput.isNotBlank() && !canLoadFen && fenValidation.error.isNotBlank(),
                             shape = RoundedCornerShape(spec.shapes.md),
                             colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = c.accent,
-                                unfocusedBorderColor = c.border,
+                                focusedBorderColor = if (canLoadFen) c.accent else c.border,
+                                unfocusedBorderColor = if (canLoadFen) c.accent.copy(alpha = 0.65f) else c.border,
+                                errorBorderColor = c.danger,
                                 focusedTextColor = c.textPrimary,
                                 unfocusedTextColor = c.textPrimary,
                                 focusedContainerColor = c.inset,
                                 unfocusedContainerColor = c.inset,
                             ),
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("set_fen_input"),
                         )
+                        if (fenInput.isNotBlank() && (canLoadFen || fenValidation.error.isNotBlank() || fenValidation.kind == "pgn")) {
+                            val msg = when {
+                                canLoadFen -> "✓ ${fenValidation.summary}"
+                                fenValidation.kind == "pgn" -> "This looks like a PGN. Use Paste PGN instead."
+                                else -> fenValidation.error
+                            }
+                            Text(
+                                text = msg,
+                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                                color = if (canLoadFen) c.accent else c.danger,
+                                modifier = Modifier.testTag("set_fen_validation"),
+                            )
+                        }
                         Text(
                             "Open as",
                             style = MaterialTheme.typography.labelMedium,
@@ -797,6 +876,7 @@ private fun ChessCoachApp(
                 },
                 confirmButton = {
                     TextButton(
+                        enabled = canLoadFen,
                         onClick = {
                             val f = fenInput.trim().replace("\n", " ")
                             navigator.dismissModal()
@@ -815,7 +895,7 @@ private fun ChessCoachApp(
                     ) {
                         Text(
                             if (fenMode == "analyse") "Load" else "Continue",
-                            color = c.accent,
+                            color = if (canLoadFen) c.accent else c.textMuted,
                             fontWeight = FontWeight.SemiBold,
                         )
                     }

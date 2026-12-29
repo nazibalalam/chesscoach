@@ -293,6 +293,13 @@ inline std::vector<Threat> threatsAgainst(const Position &P, int victim, size_t 
 				t.text = "threatens " + t.what;
 				out.push_back(t);
 			}
+		} else if (m.promo == QUEEN && see(Q, m) >= 0) {
+			t.kind = "win";
+			t.target = m.to;
+			t.gain = 8;
+			t.what = t.san + ", promoting a pawn to a queen";
+			t.text = "threatens " + t.what;
+			out.push_back(t);
 		} else if (!m.promo) {
 			auto fk = forkTargets(A, att, m.to);
 			if (fk.size() >= 2) {
@@ -301,19 +308,22 @@ inline std::vector<Threat> threatsAgainst(const Position &P, int victim, size_t 
 				if (!safe) continue;
 				// what would actually be won: best capture of a target other than the most valuable one
 				Position B = asIfToMove(A, att);
-				int bestGain = 0, bt = -1;
+				int bestGain = 0, second = 0, bt = -1;
+				bool royal = false;
 				for (int s : fk) {
-					if (typeOf(A.b[s]) == KING) continue;
+					if (typeOf(A.b[s]) == KING) { royal = true; continue; }
 					Move cm;
 					if (!findLegal(B, sqName(m.to) + sqName(s), cm)) continue;
 					int g = see(B, cm);
-					if (g > bestGain) { bestGain = g; bt = s; }
+					if (g > bestGain) { second = bestGain; bestGain = g; bt = s; }
+					else if (g > second) second = g;
 				}
-				// the victim saves the most valuable one; so the realistic gain is the second best target
-				if (bestGain >= 1 && fk.size() >= 2) {
+				// the victim saves the most valuable one; so the realistic gain is the second best target (or best if royal)
+				int real = royal ? bestGain : second;
+				if (real >= 1) {
 					t.kind = "fork";
 					t.target = bt;
-					t.gain = std::min(bestGain, 3);
+					t.gain = real;
 					t.what = t.san + ", a fork of the " + pieceOn(A, fk[0]) + " and the " + pieceOn(A, fk[1]);
 					t.text = "threatens " + t.what;
 					out.push_back(t);

@@ -15,9 +15,11 @@
 #include <vector>
 
 #include "ask.hpp"
+#include "import.hpp"
 #include "progress.hpp"
 #include "quiz.hpp"
 #include "report.hpp"
+#include "tree.hpp"
 
 namespace ch {
 
@@ -303,6 +305,9 @@ class Session {
 	int eloForSide(int color) const { return color == WHITE ? whiteElo : blackElo; }
 	bool limitStrengthForSide(int color) const { return color == WHITE ? whiteLimitStrength : blackLimitStrength; }
 	Position start;
+	GameTree tree;
+	int activeNodeId = 0;
+	std::vector<int> line; // tree node IDs for the active projected line (size == moves.size() + 1)
 	std::vector<Move> moves;
 	std::vector<Position> pos;
 	std::vector<Review> reviews;
@@ -313,6 +318,70 @@ class Session {
 	int cursor = 0;
 	bool gameOver = false;
 	std::atomic<int> generation{0};
+
+	bool inVariation() const {
+		return tree.alive(activeNodeId) && !tree.n[activeNodeId].original;
+	}
+
+	int branchPointPly() const {
+		if (!inVariation()) return -1;
+		int bp = tree.branchPoint(activeNodeId);
+		return std::max(0, (int)tree.path(bp).size() - 1);
+	}
+
+	int variationRootId() const {
+		return tree.variationRoot(activeNodeId);
+	}
+
+	bool hasSideLines() const {
+		for (size_t i = 1; i < tree.n.size(); i++) {
+			if (!tree.n[i].dead && !tree.n[i].original) return true;
+		}
+		return false;
+	}
+
+	void syncLineFromTree() {
+		if (!tree.alive(activeNodeId)) activeNodeId = 0;
+		line = tree.lineThrough(activeNodeId);
+		if (line.empty()) line = {0};
+		start = tree.n[0].pos;
+		pos.clear();
+		moves.clear();
+		reviews.clear();
+		has.clear();
+		evalW.clear();
+		pos.reserve(line.size());
+		evalW.reserve(line.size());
+		if (line.size() > 1) {
+			moves.reserve(line.size() - 1);
+			reviews.reserve(line.size() - 1);
+			has.reserve(line.size() - 1);
+		}
+		int newCursor = 0;
+		for (size_t i = 0; i < line.size(); i++) {
+			int id = line[i];
+			const auto &nd = tree.n[id];
+			pos.push_back(nd.pos);
+			evalW.push_back(nd.eval);
+			if (i > 0) {
+				moves.push_back(nd.m);
+				reviews.push_back(nd.review);
+				has.push_back(nd.has ? 1 : 0);
+			}
+			if (id == activeNodeId) newCursor = (int)i;
+		}
+		cursor = newCursor;
+	}
+
+	std::vector<Move> mainLineMoves() const {
+		auto ml = tree.mainLine();
+		std::vector<Move> out;
+		if (ml.size() > 1) {
+			out.reserve(ml.size() - 1);
+			for (size_t i = 1; i < ml.size(); i++) out.push_back(tree.n[ml[i]].m);
+		}
+		return out;
+	}
 
 	// Hints & overlays
 	int hintLevel = 0;
@@ -360,6 +429,9 @@ class Session {
 		whiteIsEngine = (m == Mode::Play && humanColor == BLACK);
 		blackIsEngine = (m == Mode::Play && humanColor == WHITE);
 		start = p;
+		tree.reset(p);
+		activeNodeId = 0;
+		line = {0};
 		moves.clear();
 		pos.assign(1, p);
 		reviews.clear();
@@ -408,23 +480,31 @@ class Session {
 	}
 
 	bool loadPgnText(const std::string &text, int asSide, std::string &err) {
-		Game g;
-		if (!parsePgn(text, g, err)) return false;
-		if (g.moves.empty()) { err = "No moves found in PGN."; return false; }
-		resetState(Mode::Free, WHITE, g.start);
+		Import im = parseImport(text);
+		if (im.kind == Import::None) { err = im.error; return false; }
+		if (im.kind == Import::Fen) {
+			resetState(Mode::Free, WHITE, im.pos);
+			tags["FEN"] = im.pos.fen();
+			return true;
+		}
+		resetState(Mode::Free, WHITE, im.game.start);
 		analyseAs = asSide;
-		tags = g.tags;
-		result = g.result;
-		for (const auto &m : g.moves) pushMove(m);
-		cursor = 0;
+		tags = im.game.tags;
+		result = im.game.result;
+		tree.load(im.game.start, im.game.moves);
+		activeNodeId = 0;
+		syncLineFromTree();
 		return true;
 	}
 
 	bool loadFenText(const std::string &fen, std::string &err) {
 		Position p;
-		if (!p.setFen(fen)) { err = "Invalid FEN."; return false; }
+		if (!readFen(fen, p, err)) {
+			if (!err.empty() && err.rfind("Invalid FEN", 0) != 0) err = "Invalid FEN: " + err + ".";
+			return false;
+		}
 		resetState(Mode::Free, WHITE, p);
-		tags["FEN"] = fen;
+		tags["FEN"] = p.fen();
 		return true;
 	}
 
@@ -438,7 +518,8 @@ class Session {
 		if (tg.count("FEN")) o << "[FEN \"" << tg.at("FEN") << "\"]\n";
 		o << "\n";
 		Position p = start;
-		for (const auto &m : moves) {
+		auto mlMoves = mainLineMoves();
+		for (const auto &m : mlMoves) {
 			o << (p.stm == WHITE ? std::to_string(p.full) + ". " : "") << p.san(m) << " ";
 			p = p.after(m);
 		}
@@ -481,15 +562,27 @@ class Session {
 	}
 
 	void pushMove(const Move &m) {
+		int tip = line.empty() ? 0 : line.back();
+		int nid = tree.add(tip, m);
+		activeNodeId = nid;
+		line.push_back(nid);
 		moves.push_back(m);
-		pos.push_back(pos.back().after(m));
-		reviews.emplace_back();
-		has.push_back(0);
-		evalW.push_back(std::nullopt);
+		pos.push_back(tree.n[nid].pos);
+		reviews.push_back(tree.n[nid].review);
+		has.push_back(tree.n[nid].has ? 1 : 0);
+		evalW.push_back(tree.n[nid].eval);
 	}
 
 	void truncateTo(int n) {
 		n = std::max(0, std::min((int)moves.size(), n));
+		if ((size_t)(n + 1) < line.size()) {
+			int dropRoot = line[n + 1];
+			if (!tree.locked || !tree.n[dropRoot].original) {
+				tree.erase(dropRoot);
+			}
+		}
+		line.resize(n + 1);
+		activeNodeId = line.back();
 		moves.resize(n);
 		pos.resize(n + 1);
 		reviews.resize(n);
@@ -514,6 +607,20 @@ class Session {
 		const Position &basePos = (user && !atEnd) ? pos[cursor] : pos.back();
 		auto leg = basePos.legal();
 		if (std::find(leg.begin(), leg.end(), m) == leg.end()) return false;
+
+		int fromNode = (user && !atEnd && cursor < (int)line.size()) ? line[cursor] : (line.empty() ? 0 : line.back());
+		if (user && (mode == Mode::Free || tree.locked) && (!atEnd || tree.locked)) {
+			// In-place GameTree branching: original line is never overwritten.
+			int child = tree.add(fromNode, m);
+			activeNodeId = child;
+			syncLineFromTree();
+			hintLevel = 0;
+			hintSq = -1;
+			extraArrows.clear();
+			threatArrows.clear();
+			return true;
+		}
+
 		if (user && !atEnd) truncateTo(cursor);
 		pushMove(m);
 		hintLevel = 0;
@@ -521,11 +628,14 @@ class Session {
 		extraArrows.clear();
 		threatArrows.clear();
 		if (user || atEnd) cursor = (int)moves.size();
-		Status st = pos.back().status();
-		if (st != Status::Ongoing) {
-			gameOver = true;
-			if (st == Status::Checkmate) result = pos.back().stm == WHITE ? "0-1" : "1-0";
-			else result = "1/2-1/2";
+		if (cursor < (int)line.size()) activeNodeId = line[cursor];
+		if (!inVariation()) {
+			Status st = pos.back().status();
+			if (st != Status::Ongoing) {
+				gameOver = true;
+				if (st == Status::Checkmate) result = pos.back().stm == WHITE ? "0-1" : "1-0";
+				else result = "1/2-1/2";
+			}
 		}
 		return true;
 	}
@@ -540,13 +650,31 @@ class Session {
 
 	// Always undo exactly 1 ply. When landing on an engine-controlled turn, the UI/ViewModel
 	// triggers Stockfish to re-move immediately (if auto-play is active) or via Move now.
+	// Original moves of a locked imported game are protected from Undo.
 	bool undo() {
-		if (moves.empty()) return false;
 		if (previewing) endPreview();
+		if (tree.locked) {
+			if (!inVariation()) return false;
+			int cur = activeNodeId;
+			int par = tree.n[cur].parent;
+			if (par < 0) return false;
+			bool hasKids = !tree.n[cur].kids.empty();
+			activeNodeId = par;
+			if (!hasKids) tree.erase(cur);
+			syncLineFromTree();
+			bumpGeneration();
+			hintLevel = 0;
+			hintSq = -1;
+			extraArrows.clear();
+			threatArrows.clear();
+			return true;
+		}
+		if (moves.empty()) return false;
 		int n = (int)moves.size() - 1;
 		truncateTo(std::max(0, n));
 		bumpGeneration();
 		cursor = (int)moves.size();
+		activeNodeId = line.empty() ? 0 : line[cursor];
 		hintLevel = 0;
 		hintSq = -1;
 		extraArrows.clear();
@@ -564,6 +692,41 @@ class Session {
 			hintLevel = 0;
 		}
 		cursor = c;
+		if (cursor < (int)line.size()) activeNodeId = line[cursor];
+	}
+
+	bool goToNode(int nodeId) {
+		if (previewing) endPreview();
+		if (!tree.alive(nodeId)) return false;
+		if (nodeId != activeNodeId) {
+			extraArrows.clear();
+			threatArrows.clear();
+			hintSq = -1;
+			hintLevel = 0;
+		}
+		activeNodeId = nodeId;
+		syncLineFromTree();
+		return true;
+	}
+
+	bool returnToGame() {
+		if (!inVariation()) return false;
+		return goToNode(tree.branchPoint(activeNodeId));
+	}
+
+	bool deleteVariation() {
+		int vr = tree.variationRoot(activeNodeId);
+		if (vr <= 0 || !tree.alive(vr)) return false;
+		int par = tree.n[vr].parent;
+		tree.erase(vr);
+		activeNodeId = tree.alive(par) ? par : 0;
+		syncLineFromTree();
+		bumpGeneration();
+		extraArrows.clear();
+		threatArrows.clear();
+		hintSq = -1;
+		hintLevel = 0;
+		return true;
 	}
 
 	void stepBack() {
@@ -745,6 +908,18 @@ class Session {
 		has[ply] = 1;
 		evalW[ply] = bw;
 		evalW[ply + 1] = aw;
+		if (ply + 1 < (int)line.size()) {
+			int nid = line[ply + 1];
+			int par = line[ply];
+			if (tree.alive(nid)) {
+				tree.n[nid].review = r;
+				tree.n[nid].has = true;
+				tree.n[nid].eval = aw;
+			}
+			if (tree.alive(par)) {
+				tree.n[par].eval = bw;
+			}
+		}
 	}
 
 	void applyGameReview(const std::vector<Move> &expectedMoves, const GameReview &gr) {
@@ -753,9 +928,16 @@ class Session {
 			if (moves[i] != expectedMoves[i]) return;
 			reviews[i] = gr.reviews[i];
 			has[i] = 1;
+			if (i + 1 < line.size() && tree.alive(line[i + 1])) {
+				tree.n[line[i + 1]].review = gr.reviews[i];
+				tree.n[line[i + 1]].has = true;
+			}
 		}
 		for (size_t i = 0; i < gr.evalWhite.size() && i < evalW.size(); i++) {
 			evalW[i] = gr.evalWhite[i];
+			if (i < line.size() && tree.alive(line[i])) {
+				tree.n[line[i]].eval = gr.evalWhite[i];
+			}
 		}
 		recordGameProgress();
 	}
@@ -999,7 +1181,7 @@ class Session {
 			ss.color = c;
 			std::string k = c == WHITE ? "White" : "Black";
 			ss.playerName = tags.count(k) ? tags.at(k) : colorName(c);
-			double acc = 0, cpl = 0, phA[3] = {0, 0, 0};
+			double cpl = 0, phA[3] = {0, 0, 0};
 			int n = 0, phN[3] = {0, 0, 0};
 			std::vector<int> bad;
 			std::map<std::string, int> th;
@@ -1007,7 +1189,6 @@ class Session {
 				if (!has[i] || reviews[i].mover != c) continue;
 				const auto &r = reviews[i];
 				ss.counts[clsIndex(r.cls)]++;
-				acc += r.accuracy();
 				cpl += r.cpLoss;
 				n++;
 				int ph = phaseOf(r.before);
@@ -1017,7 +1198,12 @@ class Session {
 				if (r.drop >= 5.0 && !r.theme.empty()) th[r.theme]++;
 			}
 			if (n == 0) continue;
-			ss.accuracy = acc / n;
+			std::vector<const Review *> allRev;
+			allRev.reserve(moves.size());
+			for (size_t i = 0; i < moves.size(); i++) {
+				if (has[i]) allRev.push_back(&reviews[i]);
+			}
+			ss.accuracy = gameAccuracy(allRev, c);
 			ss.avgCpLoss = (int)(cpl / n);
 			for (int p = 0; p < 3; p++) ss.phaseAcc[p] = phN[p] ? phA[p] / phN[p] : -1.0;
 			std::sort(bad.begin(), bad.end(), [&](int a, int b) { return reviews[a].drop > reviews[b].drop; });

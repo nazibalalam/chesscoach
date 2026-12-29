@@ -71,7 +71,7 @@ fun VerticalEvalBar(
     val barShape = RoundedCornerShape(LocalThemeSpec.current.shapes.sm)
     Column(
         modifier = modifier
-            .width(24.dp)
+            .width(30.dp)
             .clip(barShape)
             .border(0.75.dp, CoachColors.Border, barShape)
     ) {
@@ -85,11 +85,12 @@ fun VerticalEvalBar(
             if ((topIsWhite && whiteWinning) || (!topIsWhite && !whiteWinning)) {
                 Text(
                     label,
-                    style = TabularMono.copy(fontSize = 8.5.sp, fontWeight = FontWeight.Bold),
+                    style = TabularMono.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Bold),
                     color = if (topIsWhite) Color(0xFF1A1C1E) else Color(0xFFEEEBE4),
                     maxLines = 1,
+                    softWrap = false,
                     textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(top = 4.dp)
+                    modifier = Modifier.padding(top = 4.dp, start = 1.dp, end = 1.dp)
                 )
             }
         }
@@ -103,11 +104,12 @@ fun VerticalEvalBar(
             if ((!topIsWhite && whiteWinning) || (topIsWhite && !whiteWinning)) {
                 Text(
                     label,
-                    style = TabularMono.copy(fontSize = 8.5.sp, fontWeight = FontWeight.Bold),
+                    style = TabularMono.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Bold),
                     color = if (!topIsWhite) Color(0xFF1A1C1E) else Color(0xFFEEEBE4),
                     maxLines = 1,
+                    softWrap = false,
                     textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(bottom = 4.dp)
+                    modifier = Modifier.padding(bottom = 4.dp, start = 1.dp, end = 1.dp)
                 )
             }
         }

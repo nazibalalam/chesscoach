@@ -141,6 +141,9 @@ object NativeBridge {
     external fun nativeGoTo(ply: Int): String
     external fun nativeStepBack(): String
     external fun nativeStepFwd(): String
+    external fun nativeGoToNode(nodeId: Int): String
+    external fun nativeReturnToGame(): String
+    external fun nativeDeleteVariation(): String
     external fun nativeFlip(): String
     external fun nativeToggleBestArrow(): String
 
@@ -161,6 +164,7 @@ object NativeBridge {
     external fun nativeGetThreats(): String
     external fun nativeGetSummary(): String
 
+    external fun nativeValidateImport(text: String): String
     external fun nativeLoadPgn(gameId: String, title: String, pgnText: String, asSide: Int): String
     external fun nativeLoadFen(gameId: String, title: String, fen: String): String
     external fun nativeExportPgn(annotated: Boolean): String
