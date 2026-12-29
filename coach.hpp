@@ -8,6 +8,8 @@
 //   Book       a known theory move
 //   Inaccuracy 5-10%   Mistake 10-15%   Blunder > 15%   (capped one step when the position stays clearly won)
 #pragma once
+#include <array>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <fstream>
@@ -224,12 +226,24 @@ struct ReviewCtx {
 	double wpBeforeOppError = 50.0; // mover's win prob before opponent's error
 	// Material already offered on mover's previous turn (for Brilliant exclusion):
 	int prevOfferedMaterial = 0;
+	std::array<int, 64> prevOfferedBySq{};
+	bool hasPrevOfferedBySq = false;
+};
+
+struct TrickyInfo {
+	std::string refutationSan;
+	double oppGap = 0.0;
+	Move bestMove;
+	std::string bestSan;
+	Score sBefore;
+	Score sPlayed;
+	double deepLoss = 0.0;
 };
 
 // Optional Tricky check callback (implements reference tricky_4c680330.py logic):
 //   deepDepth: 14 for live play/review, 18 for full game review.
 //   Runs deep MultiPV=2 check on `after` + hash-cleared depth-4 check to verify best reply isn't obvious.
-using TrickyCheckFn = std::function<bool(const Position &before, const Move &played, const Position &after, int deepDepth, std::string *refutationSan, double *oppGap)>;
+using TrickyCheckFn = std::function<bool(const Position &before, const Move &played, const Position &after, int deepDepth, TrickyInfo *out)>;
 
 inline bool isObviousCapture(const Position &P, const Move &m, bool hasPrev, bool prevWasCapture, const Move &prev) {
 	int capT = capturedType(P, m);
@@ -255,19 +269,61 @@ inline bool isObviousReplyCapture(const Position &P, const Move &moverMove, cons
 	return false;
 }
 
-// Estimate material the side `mover` currently leaves hanging on `p` (max SEE loss from any single opponent capture).
-inline int offeredMaterialPoints(const Position &p, int mover) {
+// Per-square SEE loss from any single legal opponent capture on `p` (all zeros if `mover` is in check).
+inline std::array<int, 64> offeredMaterialBySquare(const Position &p, int mover) {
+	std::array<int, 64> bySq{};
+	bySq.fill(0);
 	Position q = asIfToMove(p, 1 - mover);
 	int ck = q.kingSq(mover);
-	if (ck < 0 || q.attacked(ck, 1 - mover)) return 0;
-	int best = 0;
+	if (ck < 0 || q.attacked(ck, 1 - mover)) return bySq;
 	for (auto &mv : q.legal()) {
 		int ct = capturedType(q, mv);
 		if (!ct || ct == KING) continue;
 		int gain = see(q, mv);
-		if (gain > best) best = gain;
+		if (gain > bySq[mv.to]) bySq[mv.to] = gain;
 	}
+	return bySq;
+}
+
+// Estimate material the side `mover` currently leaves hanging on `p` (max SEE loss from any single opponent capture).
+inline int offeredMaterialPoints(const Position &p, int mover) {
+	auto bySq = offeredMaterialBySquare(p, mover);
+	int best = 0;
+	for (int v : bySq) if (v > best) best = v;
 	return best;
+}
+
+inline void setPrevOffered(ReviewCtx &ctx, const Position &prevPosAfterMoverTurn, int mover) {
+	ctx.prevOfferedBySq = offeredMaterialBySquare(prevPosAfterMoverTurn, mover);
+	ctx.hasPrevOfferedBySq = true;
+	int best = 0;
+	for (int v : ctx.prevOfferedBySq) if (v > best) best = v;
+	ctx.prevOfferedMaterial = best;
+}
+
+// Spec-exact sacrifice check: after `m`, can the opponent start an exchange that leaves `mover`
+// at least 2 points of material down compared with before `m` (counting what `m` captured)?
+// Material already on offer on `mover`'s previous turn (checked per target square) does not count again.
+inline SacInfo detectImmediateSacrifice(const Position &P, const Move &m, const Position &A, const ReviewCtx &ctx) {
+	SacInfo si;
+	int mover = P.stm;
+	int immediateGain = matDiff(A, mover) - matDiff(P, mover);
+	for (auto &oppCap : A.legal()) {
+		int ct = capturedType(A, oppCap);
+		if (!ct || ct == KING) continue;
+		int oppGain = see(A, oppCap);
+		if (oppCap.to != m.to && ctx.hasPrevOfferedBySq && oppGain <= ctx.prevOfferedBySq[oppCap.to]) {
+			continue;
+		}
+		int netLoss = oppGain - immediateGain;
+		if (netLoss >= 2 && netLoss > si.points) {
+			si.points = netLoss;
+			si.piece = ct;
+			si.square = oppCap.to;
+			si.captureSan = A.san(oppCap);
+		}
+	}
+	return si;
 }
 
 inline bool sameScore(const Score &a, const Score &b) {
@@ -619,8 +675,7 @@ inline Review reviewMove(const Position &P, const Move &m, const Analysis &befor
 	bool bookEvalOk = r.book && !facesMatePlayed && r.sPlayed.cp() >= -150;
 
 	SacInfo sac;
-	std::string trickyRefutation;
-	double trickyGap = 0.0;
+	TrickyInfo trickyInfo;
 	std::string cls;
 
 	// Priority 1: Forced (only one legal move)
@@ -641,10 +696,31 @@ inline Review reviewMove(const Position &P, const Move &m, const Analysis &befor
 		if (!secondTooGood) {
 			std::vector<Move> line{m};
 			for (auto &mv : pvMovesOf(A, al.pv)) line.push_back(mv);
-			sac = detectSacrifice(P, line);
-			int prevOffered = ctx.prevOfferedMaterial;
-			bool realNewSac = (sac.points >= 2) && (sac.points > prevOffered);
-			if (realNewSac) {
+			SacInfo pvSac = detectSacrifice(P, line);
+			SacInfo immSac = detectImmediateSacrifice(P, m, A, ctx);
+			bool pvIsNew = pvSac.points >= 2 && (
+			    pvSac.square == m.to ||
+			    (pvSac.square >= 0 && ctx.hasPrevOfferedBySq && pvSac.points > ctx.prevOfferedBySq[pvSac.square]) ||
+			    (!ctx.hasPrevOfferedBySq && pvSac.points > ctx.prevOfferedMaterial) ||
+			    (pvSac.square < 0 && pvSac.points > ctx.prevOfferedMaterial)
+			);
+			if (immSac.points >= 2) {
+				sac = immSac;
+				sac.mateInLine = pvSac.mateInLine;
+				// Mark declined if Stockfish's best reply avoids accepting a capture on the sacrificed square.
+				bool oppAccepts = false;
+				if (!al.pv.empty()) {
+					Move firstReply;
+					if (findLegal(A, al.pv[0], firstReply) && capturedType(A, firstReply) != 0 &&
+					    (firstReply.to == sac.square || firstReply.to == m.to)) {
+						oppAccepts = true;
+					}
+				}
+				sac.declined = !oppAccepts && !pvIsNew;
+			} else if (pvIsNew) {
+				sac = pvSac;
+			}
+			if (sac.points >= 2) {
 				cls = CLS_BRILLIANT;
 				r.sacPoints = sac.points;
 			}
@@ -668,18 +744,31 @@ inline Review reviewMove(const Position &P, const Move &m, const Analysis &befor
 	}
 	// Priority 7: Tricky (loss in [3, 12], no new forced mate, >= 2 opp replies, 2nd reply >= 25 worse, best reply not obvious)
 	// When the regular analysis was constrained (shallower depth or time limit below trickyDepth),
-	// widen the pre-screen so trickyFn can still verify borderline moves at full unconstrained depth.
+	// check both shallow Best moves and borderline Excellent/Good/Inaccuracy/Mistake moves at full unconstrained trickyDepth.
 	{
 		int beforeD = before.lines.empty() ? 0 : before.lines[0].depth;
 		int afterD = after.lines.empty() ? 0 : after.lines[0].depth;
-		bool constrained = (beforeD > 0 && beforeD < trickyDepth) || (afterD > 0 && afterD < trickyDepth);
-		bool candidate = constrained
-		                     ? (!r.isBest && d >= 0.5 && d <= 20.0)
-		                     : (!r.isBest && d >= 3.0 && d <= 12.0 && !r.newForcedMate);
-		if (cls.empty() && trickyFn && candidate && A.legal().size() >= 2) {
-			if (trickyFn(P, m, A, trickyDepth, &trickyRefutation, &trickyGap)) {
-				cls = CLS_TRICKY;
+		bool constrained = (beforeD < trickyDepth) || (afterD < trickyDepth);
+		bool canCheckTricky = trickyFn && A.legal().size() >= 2 && (
+		    (cls.empty() && (constrained ? (d <= 20.0) : (!r.isBest && d >= 3.0 && d <= 12.0 && !r.newForcedMate))) ||
+		    (cls == CLS_BEST && constrained)
+		);
+		if (canCheckTricky && trickyFn(P, m, A, trickyDepth, &trickyInfo)) {
+			r.isBest = false;
+			if (!trickyInfo.bestMove.null()) {
+				r.best = trickyInfo.bestMove;
+				r.bestSan = trickyInfo.bestSan;
 			}
+			r.sBest = trickyInfo.sBefore;
+			r.sPlayed = trickyInfo.sPlayed;
+			r.wpBest = winPct(r.sBest);
+			r.wpPlayed = winPct(r.sPlayed);
+			r.drop = std::max(0.0, trickyInfo.deepLoss);
+			auto clampcp = [](int x) { return std::max(-1000, std::min(1000, x)); };
+			r.cpLoss = std::max(0, clampcp(r.sBest.cp()) - clampcp(r.sPlayed.cp()));
+			r.evalBeforeShort = fmtEval(whitePov(r.sBest, P.stm));
+			r.evalAfterShort = fmtEval(whitePov(r.sPlayed, P.stm));
+			cls = CLS_TRICKY;
 		}
 	}
 	// Priority 8: Blunder (loss > 20 or new forced mate)
@@ -720,7 +809,11 @@ inline Review reviewMove(const Position &P, const Move &m, const Analysis &befor
 		} else if (cls == CLS_BRILLIANT) {
 			std::string gives = sac.piece ? std::string("the ") + pieceName(sac.piece) + (sac.square >= 0 ? " on " + sqName(sac.square) : "") : matWords(sac.points);
 			r.summary = "A brilliant move: " + v.S + (v.you ? " give up " : " gives up ") + matWords(sac.points) + " on purpose - and the engine confirms it is best.";
-			r.special = r.san + " offers " + gives + ", something most players would reject at first sight. It is a real sacrifice: along the engine's main line " + (v.you ? std::string("you stay") : v.S + " stays") + " about " + matWords(sac.points) + " down" + (sac.mateInLine ? " until the checkmate." : " at the end of the sequence.");
+			if (sac.declined && !sac.captureSan.empty()) {
+				r.special = r.san + " offers " + gives + ", something most players would reject at first sight. If " + v.O + " takes with " + sac.captureSan + ", " + (v.you ? std::string("you stay") : v.S + " stays") + " down " + matWords(sac.points) + ", and Stockfish confirms the sacrifice is sound.";
+			} else {
+				r.special = r.san + " offers " + gives + ", something most players would reject at first sight. It is a real sacrifice: along the engine's main line " + (v.you ? std::string("you stay") : v.S + " stays") + " about " + matWords(sac.points) + " down" + (sac.mateInLine ? " until the checkmate." : " at the end of the sequence.");
+			}
 			size_t pvl = v.lvl == Level::Beginner ? 5 : 8;
 			if (sac.mateInLine) {
 				Position M = playPv(P, bl.pv, 40);
@@ -775,9 +868,9 @@ inline Review reviewMove(const Position &P, const Move &m, const Analysis &befor
 			}
 		} else if (cls == CLS_TRICKY) {
 			r.summary = "A tricky practical try! Only one non-obvious reply keeps the edge for " + v.O + ".";
-			std::string ref = trickyRefutation.empty() ? "the engine's lone refutation" : trickyRefutation;
-			r.special = "A deep Stockfish check (d" + std::to_string(trickyDepth) + ") shows " + ref + " is the only strong answer (2nd-best reply drops " + std::to_string((int)std::lround(trickyGap)) + "% win chance).";
-			if (!r.bestSan.empty()) {
+			std::string ref = trickyInfo.refutationSan.empty() ? "the engine's lone refutation" : trickyInfo.refutationSan;
+			r.special = "A deep Stockfish check (d" + std::to_string(trickyDepth) + ") shows " + ref + " is the only strong answer (2nd-best reply drops " + std::to_string((int)std::lround(trickyInfo.oppGap)) + "% win chance).";
+			if (!r.bestSan.empty() && !r.isBest) {
 				r.fix.push_back("Objectively safest was " + r.bestSan + " (" + fmtEval(whitePov(r.sBest, P.stm)) + "), though " + r.san + " poses real practical problems.");
 			}
 			r.lesson = "Tricky moves can score well in practical play, especially under time pressure—just be ready if your opponent finds the narrow refutation.";
@@ -873,7 +966,7 @@ inline GameReview reviewGame(const std::vector<Position> &ps, const std::vector<
 		}
 		if (i >= 2) {
 			// Material already offered on this player's own previous turn (after ply i-2)
-			ctx.prevOfferedMaterial = offeredMaterialPoints(ps[i - 1], ps[i].stm);
+			setPrevOffered(ctx, ps[i - 1], ps[i].stm);
 		}
 		Review r = reviewOne(ps[i], mv[i], an, depth, voiceOf(i), ctx, k, trickyFn, trickyDepth);
 		r.ply = (int)i;

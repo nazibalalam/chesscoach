@@ -108,6 +108,7 @@ interface PlayReviewActions {
     fun onSetSafetyNet(enabled: Boolean)
     fun onOpenPgnFile()
     fun onPastePgn()
+    fun onOpenExampleGames()
     fun onOpenFen()
     fun onSavePgn(annotated: Boolean)
     fun onSharePgn()
@@ -239,6 +240,7 @@ fun rememberPlayReviewBinding(
     onOpenSettings: () -> Unit,
     onOpenPgnFile: () -> Unit,
     onPastePgn: () -> Unit,
+    onOpenExampleGames: () -> Unit,
     onOpenFen: () -> Unit,
     onSavePgn: (Boolean) -> Unit,
     onSharePgn: () -> Unit,
@@ -317,7 +319,7 @@ fun rememberPlayReviewBinding(
         defaultBlackLimitStrength = settings.blackLimitStrength,
     )
 
-    val actions = remember(vm, onBack, onOpenSettings, onOpenPgnFile, onPastePgn, onOpenFen, onSavePgn, onSharePgn) {
+    val actions = remember(vm, onBack, onOpenSettings, onOpenPgnFile, onPastePgn, onOpenExampleGames, onOpenFen, onSavePgn, onSharePgn) {
         object : PlayReviewActions {
             override fun onBack() = onBack()
             override fun onOpenSettings() = onOpenSettings()
@@ -363,6 +365,7 @@ fun rememberPlayReviewBinding(
             override fun onSetSafetyNet(enabled: Boolean) = vm.setSafetyNetEnabled(enabled)
             override fun onOpenPgnFile() = onOpenPgnFile()
             override fun onPastePgn() = onPastePgn()
+            override fun onOpenExampleGames() = onOpenExampleGames()
             override fun onOpenFen() = onOpenFen()
             override fun onSavePgn(annotated: Boolean) = onSavePgn(annotated)
             override fun onSharePgn() = onSharePgn()

@@ -14,6 +14,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.FolderOpen
@@ -85,6 +86,7 @@ fun NewGameModal(
     ) -> Unit,
     onPastePgn: () -> Unit,
     onOpenPgnFile: () -> Unit,
+    onOpenExampleGames: () -> Unit,
     onSetFen: () -> Unit,
 ) {
     val spec = LocalThemeSpec.current
@@ -257,6 +259,14 @@ fun NewGameModal(
                     subtitle = "Jump straight to a custom board",
                     leadingIcon = Icons.Outlined.Pin,
                     onClick = onSetFen,
+                )
+                StudioDivider()
+                StudioListRow(
+                    title = "Example games",
+                    subtitle = "Kasparov's Immortal, Fischer & classic gems",
+                    leadingIcon = Icons.Outlined.AutoAwesome,
+                    onClick = onOpenExampleGames,
+                    modifier = Modifier.testTag("new_game_example_games_button"),
                 )
             }
 

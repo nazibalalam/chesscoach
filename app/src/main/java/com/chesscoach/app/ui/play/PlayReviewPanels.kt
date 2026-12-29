@@ -1064,7 +1064,8 @@ fun MovesPanel(
                     )
                     row.forEach { m: MoveItemDto ->
                         val isCur = snap.cursor == m.ply + 1
-                        val col = if (m.reviewed && isFlaggedCls(m.cls)) moveClassColor(m.cls, m.color) else c.textPrimary
+                        val isHighlightedCls = isFlaggedCls(m.cls) || m.cls == "Brilliant" || m.cls == "Great" || m.cls == "Tricky"
+                        val col = if (m.reviewed && isHighlightedCls) moveClassColor(m.cls, m.color) else c.textPrimary
                         val shape = RoundedCornerShape(spec.shapes.sm)
                         Row(
                             modifier = Modifier

@@ -515,7 +515,7 @@ class BridgeCore {
 	TrickyCheckFn makeTrickyChecker(int sessionId, int cancelSnap, int gen) {
 		return [this, sessionId, cancelSnap, gen](
 		           const Position &P, const Move &move, const Position &after,
-		           int deepDepth, std::string *refutationSan, double *gapOut) -> bool {
+		           int deepDepth, TrickyInfo *out) -> bool {
 			if (!isSessionValid(sessionId, cancelSnap, gen)) return false;
 			if (after.legal().size() < 2) return false;
 
@@ -559,8 +559,15 @@ class BridgeCore {
 					return false;
 				}
 			}
-			if (refutationSan) *refutationSan = after.san(reply);
-			if (gapOut) *gapOut = gap;
+			if (out) {
+				out->refutationSan = after.san(reply);
+				out->oppGap = gap;
+				out->bestMove = bestBefore;
+				out->bestSan = bestBefore.null() ? std::string() : P.san(bestBefore);
+				out->sBefore = sBeforeMover;
+				out->sPlayed = sBestMover;
+				out->deepLoss = loss;
+			}
 			return true;
 		};
 	}
@@ -1213,7 +1220,7 @@ class BridgeCore {
 				}
 			}
 			if (ply >= 2) {
-				ctx.prevOfferedMaterial = offeredMaterialPoints(s.pos[ply - 1], s.pos[ply].stm);
+				setPrevOffered(ctx, s.pos[ply - 1], s.pos[ply].stm);
 			}
 		}
 		int stMs = 0, mpvCfg = 3;
@@ -1779,11 +1786,13 @@ class BridgeCore {
 		std::string lastOp;
 		Review selCopy;
 		bool hasSel = false;
-		int dp = 12, stMs = 0, mpvCfg = 3;
+		int dp = 12, stMs = 0, mpvCfg = 3, gen = 0, cancelSnap = 0;
 		Progress progCopy;
 		{
 			std::lock_guard<std::mutex> lk(stateMu_);
 			Session &s = *session_;
+			gen = s.generation.load();
+			cancelSnap = cancelGen_.load();
 			P = s.currentPosition();
 			lv = s.level;
 			lastOp = s.lastRecognizedOpening();
@@ -1802,6 +1811,16 @@ class BridgeCore {
 					prevCtx.hasPrev = true;
 					prevCtx.prev = s.moves[rp - 1];
 					prevCtx.prevWasCapture = capturedType(s.pos[rp - 1], s.moves[rp - 1]) != 0;
+					if (rp - 1 < (int)s.has.size() && s.has[rp - 1]) {
+						const auto &prev = s.reviews[rp - 1];
+						prevCtx.prevDropKnown = true;
+						prevCtx.prevDrop = prev.drop;
+						prevCtx.prevNewForcedMate = prev.newForcedMate;
+						prevCtx.wpBeforeOppError = 100.0 - prev.wpBest;
+					}
+				}
+				if (rp >= 2) {
+					setPrevOffered(prevCtx, s.pos[rp - 1], s.pos[rp].stm);
 				}
 			}
 			if (rp >= 0 && rp < (int)s.has.size() && s.has[rp]) {
@@ -1839,6 +1858,7 @@ class BridgeCore {
 				try {
 					if (pendingCoachClear_.exchange(false)) coachEng_.clearCache();
 					AnalyseFn fn = [this, stMs](const Position &p, int d, int mpv) { return coachEng_.analyseCached(p, d, mpv, stMs); };
+					TrickyCheckFn trickyFn = makeTrickyChecker(sessionId, cancelSnap, gen);
 
 					if (q.intent == Intent::Threats) {
 						Analysis cur = coachEng_.analyseCached(P, dp, std::min(mpvCfg, 3), stMs);
@@ -1860,7 +1880,7 @@ class BridgeCore {
 						updatedSnap = true;
 					} else if (q.intent == Intent::Candidate && q.hasMove) {
 						Analysis before = coachEng_.analyseCached(P, dp, mpvCfg, stMs);
-						Review r = reviewOne(P, q.move, fn, dp, Voice::youV(lv), ReviewCtx{}, mpvCfg);
+						Review r = reviewOne(P, q.move, fn, dp, Voice::youV(lv), ReviewCtx{}, mpvCfg, trickyFn, 14);
 						if (sessionId > 0 && activeSessionId_.load() != sessionId) {
 							return J::Obj().kv("ok", false).kv("cancelled", true).done();
 						}
@@ -1876,7 +1896,7 @@ class BridgeCore {
 						updatedSnap = true;
 					} else if (q.intent == Intent::WhyMove && q.hasMove) {
 						Analysis before = coachEng_.analyseCached(P, dp, mpvCfg, stMs);
-						Review r = reviewOne(P, q.move, fn, dp, Voice::youV(lv), ReviewCtx{}, mpvCfg);
+						Review r = reviewOne(P, q.move, fn, dp, Voice::youV(lv), ReviewCtx{}, mpvCfg, trickyFn, 14);
 						if (sessionId > 0 && activeSessionId_.load() != sessionId) {
 							return J::Obj().kv("ok", false).kv("cancelled", true).done();
 						}
@@ -1887,7 +1907,7 @@ class BridgeCore {
 						if (!r.isBest && !r.best.null()) session_->extraArrows.push_back({r.best.from, r.best.to, "#2f9e44", "suggestion"});
 						updatedSnap = true;
 					} else if (q.intent == Intent::WhyMove && !q.hasMove && hasPlayed) {
-						Review r = reviewOne(prevP, playedMv, fn, dp, playedYou ? Voice::youV(lv) : Voice::side(prevP.stm, lv), prevCtx, mpvCfg);
+						Review r = reviewOne(prevP, playedMv, fn, dp, playedYou ? Voice::youV(lv) : Voice::side(prevP.stm, lv), prevCtx, mpvCfg, trickyFn, 14);
 						r.ply = playedPly;
 						Analysis b = fn(prevP, dp, mpvCfg), af = fn(prevP.after(playedMv), dp, mpvCfg);
 						Score bw = whitePov(b.lines.empty() ? Score{} : b.lines[0].score, prevP.stm);

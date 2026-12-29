@@ -173,6 +173,11 @@ fun PlayReviewScreen(
                                 onClick = { showMenu = false; showModeSheet = true },
                                 modifier = Modifier.testTag("menu_change_mode"),
                             )
+                            DropdownMenuItem(
+                                text = { Text("Example games", color = c.textPrimary) },
+                                onClick = { showMenu = false; actions.onOpenExampleGames() },
+                                modifier = Modifier.testTag("menu_example_games"),
+                            )
                             StudioDivider()
                             DropdownMenuItem(
                                 text = { Text("Save PGN", color = c.textPrimary) },
@@ -696,6 +701,10 @@ fun PlayReviewScreen(
             onOpenPgnFile = {
                 actions.onOpenNewGameSheet(false)
                 actions.onOpenPgnFile()
+            },
+            onOpenExampleGames = {
+                actions.onOpenNewGameSheet(false)
+                actions.onOpenExampleGames()
             },
             onSetFen = {
                 actions.onOpenNewGameSheet(false)

@@ -618,7 +618,14 @@ inline std::vector<std::string> flawsOf(const Position &P, const Move &m, const 
 // ----------------------------------------------------- sacrifice detection
 // How many points of material does the mover give up (and not get back) along `line`
 // (the played move followed by the engine's continuation)? Returns 0 for ordinary trades.
-struct SacInfo { int points = 0; bool mateInLine = false; int piece = 0; int square = -1; };
+struct SacInfo {
+	int points = 0;
+	bool mateInLine = false;
+	int piece = 0;
+	int square = -1;
+	bool declined = false;
+	std::string captureSan;
+};
 inline SacInfo detectSacrifice(const Position &P, const std::vector<Move> &line) {
 	SacInfo si;
 	if (line.empty()) return si;

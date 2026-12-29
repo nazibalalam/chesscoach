@@ -732,7 +732,7 @@ class Session {
 			}
 		}
 		if (ply >= 2) {
-			ctx.prevOfferedMaterial = offeredMaterialPoints(pos[ply - 1], pos[ply].stm);
+			setPrevOffered(ctx, pos[ply - 1], pos[ply].stm);
 		}
 		Review r = reviewOne(P, m, an, dp, you ? Voice::youV(level) : Voice::side(P.stm, level), ctx, 3, trickyFn, trickyDepth);
 		r.ply = ply;

@@ -20,6 +20,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.UploadFile
@@ -41,11 +42,13 @@ import com.chesscoach.app.ui.navigation.FeatureEntry
 import com.chesscoach.app.ui.navigation.FeatureRegistry
 import com.chesscoach.app.ui.navigation.HomeBadgeCounts
 import com.chesscoach.app.ui.navigation.QuickActionEntry
+import com.chesscoach.app.data.EXAMPLE_GAMES
 import com.chesscoach.app.ui.studio.StudioBadge
 import com.chesscoach.app.ui.studio.StudioButton
 import com.chesscoach.app.ui.studio.StudioButtonVariant
 import com.chesscoach.app.ui.studio.StudioCard
 import com.chesscoach.app.ui.studio.StudioIconButton
+import com.chesscoach.app.ui.studio.StudioListRow
 import com.chesscoach.app.ui.studio.StudioScaffold
 import com.chesscoach.app.ui.studio.StudioSectionHeader
 import com.chesscoach.app.ui.studio.StudioTopBar
@@ -79,6 +82,7 @@ fun HomeScreen(
     onResumeGame: () -> Unit,
     onNewGame: () -> Unit,
     onImportPgn: () -> Unit,
+    onOpenExampleGames: () -> Unit,
     onOpenSettings: () -> Unit,
     onFeatureAction: (FeatureAction) -> Unit,
 ) {
@@ -179,6 +183,22 @@ fun HomeScreen(
                                 onClick = { onFeatureAction(action.action) },
                             )
                         }
+                    }
+                }
+
+                // 4. Example Games Shelf
+                Column(verticalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceSm)) {
+                    StudioSectionHeader(title = "EXAMPLE GAMES")
+                    StudioCard(role = SurfaceRole.Surface, padding = 0.dp) {
+                        StudioListRow(
+                            title = "Example games",
+                            subtitle = "Kasparov's Immortal, Game of the Century & more",
+                            leadingIcon = Icons.Outlined.AutoAwesome,
+                            badge = "${EXAMPLE_GAMES.size}",
+                            badgeHighlighted = true,
+                            onClick = onOpenExampleGames,
+                            modifier = Modifier.testTag("home_example_games_button"),
+                        )
                     }
                 }
 

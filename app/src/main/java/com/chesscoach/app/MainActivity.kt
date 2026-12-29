@@ -449,6 +449,7 @@ private fun ChessCoachApp(
                             pgnDraft = ""
                             navigator.showModal(AppModal.PastePgn)
                         },
+                        onOpenExampleGames = { navigator.showModal(AppModal.ExampleGames) },
                         onOpenSettings = { openRoute(AppRoute.Settings) },
                         onFeatureAction = ::handleFeatureAction,
                     )
@@ -464,6 +465,7 @@ private fun ChessCoachApp(
                             pgnDraft = ""
                             navigator.showModal(AppModal.PastePgn)
                         },
+                        onOpenExampleGames = { navigator.showModal(AppModal.ExampleGames) },
                         onOpenFen = {
                             fenInput = ""
                             navigator.showModal(AppModal.SetFen)
@@ -548,6 +550,13 @@ private fun ChessCoachApp(
 
     // Single centralized typed modal host
     when (val activeModal = navigator.modal) {
+        AppModal.ExampleGames -> {
+            com.chesscoach.app.ui.play.ExampleGamesDialog(
+                onSelect = { game -> navigator.showModal(AppModal.ChooseSide(game.pgn)) },
+                onDismiss = { navigator.dismissModal() },
+            )
+        }
+
         is AppModal.ChooseSide -> {
             val isFen = looksLikeFen(activeModal.pgnText)
             AlertDialog(

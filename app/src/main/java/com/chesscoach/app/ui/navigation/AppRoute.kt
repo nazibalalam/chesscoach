@@ -45,4 +45,5 @@ sealed interface AppModal {
     data object PastePgn : AppModal
     data class ChooseSide(val pgnText: String) : AppModal
     data object SetFen : AppModal
+    data object ExampleGames : AppModal
 }
