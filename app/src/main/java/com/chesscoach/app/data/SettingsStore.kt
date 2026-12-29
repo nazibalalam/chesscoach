@@ -34,8 +34,14 @@ data class CoachSettings(
     val liveCoaching: Boolean = true,
     val showArrows: Boolean = true,
     val showSuggestionArrows: Boolean = true,
+    val showHintArrows: Boolean = true,
     val showThreatArrows: Boolean = true,
     val showMistakeArrows: Boolean = true,
+    val showBookArrows: Boolean = true,
+    val showPreviewArrows: Boolean = true,
+    val autoHint: Boolean = false,
+    val autoHintShowArrow: Boolean = false,
+    val arrowOpacity: Int = 88,        // 50..100 %
     val explainTerms: Boolean = true,
     val confirmMove: Boolean = false,  // Play mode only, default off
     val moveAnimationsEnabled: Boolean = true,
@@ -59,6 +65,7 @@ data class CoachSettings(
         cvcDelayMs = oppMs.coerceIn(100, 15000),
         multiPv = multiPv.coerceIn(1, 5),
         searchTimeMs = if (searchTimeMs <= 0) 0 else searchTimeMs.coerceIn(100, 15000),
+        arrowOpacity = arrowOpacity.coerceIn(50, 100),
         level = level.coerceIn(0, 2),
         pieceSet = com.chesscoach.app.ui.components.PieceSet.fromId(pieceSet).id,
         themePreset = com.chesscoach.app.ui.theme.ThemePreset.fromId(themePreset).id,
@@ -85,8 +92,14 @@ data class CoachSettings(
         put("liveCoaching", liveCoaching)
         put("showArrows", showArrows)
         put("showSuggestionArrows", showSuggestionArrows)
+        put("showHintArrows", showHintArrows)
         put("showThreatArrows", showThreatArrows)
         put("showMistakeArrows", showMistakeArrows)
+        put("showBookArrows", showBookArrows)
+        put("showPreviewArrows", showPreviewArrows)
+        put("autoHint", autoHint)
+        put("autoHintShowArrow", autoHintShowArrow)
+        put("arrowOpacity", arrowOpacity)
         put("explainTerms", explainTerms)
         put("confirmMove", confirmMove)
         put("moveAnimationsEnabled", moveAnimationsEnabled)
@@ -128,8 +141,14 @@ data class CoachSettings(
             liveCoaching = o.optBoolean("liveCoaching", true),
             showArrows = o.optBoolean("showArrows", true),
             showSuggestionArrows = o.optBoolean("showSuggestionArrows", true),
+            showHintArrows = o.optBoolean("showHintArrows", true),
             showThreatArrows = o.optBoolean("showThreatArrows", true),
             showMistakeArrows = o.optBoolean("showMistakeArrows", true),
+            showBookArrows = o.optBoolean("showBookArrows", true),
+            showPreviewArrows = o.optBoolean("showPreviewArrows", true),
+            autoHint = o.optBoolean("autoHint", false),
+            autoHintShowArrow = o.optBoolean("autoHintShowArrow", false),
+            arrowOpacity = o.optInt("arrowOpacity", 88),
             explainTerms = o.optBoolean("explainTerms", true),
             confirmMove = o.optBoolean("confirmMove", false),
             moveAnimationsEnabled = o.optBoolean("moveAnimationsEnabled", true),
@@ -166,8 +185,14 @@ class SettingsStore(private val context: Context) {
         val LIVE_COACHING = booleanPreferencesKey("live_coaching")
         val SHOW_ARROWS = booleanPreferencesKey("show_arrows")
         val SHOW_SUGGESTION_ARROWS = booleanPreferencesKey("show_suggestion_arrows")
+        val SHOW_HINT_ARROWS = booleanPreferencesKey("show_hint_arrows")
         val SHOW_THREAT_ARROWS = booleanPreferencesKey("show_threat_arrows")
         val SHOW_MISTAKE_ARROWS = booleanPreferencesKey("show_mistake_arrows")
+        val SHOW_BOOK_ARROWS = booleanPreferencesKey("show_book_arrows")
+        val SHOW_PREVIEW_ARROWS = booleanPreferencesKey("show_preview_arrows")
+        val AUTO_HINT = booleanPreferencesKey("auto_hint")
+        val AUTO_HINT_SHOW_ARROW = booleanPreferencesKey("auto_hint_show_arrow")
+        val ARROW_OPACITY = intPreferencesKey("arrow_opacity")
         val EXPLAIN_TERMS = booleanPreferencesKey("explain_terms")
         val CONFIRM_MOVE = booleanPreferencesKey("confirm_move")
         val MOVE_ANIMATIONS = booleanPreferencesKey("move_animations")
@@ -200,8 +225,14 @@ class SettingsStore(private val context: Context) {
         liveCoaching = p[Keys.LIVE_COACHING] ?: true,
         showArrows = p[Keys.SHOW_ARROWS] ?: true,
         showSuggestionArrows = p[Keys.SHOW_SUGGESTION_ARROWS] ?: true,
+        showHintArrows = p[Keys.SHOW_HINT_ARROWS] ?: true,
         showThreatArrows = p[Keys.SHOW_THREAT_ARROWS] ?: true,
         showMistakeArrows = p[Keys.SHOW_MISTAKE_ARROWS] ?: true,
+        showBookArrows = p[Keys.SHOW_BOOK_ARROWS] ?: true,
+        showPreviewArrows = p[Keys.SHOW_PREVIEW_ARROWS] ?: true,
+        autoHint = p[Keys.AUTO_HINT] ?: false,
+        autoHintShowArrow = p[Keys.AUTO_HINT_SHOW_ARROW] ?: false,
+        arrowOpacity = p[Keys.ARROW_OPACITY] ?: 88,
         explainTerms = p[Keys.EXPLAIN_TERMS] ?: true,
         confirmMove = p[Keys.CONFIRM_MOVE] ?: false,
         moveAnimationsEnabled = p[Keys.MOVE_ANIMATIONS] ?: true,
@@ -247,8 +278,14 @@ class SettingsStore(private val context: Context) {
             p[Keys.LIVE_COACHING] = next.liveCoaching
             p[Keys.SHOW_ARROWS] = next.showArrows
             p[Keys.SHOW_SUGGESTION_ARROWS] = next.showSuggestionArrows
+            p[Keys.SHOW_HINT_ARROWS] = next.showHintArrows
             p[Keys.SHOW_THREAT_ARROWS] = next.showThreatArrows
             p[Keys.SHOW_MISTAKE_ARROWS] = next.showMistakeArrows
+            p[Keys.SHOW_BOOK_ARROWS] = next.showBookArrows
+            p[Keys.SHOW_PREVIEW_ARROWS] = next.showPreviewArrows
+            p[Keys.AUTO_HINT] = next.autoHint
+            p[Keys.AUTO_HINT_SHOW_ARROW] = next.autoHintShowArrow
+            p[Keys.ARROW_OPACITY] = next.arrowOpacity
             p[Keys.EXPLAIN_TERMS] = next.explainTerms
             p[Keys.CONFIRM_MOVE] = next.confirmMove
             p[Keys.MOVE_ANIMATIONS] = next.moveAnimationsEnabled

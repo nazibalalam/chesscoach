@@ -291,6 +291,9 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private var pendingCvCDelayJob: Job? = null
+    private var autoHintJob: Job? = null
+    @Volatile
+    private var lastAutoHintKey: String? = null
 
     @Volatile
     private var reviewInterruptedByPause = false
@@ -547,6 +550,7 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
     // ---- Settings (Task 8, 11, 20)
     fun updateSettings(transform: (CoachSettings) -> CoachSettings) {
         viewModelScope.launch {
+            val prev = _settings.value
             settingsStore.update(transform)
             val next = settingsStore.current()
             _settings.value = next
@@ -560,6 +564,10 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
                 )
                 NativeBridge.nativeSetLevel(next.level)
                 BridgeParser.parseSnapshot(NativeBridge.nativeSnapshot())?.let(::applySnapshot)
+            }
+            if (next.autoHint && (!prev.autoHint || next.autoHintShowArrow != prev.autoHintShowArrow)) {
+                lastAutoHintKey = null
+                maybeAutoHint(_snapshot.value)
             }
         }
     }
@@ -663,6 +671,8 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
                 refreshAllLegalMovesLocked()
                 if (anyEngine && shouldAutoPlayEngineTurn(snap)) {
                     maybeRequestOpponentMove(manual = false)
+                } else {
+                    maybeAutoHint(snap)
                 }
             }
         }
@@ -947,6 +957,9 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun clearOverlays() {
+        autoHintJob?.cancel()
+        autoHintJob = null
+        lastAutoHintKey = null
         _selectedSq.value = -1
         _legalFromSelected.value = emptyList()
         _pendingPromo.value = null
@@ -1142,6 +1155,8 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
             }
             if (!finalSnap.inVariation && shouldAutoPlayEngineTurn(finalSnap)) {
                 maybeRequestOpponentMove(manual = false, delayBeforeMoveMs = 0L)
+            } else {
+                maybeAutoHint(finalSnap)
             }
         }
     }
@@ -1255,6 +1270,8 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
                         }
                         if (shouldAutoPlayEngineTurn(updated)) {
                             maybeRequestOpponentMove(manual = false, delayBeforeMoveMs = 0L)
+                        } else {
+                            maybeAutoHint(updated)
                         }
                     }
                 }
@@ -1442,6 +1459,44 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private fun maybeAutoHint(snap: SessionSnapshot) {
+        val st = _settings.value
+        if (!st.autoHint || !snap.coachReady) return
+        if (snap.gameOver || snap.inVariation || snap.previewing) return
+        if (snap.isCvC || snap.isEngineTurn || snap.cursor != snap.totalPlies) return
+        if (_engineThinking.value || _reviewProgress.value != null) return
+        if (!(snap.whiteIsEngine != snap.blackIsEngine || snap.mode == "free")) return
+
+        val key = "${snap.sessionId}:${snap.fen}:${st.autoHintShowArrow}"
+        if (lastAutoHintKey == key) return
+        lastAutoHintKey = key
+        val sid = snap.sessionId
+        val wantArrow = st.autoHintShowArrow
+
+        autoHintJob?.cancel()
+        autoHintJob = viewModelScope.launch(coachDispatcher) {
+            var o = JSONObject(NativeBridge.nativeGetHint(sid))
+            if (!o.optBoolean("ok", false) || !isCurrentSession(sid)) return@launch
+            if (wantArrow && o.optInt("level", 1) < 2) {
+                val second = JSONObject(NativeBridge.nativeGetHint(sid))
+                if (second.optBoolean("ok", false) && isCurrentSession(sid)) {
+                    o = second
+                }
+            }
+            val latest = _snapshot.value
+            if (!isCurrentSession(sid) || latest.fen != snap.fen || latest.previewing || latest.gameOver) return@launch
+            o.optJSONObject("snapshot")?.let { BridgeParser.parseSnapshot(it.toString())?.let(::applySnapshot) }
+            _hint.value = HintDto(
+                level = o.optInt("level"),
+                highlightSq = o.optInt("highlightSq", -1),
+                san = o.optString("san"),
+                evalText = o.optString("evalText"),
+                reason = o.optString("reason"),
+                line = o.optString("line"),
+            )
+        }
+    }
+
     fun analyzePosition() {
         val snap = _snapshot.value
         if (!snap.coachReady) {
@@ -1591,6 +1646,8 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
                 if (snap.cursor > 0) reviewPlyOnce(snap.sessionId, snap.cursor - 1)
                 if (!snap.inVariation && shouldAutoPlayEngineTurn(snap)) {
                     maybeRequestOpponentMove(manual = false)
+                } else {
+                    maybeAutoHint(snap)
                 }
             }
         }

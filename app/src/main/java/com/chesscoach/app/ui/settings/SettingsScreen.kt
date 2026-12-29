@@ -126,8 +126,13 @@ fun SettingsScreen(
     val arrowPrefs = ArrowPreferences(
         masterEnabled = st.showArrows,
         showSuggestions = st.showSuggestionArrows,
+        showHints = st.showHintArrows,
         showThreats = st.showThreatArrows,
         showMistakes = st.showMistakeArrows,
+        showBook = st.showBookArrows,
+        showPreviews = st.showPreviewArrows,
+        autoHint = st.autoHint,
+        opacityScale = (st.arrowOpacity / 88f).coerceIn(0.45f, 1.15f),
     )
     val motionPrefs = MotionPreferences(
         moveAnimationsEnabled = st.moveAnimationsEnabled,
@@ -167,6 +172,7 @@ fun SettingsScreen(
     var eloDraft by remember(st.oppElo) { mutableFloatStateOf(st.oppElo.toFloat()) }
     var oppMsDraft by remember(st.oppMs) { mutableFloatStateOf(st.oppMs.toFloat()) }
     var depthDraft by remember(st.depth) { mutableFloatStateOf(st.depth.toFloat()) }
+    var arrowOpacityDraft by remember(st.arrowOpacity) { mutableFloatStateOf(st.arrowOpacity.toFloat()) }
     var engineExpanded by remember { mutableStateOf(false) }
     var arrowsExpanded by remember { mutableStateOf(false) }
     var motionExpanded by remember { mutableStateOf(false) }
@@ -546,131 +552,7 @@ fun SettingsScreen(
                     }
                 }
 
-                // 3. Coaching Arrows (collapsed by default)
-                item(key = "coaching_arrows") {
-                    CollapsibleSettingsCard(
-                        title = "Coaching Arrows",
-                        summary = arrowPrefs.summaryLabel(),
-                        icon = Icons.AutoMirrored.Outlined.AltRoute,
-                        expanded = arrowsExpanded,
-                        onToggle = { arrowsExpanded = !arrowsExpanded },
-                        testTag = "settings_arrows_header",
-                    ) {
-                        SettingsToggleRow(
-                            title = "Show coaching arrows",
-                            subtitle = "Master switch for all tactical and coaching overlays",
-                            checked = st.showArrows,
-                            onChange = { actions.onUpdateSettings { s -> s.copy(showArrows = it) } },
-                            testTag = "settings_toggle_show_arrows",
-                        )
-                        StudioDivider()
-                        SettingsToggleRow(
-                            title = "Suggestion & best move arrows",
-                            subtitle = "Solid arrows highlighting recommended moves and hints",
-                            checked = st.showSuggestionArrows,
-                            enabled = st.showArrows,
-                            onChange = { actions.onUpdateSettings { s -> s.copy(showSuggestionArrows = it) } },
-                            testTag = "settings_toggle_suggestion_arrows",
-                        )
-                        StudioDivider()
-                        SettingsToggleRow(
-                            title = "Tactical threat arrows (dashed)",
-                            subtitle = "Dashed warning arrows underneath solid suggestions",
-                            checked = st.showThreatArrows,
-                            enabled = st.showArrows,
-                            onChange = { actions.onUpdateSettings { s -> s.copy(showThreatArrows = it) } },
-                            testTag = "settings_toggle_threat_arrows",
-                        )
-                        StudioDivider()
-                        SettingsToggleRow(
-                            title = "Played mistake arrows",
-                            subtitle = "Mark blunders and inaccuracies directly on the board",
-                            checked = st.showMistakeArrows,
-                            enabled = st.showArrows,
-                            onChange = { actions.onUpdateSettings { s -> s.copy(showMistakeArrows = it) } },
-                            testTag = "settings_toggle_mistake_arrows",
-                        )
-                        Text(
-                            "Threat arrows use a dashed warning style drawn below solid suggestion arrows so lines stay clear.",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = c.textMuted,
-                            modifier = Modifier.padding(top = StudioMetrics.Space2xs),
-                        )
-                    }
-                }
-
-                // 4. Motion & Animations (collapsed by default)
-                item(key = "motion_animations") {
-                    CollapsibleSettingsCard(
-                        title = "Motion & Animations",
-                        summary = motionPrefs.summaryLabel(),
-                        icon = Icons.Outlined.Animation,
-                        expanded = motionExpanded,
-                        onToggle = { motionExpanded = !motionExpanded },
-                        testTag = "settings_motion_header",
-                    ) {
-                        SettingsToggleRow(
-                            title = "Move & eval bar animations",
-                            subtitle = "Piece slides, castling glide, capture fade, and eval bar motion",
-                            checked = st.moveAnimationsEnabled,
-                            onChange = { actions.onUpdateSettings { s -> s.copy(moveAnimationsEnabled = it) } },
-                            testTag = "settings_toggle_move_animations",
-                        )
-                        StudioDivider()
-                        SettingsToggleRow(
-                            title = "Ambient effects & pulse",
-                            subtitle = "Check/hint breathing pulse, thinking shimmer, and smooth expanders",
-                            checked = st.ambientAnimationsEnabled,
-                            onChange = { actions.onUpdateSettings { s -> s.copy(ambientAnimationsEnabled = it) } },
-                            testTag = "settings_toggle_ambient_animations",
-                        )
-                    }
-                }
-
-                // 5. Sound & Haptics (collapsed by default)
-                item(key = "sound_haptics") {
-                    CollapsibleSettingsCard(
-                        title = "Sound & Haptics",
-                        summary = soundPrefs.summaryLabel(),
-                        icon = Icons.AutoMirrored.Outlined.VolumeUp,
-                        expanded = soundExpanded,
-                        onToggle = { soundExpanded = !soundExpanded },
-                        testTag = "settings_sound_header",
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceSm),
-                        ) {
-                            Box(modifier = Modifier.weight(1f)) {
-                                SettingsToggleRow(
-                                    title = "Move & alert sounds",
-                                    subtitle = "Offline synthesized clicks for moves, captures, and checks",
-                                    checked = st.soundEnabled,
-                                    onChange = { actions.onUpdateSettings { s -> s.copy(soundEnabled = it) } },
-                                    testTag = "settings_toggle_sound",
-                                )
-                            }
-                            StudioButton(
-                                label = "Test",
-                                variant = StudioButtonVariant.Secondary,
-                                compact = true,
-                                modifier = Modifier.testTag("settings_test_sound"),
-                                onClick = { BoardSoundPlayer.play(BoardSoundPlayer.Kind.MOVE, true) },
-                            )
-                        }
-                        StudioDivider()
-                        SettingsToggleRow(
-                            title = "Haptic feedback",
-                            subtitle = "Subtle vibration on illegal moves and key alerts",
-                            checked = st.hapticsEnabled,
-                            onChange = { actions.onUpdateSettings { s -> s.copy(hapticsEnabled = it) } },
-                            testTag = "settings_toggle_haptics",
-                        )
-                    }
-                }
-
-                // 6. Appearance & Pieces (collapsed by default)
+                // 3. Appearance & Pieces (collapsed by default, placed right after Stockfish Engine)
                 item(key = "appearance") {
                     CollapsibleSettingsCard(
                         title = "Appearance & Pieces",
@@ -855,6 +737,223 @@ fun SettingsScreen(
                                 }
                             }
                         }
+                    }
+                }
+
+                // 4. Coaching Arrows & Hints (collapsed by default)
+                item(key = "coaching_arrows") {
+                    val roundedOpacity = arrowOpacityDraft.roundToInt().coerceIn(50, 100)
+                    CollapsibleSettingsCard(
+                        title = "Coaching Arrows & Hints",
+                        summary = arrowPrefs.summaryLabel(),
+                        icon = Icons.AutoMirrored.Outlined.AltRoute,
+                        expanded = arrowsExpanded,
+                        onToggle = { arrowsExpanded = !arrowsExpanded },
+                        testTag = "settings_arrows_header",
+                    ) {
+                        SettingsSubHeader("ARROW LAYERS")
+                        SettingsToggleRow(
+                            title = "Show coaching arrows",
+                            subtitle = "Master switch for all tactical and coaching overlays",
+                            checked = st.showArrows,
+                            onChange = { actions.onUpdateSettings { s -> s.copy(showArrows = it) } },
+                            testTag = "settings_toggle_show_arrows",
+                        )
+                        StudioDivider()
+                        SettingsToggleRow(
+                            title = "Suggestion & best move arrows",
+                            subtitle = "Solid arrows highlighting recommended moves and top lines",
+                            checked = st.showSuggestionArrows,
+                            enabled = st.showArrows,
+                            onChange = { actions.onUpdateSettings { s -> s.copy(showSuggestionArrows = it) } },
+                            testTag = "settings_toggle_suggestion_arrows",
+                        )
+                        StudioDivider()
+                        SettingsToggleRow(
+                            title = "Hint arrows",
+                            subtitle = "Show arrow overlays for requested and automatic hints",
+                            checked = st.showHintArrows,
+                            enabled = st.showArrows,
+                            onChange = { actions.onUpdateSettings { s -> s.copy(showHintArrows = it) } },
+                            testTag = "settings_toggle_hint_arrows",
+                        )
+                        StudioDivider()
+                        SettingsToggleRow(
+                            title = "Tactical threat arrows (dashed)",
+                            subtitle = "Dashed warning arrows underneath solid suggestions",
+                            checked = st.showThreatArrows,
+                            enabled = st.showArrows,
+                            onChange = { actions.onUpdateSettings { s -> s.copy(showThreatArrows = it) } },
+                            testTag = "settings_toggle_threat_arrows",
+                        )
+                        StudioDivider()
+                        SettingsToggleRow(
+                            title = "Played mistake arrows",
+                            subtitle = "Mark blunders and inaccuracies directly on the board",
+                            checked = st.showMistakeArrows,
+                            enabled = st.showArrows,
+                            onChange = { actions.onUpdateSettings { s -> s.copy(showMistakeArrows = it) } },
+                            testTag = "settings_toggle_mistake_arrows",
+                        )
+                        StudioDivider()
+                        SettingsToggleRow(
+                            title = "Opening & book arrows",
+                            subtitle = "Highlight known opening theory moves when available",
+                            checked = st.showBookArrows,
+                            enabled = st.showArrows,
+                            onChange = { actions.onUpdateSettings { s -> s.copy(showBookArrows = it) } },
+                            testTag = "settings_toggle_book_arrows",
+                        )
+                        StudioDivider()
+                        SettingsToggleRow(
+                            title = "Preview line arrows",
+                            subtitle = "Show guide arrows while stepping through variations",
+                            checked = st.showPreviewArrows,
+                            enabled = st.showArrows,
+                            onChange = { actions.onUpdateSettings { s -> s.copy(showPreviewArrows = it) } },
+                            testTag = "settings_toggle_preview_arrows",
+                        )
+
+                        Spacer(Modifier.height(StudioMetrics.SpaceSm))
+                        StudioDivider()
+                        Spacer(Modifier.height(StudioMetrics.SpaceSm))
+
+                        SettingsSubHeader("AUTO-HINT")
+                        SettingsToggleRow(
+                            title = "Auto-hint on your turn",
+                            subtitle = "Automatically request a Stockfish hint when it's your move",
+                            checked = st.autoHint,
+                            onChange = { actions.onUpdateSettings { s -> s.copy(autoHint = it) } },
+                            testTag = "settings_toggle_auto_hint",
+                        )
+                        StudioDivider()
+                        SettingsToggleRow(
+                            title = "Auto-hint shows full arrow",
+                            subtitle = "Reveal the move arrow directly instead of only highlighting the piece",
+                            checked = st.autoHintShowArrow,
+                            enabled = st.autoHint,
+                            onChange = { actions.onUpdateSettings { s -> s.copy(autoHintShowArrow = it) } },
+                            testTag = "settings_toggle_auto_hint_arrow",
+                        )
+
+                        Spacer(Modifier.height(StudioMetrics.SpaceSm))
+                        StudioDivider()
+                        Spacer(Modifier.height(StudioMetrics.SpaceSm))
+
+                        SettingsSubHeader("ARROW STYLE")
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                "Arrow opacity",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = if (st.showArrows) c.textPrimary else c.textMuted,
+                            )
+                            StudioBadge(text = "$roundedOpacity%", highlighted = st.showArrows)
+                        }
+                        Slider(
+                            value = arrowOpacityDraft.coerceIn(50f, 100f),
+                            enabled = st.showArrows,
+                            onValueChange = { arrowOpacityDraft = it },
+                            onValueChangeFinished = {
+                                val next = arrowOpacityDraft.roundToInt().coerceIn(50, 100)
+                                arrowOpacityDraft = next.toFloat()
+                                actions.onUpdateSettings { s -> s.copy(arrowOpacity = next) }
+                            },
+                            valueRange = 50f..100f,
+                            colors = SliderDefaults.colors(
+                                thumbColor = c.accent,
+                                activeTrackColor = c.accent,
+                                inactiveTrackColor = c.surfaceHigh,
+                                disabledThumbColor = c.textMuted,
+                                disabledActiveTrackColor = c.textMuted.copy(alpha = 0.4f),
+                            ),
+                            modifier = Modifier.testTag("settings_arrow_opacity_slider"),
+                        )
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("50%", style = MaterialTheme.typography.labelSmall, color = c.textMuted)
+                            Text("75%", style = MaterialTheme.typography.labelSmall, color = c.textMuted)
+                            Text("100%", style = MaterialTheme.typography.labelSmall, color = c.textMuted)
+                        }
+                        Text(
+                            "Threat arrows use a dashed warning style drawn below solid suggestion arrows so lines stay clear.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = c.textMuted,
+                            modifier = Modifier.padding(top = StudioMetrics.Space2xs),
+                        )
+                    }
+                }
+
+                // 5. Motion & Animations (collapsed by default)
+                item(key = "motion_animations") {
+                    CollapsibleSettingsCard(
+                        title = "Motion & Animations",
+                        summary = motionPrefs.summaryLabel(),
+                        icon = Icons.Outlined.Animation,
+                        expanded = motionExpanded,
+                        onToggle = { motionExpanded = !motionExpanded },
+                        testTag = "settings_motion_header",
+                    ) {
+                        SettingsToggleRow(
+                            title = "Move & eval bar animations",
+                            subtitle = "Piece slides, castling glide, capture fade, and eval bar motion",
+                            checked = st.moveAnimationsEnabled,
+                            onChange = { actions.onUpdateSettings { s -> s.copy(moveAnimationsEnabled = it) } },
+                            testTag = "settings_toggle_move_animations",
+                        )
+                        StudioDivider()
+                        SettingsToggleRow(
+                            title = "Ambient effects & pulse",
+                            subtitle = "Check/hint breathing pulse, thinking shimmer, and smooth expanders",
+                            checked = st.ambientAnimationsEnabled,
+                            onChange = { actions.onUpdateSettings { s -> s.copy(ambientAnimationsEnabled = it) } },
+                            testTag = "settings_toggle_ambient_animations",
+                        )
+                    }
+                }
+
+                // 6. Sound & Haptics (collapsed by default)
+                item(key = "sound_haptics") {
+                    CollapsibleSettingsCard(
+                        title = "Sound & Haptics",
+                        summary = soundPrefs.summaryLabel(),
+                        icon = Icons.AutoMirrored.Outlined.VolumeUp,
+                        expanded = soundExpanded,
+                        onToggle = { soundExpanded = !soundExpanded },
+                        testTag = "settings_sound_header",
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceSm),
+                        ) {
+                            Box(modifier = Modifier.weight(1f)) {
+                                SettingsToggleRow(
+                                    title = "Move & alert sounds",
+                                    subtitle = "Offline synthesized clicks for moves, captures, and checks",
+                                    checked = st.soundEnabled,
+                                    onChange = { actions.onUpdateSettings { s -> s.copy(soundEnabled = it) } },
+                                    testTag = "settings_toggle_sound",
+                                )
+                            }
+                            StudioButton(
+                                label = "Test",
+                                variant = StudioButtonVariant.Secondary,
+                                compact = true,
+                                modifier = Modifier.testTag("settings_test_sound"),
+                                onClick = { BoardSoundPlayer.play(BoardSoundPlayer.Kind.MOVE, true) },
+                            )
+                        }
+                        StudioDivider()
+                        SettingsToggleRow(
+                            title = "Haptic feedback",
+                            subtitle = "Subtle vibration on illegal moves and key alerts",
+                            checked = st.hapticsEnabled,
+                            onChange = { actions.onUpdateSettings { s -> s.copy(hapticsEnabled = it) } },
+                            testTag = "settings_toggle_haptics",
+                        )
                     }
                 }
 

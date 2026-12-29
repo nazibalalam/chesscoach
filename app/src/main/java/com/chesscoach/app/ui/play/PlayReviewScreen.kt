@@ -337,7 +337,7 @@ fun PlayReviewScreen(
                                         testTag = "bubble_ask_why",
                                         onClick = { actions.onAskAboutMove(review) },
                                     )
-                                    if (review.hasBestPv) {
+                                    if (!review.isBest && review.hasBestPv) {
                                         ActionBubblePill(
                                             label = "Better line",
                                             testTag = "bubble_better_line",

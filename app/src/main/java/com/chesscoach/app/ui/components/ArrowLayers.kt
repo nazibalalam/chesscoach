@@ -54,16 +54,25 @@ data class ArrowLayerStyle(
 data class ArrowPreferences(
     val masterEnabled: Boolean = true,
     val showSuggestions: Boolean = true,
+    val showHints: Boolean = true,
     val showThreats: Boolean = true,
     val showMistakes: Boolean = true,
+    val showBook: Boolean = true,
+    val showPreviews: Boolean = true,
+    val autoHint: Boolean = false,
+    val opacityScale: Float = 1f,
 ) {
     fun summaryLabel(): String = when {
-        !masterEnabled -> "Off"
+        !masterEnabled -> if (autoHint) "Arrows off · Auto-hint" else "Off"
         else -> {
             val active = buildList {
                 if (showSuggestions) add("Suggestions")
+                if (showHints) add("Hints")
                 if (showThreats) add("Threats")
                 if (showMistakes) add("Mistakes")
+                if (showBook) add("Book")
+                if (showPreviews) add("Previews")
+                if (autoHint) add("Auto-hint")
             }
             if (active.isEmpty()) "None selected" else active.joinToString(" · ")
         }
@@ -148,10 +157,13 @@ object ArrowLayerRegistry {
     fun isVisible(kind: ArrowKind, prefs: ArrowPreferences): Boolean {
         if (!prefs.masterEnabled) return false
         return when (kind) {
-            ArrowKind.SUGGESTION, ArrowKind.HINT, ArrowKind.BOOK -> prefs.showSuggestions
+            ArrowKind.SUGGESTION -> prefs.showSuggestions
+            ArrowKind.HINT -> prefs.showHints
+            ArrowKind.BOOK -> prefs.showBook
             ArrowKind.THREAT -> prefs.showThreats
             ArrowKind.MISTAKE -> prefs.showMistakes
-            ArrowKind.PREVIEW, ArrowKind.CUSTOM -> true
+            ArrowKind.PREVIEW -> prefs.showPreviews
+            ArrowKind.CUSTOM -> true
         }
     }
 

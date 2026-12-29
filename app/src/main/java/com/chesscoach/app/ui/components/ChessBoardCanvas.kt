@@ -595,11 +595,12 @@ fun ChessBoardCanvas(
                     ?: parseHexColor(ar.color, accentColor)
                 val fTl = rectTopLeft(ar.from, cs)
                 val tTl = rectTopLeft(ar.to, cs)
+                val effectiveAlpha = (layerStyle.alpha * arrowPrefs.opacityScale).coerceIn(0.2f, 1f)
                 drawBoardArrow(
                     start = Offset(fTl.x + cs / 2f, fTl.y + cs / 2f),
                     end = Offset(tTl.x + cs / 2f, tTl.y + cs / 2f),
                     cs = cs,
-                    color = baseColor.copy(alpha = layerStyle.alpha),
+                    color = baseColor.copy(alpha = effectiveAlpha),
                     style = layerStyle,
                 )
             }

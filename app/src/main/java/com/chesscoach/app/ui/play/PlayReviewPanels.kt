@@ -676,131 +676,9 @@ private fun MoveReviewContent(
             }
         }
 
-        if (review.terms.isNotEmpty()) {
-            FlowRow(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = StudioMetrics.SpaceSm),
-                horizontalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceXs),
-                verticalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceXs),
-            ) {
-                review.terms.forEach { term ->
-                    val chipShape = RoundedCornerShape(spec.shapes.xl)
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .clip(chipShape)
-                            .background(c.accentSoft)
-                            .border(StudioMetrics.Hairline, c.accent.copy(alpha = 0.45f), chipShape)
-                            .clickable { selectedTerm = term }
-                            .padding(horizontal = StudioMetrics.SpaceSm, vertical = 5.dp)
-                            .testTag("glossary_chip_${term.title.lowercase().replace(' ', '_')}"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.HelpOutline,
-                            contentDescription = "Explain ${term.title}",
-                            tint = c.accent,
-                            modifier = Modifier.size(13.dp),
-                        )
-                        Text(
-                            text = term.title,
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-                            color = c.accent,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-            }
-        }
-
     }
 
-    // Card 2: The better line, step by step (collapsed by default)
-    if (review.bestSteps.isNotEmpty()) {
-        val firstStep = review.bestSteps.first()
-        val stepsSubtitle = "${firstStep.moveLabel} — ${normalizeSentenceSpacing(firstStep.note)}"
-        ExpandableCoachSection(
-            key = "steps_${review.ply}",
-            title = "The better line, step by step",
-            subtitle = stepsSubtitle,
-            icon = Icons.Outlined.Timeline,
-            badgeText = "${review.bestSteps.size} moves",
-            initiallyExpanded = false,
-            accentColor = c.accent,
-            role = SurfaceRole.Raised,
-            contentPadding = 0.dp,
-            testTag = "coach_section_steps",
-        ) {
-            PvStepsList(
-                steps = review.bestSteps,
-                accentColor = c.accent,
-                stepTagPrefix = "best_step",
-                onStepClick = { idx -> actions.onStartPreview("best", review.ply, 0, idx + 1) },
-            )
-        }
-    }
-
-    // Card 3: Analysis & insight (collapsed by default)
-    val hasWhyDetails = review.what.isNotEmpty() || review.why.isNotEmpty() || review.fix.isNotEmpty() || review.idea.isNotEmpty()
-    if (hasWhyDetails) {
-        val whySubtitle = normalizeSentenceSpacing(
-            when {
-                review.fix.isNotEmpty() -> review.fix.first()
-                review.why.isNotEmpty() -> review.why.first()
-                review.what.isNotEmpty() -> review.what.first()
-                else -> review.idea.firstOrNull().orEmpty()
-            }
-        )
-        ExpandableCoachSection(
-            key = "why_${review.ply}",
-            title = "Analysis & insight",
-            subtitle = whySubtitle,
-            icon = Icons.Outlined.Info,
-            initiallyExpanded = false,
-            accentColor = badgeCol,
-            testTag = "coach_section_why",
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceSm)) {
-                if (review.what.isNotEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("What changed", style = MaterialTheme.typography.labelMedium, color = c.textPrimary)
-                        review.what.forEach {
-                            Text("• ${normalizeSentenceSpacing(it)}", style = MaterialTheme.typography.bodySmall, color = c.textSecondary)
-                        }
-                    }
-                }
-                if (review.why.isNotEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("Engine insight", style = MaterialTheme.typography.labelMedium, color = c.textPrimary)
-                        review.why.forEach {
-                            Text("• ${normalizeSentenceSpacing(it)}", style = MaterialTheme.typography.bodySmall, color = c.textSecondary)
-                        }
-                    }
-                }
-                if (review.fix.isNotEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("Stronger option", style = MaterialTheme.typography.labelMedium, color = c.accent)
-                        review.fix.forEach {
-                            Text("• ${normalizeSentenceSpacing(it)}", style = MaterialTheme.typography.bodySmall, color = c.accent, fontWeight = FontWeight.Medium)
-                        }
-                    }
-                }
-                if (review.idea.isNotEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("Move ideas", style = MaterialTheme.typography.labelMedium, color = c.textPrimary)
-                        review.idea.forEach {
-                            Text("• ${normalizeSentenceSpacing(it)}", style = MaterialTheme.typography.bodySmall, color = c.textSecondary)
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    // Card 4: Top 3 moves (includes played move at its real rank with a Played badge, previewable)
+    // Card 2: Top 3 moves (shown before Better line; includes played move at its real rank with a Played badge, previewable)
     if (review.alts.isNotEmpty()) {
         val displayedAlts = review.alts.take(3)
         val topAlt = displayedAlts.first()
@@ -881,6 +759,126 @@ private fun MoveReviewContent(
                     }
                     if (idx < displayedAlts.lastIndex) {
                         StudioDivider()
+                    }
+                }
+            }
+        }
+    }
+
+    // Card 3: The better line, step by step (only shown when the played move wasn't already best)
+    if (!review.isBest && review.bestSteps.isNotEmpty()) {
+        val firstStep = review.bestSteps.first()
+        val stepsSubtitle = "${firstStep.moveLabel} — ${normalizeSentenceSpacing(firstStep.note)}"
+        ExpandableCoachSection(
+            key = "steps_${review.ply}",
+            title = "The better line, step by step",
+            subtitle = stepsSubtitle,
+            icon = Icons.Outlined.Timeline,
+            badgeText = "${review.bestSteps.size} moves",
+            initiallyExpanded = false,
+            accentColor = c.accent,
+            role = SurfaceRole.Raised,
+            contentPadding = 0.dp,
+            testTag = "coach_section_steps",
+        ) {
+            PvStepsList(
+                steps = review.bestSteps,
+                accentColor = c.accent,
+                stepTagPrefix = "best_step",
+                onStepClick = { idx -> actions.onStartPreview("best", review.ply, 0, idx + 1) },
+            )
+        }
+    }
+
+    // Card 4: Analysis & insight (collapsed by default; glossary tooltip chips sit at the top)
+    val hasWhyDetails = review.terms.isNotEmpty() || review.what.isNotEmpty() || review.why.isNotEmpty() || review.fix.isNotEmpty() || review.idea.isNotEmpty()
+    if (hasWhyDetails) {
+        val whySubtitle = normalizeSentenceSpacing(
+            when {
+                review.fix.isNotEmpty() -> review.fix.first()
+                review.why.isNotEmpty() -> review.why.first()
+                review.what.isNotEmpty() -> review.what.first()
+                review.idea.isNotEmpty() -> review.idea.first()
+                else -> review.terms.joinToString(", ") { it.title }
+            }
+        )
+        ExpandableCoachSection(
+            key = "why_${review.ply}",
+            title = "Analysis & insight",
+            subtitle = whySubtitle,
+            icon = Icons.Outlined.Info,
+            initiallyExpanded = false,
+            accentColor = badgeCol,
+            testTag = "coach_section_why",
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceSm)) {
+                if (review.terms.isNotEmpty()) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceXs),
+                        verticalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceXs),
+                    ) {
+                        review.terms.forEach { term ->
+                            val chipShape = RoundedCornerShape(spec.shapes.xl)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(chipShape)
+                                    .background(c.accentSoft)
+                                    .border(StudioMetrics.Hairline, c.accent.copy(alpha = 0.45f), chipShape)
+                                    .clickable { selectedTerm = term }
+                                    .padding(horizontal = StudioMetrics.SpaceSm, vertical = 5.dp)
+                                    .testTag("glossary_chip_${term.title.lowercase().replace(' ', '_')}"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.HelpOutline,
+                                    contentDescription = "Explain ${term.title}",
+                                    tint = c.accent,
+                                    modifier = Modifier.size(13.dp),
+                                )
+                                Text(
+                                    text = term.title,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                                    color = c.accent,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+                if (review.what.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("What changed", style = MaterialTheme.typography.labelMedium, color = c.textPrimary)
+                        review.what.forEach {
+                            Text("• ${normalizeSentenceSpacing(it)}", style = MaterialTheme.typography.bodySmall, color = c.textSecondary)
+                        }
+                    }
+                }
+                if (review.why.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("Engine insight", style = MaterialTheme.typography.labelMedium, color = c.textPrimary)
+                        review.why.forEach {
+                            Text("• ${normalizeSentenceSpacing(it)}", style = MaterialTheme.typography.bodySmall, color = c.textSecondary)
+                        }
+                    }
+                }
+                if (review.fix.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("Stronger option", style = MaterialTheme.typography.labelMedium, color = c.accent)
+                        review.fix.forEach {
+                            Text("• ${normalizeSentenceSpacing(it)}", style = MaterialTheme.typography.bodySmall, color = c.accent, fontWeight = FontWeight.Medium)
+                        }
+                    }
+                }
+                if (review.idea.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("Move ideas", style = MaterialTheme.typography.labelMedium, color = c.textPrimary)
+                        review.idea.forEach {
+                            Text("• ${normalizeSentenceSpacing(it)}", style = MaterialTheme.typography.bodySmall, color = c.textSecondary)
+                        }
                     }
                 }
             }

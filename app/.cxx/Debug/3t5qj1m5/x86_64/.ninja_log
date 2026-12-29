@@ -1,18 +1,3 @@
 # ninja log v5
-1	39738	1798436579114509119	CMakeFiles/chesscoach_native.dir/native_bridge.cpp.o	15d2a377c7d345ef
-39741	39844	1798436579587578346	/app/applet/app/build/intermediates/cxx/Debug/3t5qj1m5/obj/x86_64/libchesscoach_native.so	6b7d401fc63ba4e0
-1	45664	1798464567007920643	CMakeFiles/chesscoach_native.dir/native_bridge.cpp.o	15d2a377c7d345ef
-45664	45753	1798464567422664517	/app/applet/app/build/intermediates/cxx/Debug/3t5qj1m5/obj/x86_64/libchesscoach_native.so	6b7d401fc63ba4e0
-74	209	1798465897773961465	/app/applet/app/build/intermediates/cxx/Debug/3t5qj1m5/obj/x86_64/libchesscoach_native.so	6b7d401fc63ba4e0
-49	36099	1798466151109131209	CMakeFiles/chesscoach_native.dir/native_bridge.cpp.o	15d2a377c7d345ef
-36099	36218	1798466151522056473	/app/applet/app/build/intermediates/cxx/Debug/3t5qj1m5/obj/x86_64/libchesscoach_native.so	6b7d401fc63ba4e0
-138	41164	1798470608866429779	CMakeFiles/chesscoach_native.dir/native_bridge.cpp.o	15d2a377c7d345ef
-41165	41261	1798470609284700924	/app/applet/app/build/intermediates/cxx/Debug/3t5qj1m5/obj/x86_64/libchesscoach_native.so	6b7d401fc63ba4e0
-0	43220	1798555098762717150	CMakeFiles/chesscoach_native.dir/native_bridge.cpp.o	15d2a377c7d345ef
-43220	43447	1798555099357199933	/app/applet/app/build/intermediates/cxx/Debug/3t5qj1m5/obj/x86_64/libchesscoach_native.so	6b7d401fc63ba4e0
-25	39033	1798557364834163194	CMakeFiles/chesscoach_native.dir/native_bridge.cpp.o	15d2a377c7d345ef
-39033	39125	1798557365288878526	/app/applet/app/build/intermediates/cxx/Debug/3t5qj1m5/obj/x86_64/libchesscoach_native.so	6b7d401fc63ba4e0
-74	39595	1798564966204120416	CMakeFiles/chesscoach_native.dir/native_bridge.cpp.o	15d2a377c7d345ef
-39595	39706	1798564966663189547	/app/applet/app/build/intermediates/cxx/Debug/3t5qj1m5/obj/x86_64/libchesscoach_native.so	6b7d401fc63ba4e0
-116	39993	1798572354230283354	CMakeFiles/chesscoach_native.dir/native_bridge.cpp.o	15d2a377c7d345ef
-39993	40104	1798572354694207650	/app/applet/app/build/intermediates/cxx/Debug/3t5qj1m5/obj/x86_64/libchesscoach_native.so	6b7d401fc63ba4e0
+0	51302	1798573951853886222	CMakeFiles/chesscoach_native.dir/native_bridge.cpp.o	15d2a377c7d345ef
+51304	51399	1798573952479756477	/app/applet/app/build/intermediates/cxx/Debug/3t5qj1m5/obj/x86_64/libchesscoach_native.so	6b7d401fc63ba4e0

@@ -125,8 +125,13 @@ class MainActivity : ComponentActivity() {
             val arrowPrefs = com.chesscoach.app.ui.components.ArrowPreferences(
                 masterEnabled = settings.showArrows,
                 showSuggestions = settings.showSuggestionArrows,
+                showHints = settings.showHintArrows,
                 showThreats = settings.showThreatArrows,
                 showMistakes = settings.showMistakeArrows,
+                showBook = settings.showBookArrows,
+                showPreviews = settings.showPreviewArrows,
+                autoHint = settings.autoHint,
+                opacityScale = (settings.arrowOpacity / 88f).coerceIn(0.45f, 1.15f),
             )
             val motionPrefs = com.chesscoach.app.ui.components.MotionPreferences(
                 moveAnimationsEnabled = settings.moveAnimationsEnabled,
