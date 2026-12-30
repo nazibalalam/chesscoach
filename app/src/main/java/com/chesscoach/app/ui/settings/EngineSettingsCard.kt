@@ -14,8 +14,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Memory
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -28,6 +30,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -55,6 +58,8 @@ internal fun EngineSettingsCard(
     onRestartEngine: () -> Unit,
 ) {
     val c = LocalThemeSpec.current.colors
+    val context = LocalContext.current
+    val deviceProfile = remember(context) { DeviceEngineProfile.detect(context) }
     var eloDraft by remember(settings.oppElo) { mutableFloatStateOf(settings.oppElo.toFloat()) }
     var oppMsDraft by remember(settings.oppMs) { mutableFloatStateOf(settings.oppMs.toFloat()) }
     var depthDraft by remember(settings.depth) { mutableFloatStateOf(settings.depth.toFloat()) }
@@ -103,6 +108,27 @@ internal fun EngineSettingsCard(
                 )
             }
             StudioBadge(text = if (engineReady) "Active" else "Offline", highlighted = engineReady)
+        }
+
+        Spacer(Modifier.height(StudioMetrics.SpaceXs))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceXs),
+            modifier = Modifier.testTag("settings_recommended_legend"),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Star,
+                contentDescription = null,
+                tint = c.warning,
+                modifier = Modifier.size(12.dp),
+            )
+            Text(
+                text = "Best for this device (${deviceProfile.summaryLabel})",
+                style = MaterialTheme.typography.labelSmall,
+                color = c.textMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
 
         Spacer(Modifier.height(StudioMetrics.SpaceSm))
@@ -171,6 +197,7 @@ internal fun EngineSettingsCard(
         ) {
             CoachSettings.allowedCvcDelays.forEach { preset ->
                 val selected = roundedOppMs == preset
+                val isRecommended = preset == deviceProfile.recommendedOppMs
                 FilterChip(
                     selected = selected,
                     onClick = {
@@ -178,6 +205,18 @@ internal fun EngineSettingsCard(
                         onUpdateSettings { s -> s.copy(oppMs = preset, cvcDelayMs = preset) }
                     },
                     label = { Text(formatDelayLabel(preset), style = MaterialTheme.typography.labelMedium) },
+                    trailingIcon = if (isRecommended) {
+                        {
+                            Icon(
+                                imageVector = Icons.Rounded.Star,
+                                contentDescription = "Recommended for this device",
+                                tint = c.warning,
+                                modifier = Modifier.size(12.dp),
+                            )
+                        }
+                    } else {
+                        null
+                    },
                     colors = FilterChipDefaults.filterChipColors(
                         containerColor = c.inset,
                         labelColor = c.textSecondary,
@@ -231,6 +270,7 @@ internal fun EngineSettingsCard(
         StudioSegmentedControl(
             items = listOf(1 to "1", 2 to "2", 3 to "3", 4 to "4", 5 to "5"),
             selected = settings.multiPv,
+            recommended = deviceProfile.recommendedMultiPv,
             onSelect = { n -> onUpdateSettings { s -> s.copy(multiPv = n) } },
             modifier = Modifier.testTag("settings_multipv"),
         )
@@ -250,6 +290,7 @@ internal fun EngineSettingsCard(
         StudioSegmentedControl(
             items = listOf(0 to "Depth", 250 to "0.25s", 500 to "0.5s", 1000 to "1s", 2000 to "2s", 5000 to "5s"),
             selected = listOf(0, 250, 500, 1000, 2000, 5000).minByOrNull { abs(it - settings.searchTimeMs) } ?: 0,
+            recommended = deviceProfile.recommendedSearchTimeMs,
             onSelect = { ms -> onUpdateSettings { s -> s.copy(searchTimeMs = ms) } },
             modifier = Modifier.testTag("settings_search_time"),
         )
@@ -270,6 +311,7 @@ internal fun EngineSettingsCard(
         StudioSegmentedControl(
             items = listOf(10 to "Quick 10", 12 to "Std 12", 16 to "Deep 16", 20 to "Max 20"),
             selected = settings.depth,
+            recommended = deviceProfile.recommendedDepth,
             onSelect = { d ->
                 depthDraft = d.toFloat()
                 onUpdateSettings { s -> s.copy(depth = d) }
@@ -317,6 +359,7 @@ internal fun EngineSettingsCard(
         StudioSegmentedControl(
             items = listOf(1 to "1", 2 to "2", 3 to "3", 4 to "4"),
             selected = settings.threads,
+            recommended = deviceProfile.recommendedThreads,
             onSelect = { t -> onUpdateSettings { s -> s.copy(threads = t) } },
             modifier = Modifier.testTag("settings_threads"),
         )
@@ -333,6 +376,7 @@ internal fun EngineSettingsCard(
         StudioSegmentedControl(
             items = listOf(16 to "16", 32 to "32", 64 to "64", 128 to "128", 256 to "256"),
             selected = settings.hashMb,
+            recommended = deviceProfile.recommendedHashMb,
             onSelect = { mb -> onUpdateSettings { s -> s.copy(hashMb = mb) } },
             modifier = Modifier.testTag("settings_hash_mb"),
         )

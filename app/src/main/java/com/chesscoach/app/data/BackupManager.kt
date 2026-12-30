@@ -19,6 +19,7 @@ class BackupManager(
     private val settingsStore: SettingsStore,
     private val gameStore: GameStore,
     private val drillStore: DrillDeckStore,
+    private val reviewCacheStore: ReviewCacheStore? = null,
 ) {
     private val progressFile = File(File(context.filesDir, "chesscoach"), "progress.txt")
 
@@ -42,6 +43,10 @@ class BackupManager(
                     for ((name, bytes) in gameStore.loadAllRawFiles()) {
                         writeEntry(zip, "games/$name", bytes)
                     }
+                    // 5. reviews/*.review.json (up to 10 most recent saved reviews)
+                    reviewCacheStore?.loadAllRawFiles()?.forEach { (name, bytes) ->
+                        writeEntry(zip, "reviews/$name", bytes)
+                    }
                 }
             }
             BackupResult.Success("Backup exported.")
@@ -59,6 +64,8 @@ class BackupManager(
             var parsedSettings: CoachSettings? = null
             var parsedDrills: DrillDeckState? = null
             val parsedGames = mutableListOf<SavedGameRecord>()
+            val parsedReviews = mutableListOf<GameReviewCache>()
+            var hasReviewEntries = false
             var recognizedCount = 0
 
             // Read & validate everything before touching any live file!
@@ -93,6 +100,13 @@ class BackupManager(
                                     parsedGames += rec
                                     recognizedCount++
                                 }
+                                name.startsWith("reviews/") && name.endsWith(".review.json") -> {
+                                    hasReviewEntries = true
+                                    GameReviewCache.fromJson(JSONObject(bytes.toString(Charsets.UTF_8)))?.let {
+                                        parsedReviews += it
+                                    }
+                                    recognizedCount++
+                                }
                             }
                         }
                         zip.closeEntry()
@@ -123,6 +137,9 @@ class BackupManager(
             parsedDrills?.let { drillStore.save(it) }
             if (parsedGames.isNotEmpty() || recognizedCount > 0) {
                 gameStore.replaceAll(parsedGames)
+            }
+            if (hasReviewEntries) {
+                reviewCacheStore?.replaceAll(parsedReviews)
             }
 
             BackupResult.Success("Backup restored.")

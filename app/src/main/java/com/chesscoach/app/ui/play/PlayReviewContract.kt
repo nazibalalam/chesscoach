@@ -45,6 +45,7 @@ data class PlayReviewUiState(
     val engineThinking: Boolean,
     val liveEvaluating: Boolean,
     val reviewProgress: Pair<Int, Int>?,
+    val reviewSettingsMismatch: String? = null,
     val hint: HintDto?,
     val posAnalysis: PosAnalysisDto?,
     val threatsHtml: String?,
@@ -151,6 +152,8 @@ interface PlayReviewActions {
 
     fun onRequestHint()
     fun onRunFullReview()
+    fun onReReviewGame()
+    fun onDismissReviewMismatch()
     fun onAnalyzePosition()
     fun onShowThreats()
     fun onPlayFromHere()
@@ -274,6 +277,7 @@ fun rememberPlayReviewBinding(
     val engineThinking by engine.engineThinking.collectAsState()
     val liveEvaluating by review.liveEvaluating.collectAsState()
     val reviewProgress by review.reviewProgress.collectAsState()
+    val reviewSettingsMismatch by review.reviewSettingsMismatch.collectAsState()
     val hint by review.hint.collectAsState()
     val posAnalysis by review.posAnalysis.collectAsState()
     val threatsHtml by review.threatsHtml.collectAsState()
@@ -313,6 +317,7 @@ fun rememberPlayReviewBinding(
         engineThinking = engineThinking,
         liveEvaluating = liveEvaluating,
         reviewProgress = reviewProgress,
+        reviewSettingsMismatch = reviewSettingsMismatch,
         hint = hint,
         posAnalysis = posAnalysis,
         threatsHtml = threatsHtml,
@@ -418,6 +423,8 @@ fun rememberPlayReviewBinding(
             override fun onSelectPanelTab(tab: PlayPanelTab) = onSelectPanelTab(tab)
             override fun onRequestHint() = review.requestHint()
             override fun onRunFullReview() = review.runFullReview()
+            override fun onReReviewGame() = review.reReviewGame()
+            override fun onDismissReviewMismatch() = review.dismissReviewMismatch()
             override fun onAnalyzePosition() = review.analyzePosition()
             override fun onShowThreats() = review.showThreats()
             override fun onPlayFromHere() = game.playFromHere()

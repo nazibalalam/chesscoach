@@ -1,8 +1,10 @@
 # ninja log v5
-3	2756	1798634653956840862	chesscoach_core/CMakeFiles/chesscoach_core.dir/src/engine/engine_unit.cpp.o	5d0d94813a4480cb
-34	3154	1798634700261133667	chesscoach_core/CMakeFiles/chesscoach_core.dir/src/coaching/coaching_unit.cpp.o	9f79d876be4ad78e
-35	4455	1798634701545494707	chesscoach_core/CMakeFiles/chesscoach_core.dir/src/learning/learning_unit.cpp.o	ffe6aa5205bead71
-32	26268	1798634723186574582	chesscoach_core/CMakeFiles/chesscoach_core.dir/src/session/session_coaching.cpp.o	8fd8721a2075b706
-26268	26311	1798634723415928142	chesscoach_core/libchesscoach_core.a	d7fa1476bf60ef29
-31	52987	1798634749608619974	CMakeFiles/chesscoach_native.dir/native_bridge.cpp.o	7fae5c55b2708df8
-52987	53143	1798634750172569137	/app/applet/app/build/intermediates/cxx/Debug/3t5qj1m5/obj/arm64-v8a/libchesscoach_native.so	82ff579e2eece0d0
+2	6044	1798649755658588556	chesscoach_core/CMakeFiles/chesscoach_core.dir/src/engine/engine_unit.cpp.o	5d0d94813a4480cb
+4	7238	1798649756853296719	chesscoach_core/CMakeFiles/chesscoach_core.dir/src/coaching/coaching_unit.cpp.o	9f79d876be4ad78e
+6	8842	1798649758454530687	chesscoach_core/CMakeFiles/chesscoach_core.dir/src/learning/learning_unit.cpp.o	ffe6aa5205bead71
+1	33239	1798649782653277911	chesscoach_core/CMakeFiles/chesscoach_core.dir/src/session/session_coaching.cpp.o	8fd8721a2075b706
+33239	33325	1798649782939480692	chesscoach_core/libchesscoach_core.a	d7fa1476bf60ef29
+0	60128	1798649809262282131	CMakeFiles/chesscoach_native.dir/native_bridge.cpp.o	7fae5c55b2708df8
+60128	60240	1798649809806262215	/app/applet/app/build/intermediates/cxx/Debug/3t5qj1m5/obj/arm64-v8a/libchesscoach_native.so	82ff579e2eece0d0
+80	46684	1798652012222796194	CMakeFiles/chesscoach_native.dir/native_bridge.cpp.o	7fae5c55b2708df8
+46685	46782	1798652012721578726	/app/applet/app/build/intermediates/cxx/Debug/3t5qj1m5/obj/arm64-v8a/libchesscoach_native.so	82ff579e2eece0d0

@@ -191,7 +191,14 @@ class BoardInputController(
             GameBridge.setGameMeta(parsed.gameId, parsed.gameTitle, true, true) ?: parsed
         } else parsed
 
-        state.applySnapshot(finalSnap)
+        val prevSnap = state._snapshot.value
+        val branchChanged = state.branchKeyFor(finalSnap) != state.branchKeyFor(prevSnap) ||
+            state.lineHashFor(finalSnap) != state.lineHashFor(prevSnap)
+        if (branchChanged) {
+            state.hydrateSavedReviewForCurrentBranch(finalSnap)
+        } else {
+            state.applySnapshot(finalSnap)
+        }
         state.persistCurrentGameLocked()
         state.refreshSavedGamesLocked()
         state.refreshAllLegalMovesLocked()
@@ -251,8 +258,7 @@ class BoardInputController(
         state.clearOverlays()
         scope.launch(runtime.stateDispatcher) {
             GameBridge.goTo(ply)?.let {
-                state.applySnapshot(it)
-                state.refreshAllLegalMovesLocked()
+                applyNavSnapshot(it)
                 if (it.cursor > 0) review.reviewPlyOnce(it.sessionId, it.cursor - 1)
                 review.maybeAutoHint(it)
             }
@@ -266,8 +272,7 @@ class BoardInputController(
         state.clearOverlays()
         scope.launch(runtime.stateDispatcher) {
             GameBridge.goToNode(nodeId)?.let {
-                state.applySnapshot(it)
-                state.refreshAllLegalMovesLocked()
+                applyNavSnapshot(it)
                 if (it.cursor > 0) review.reviewPlyOnce(it.sessionId, it.cursor - 1)
                 review.maybeAutoHint(it)
             }
@@ -281,8 +286,7 @@ class BoardInputController(
         state.clearOverlays()
         scope.launch(runtime.stateDispatcher) {
             GameBridge.returnToGame()?.let {
-                state.applySnapshot(it)
-                state.refreshAllLegalMovesLocked()
+                applyNavSnapshot(it)
                 if (it.cursor > 0) review.reviewPlyOnce(it.sessionId, it.cursor - 1)
                 review.maybeAutoHint(it)
             }
@@ -297,8 +301,7 @@ class BoardInputController(
         EngineBridge.cancelActiveWork()
         scope.launch(runtime.stateDispatcher) {
             GameBridge.deleteVariation()?.let {
-                state.applySnapshot(it)
-                state.refreshAllLegalMovesLocked()
+                applyNavSnapshot(it)
                 if (it.statusNote.isNotEmpty()) state._toast.value = it.statusNote
                 if (it.cursor > 0) review.reviewPlyOnce(it.sessionId, it.cursor - 1)
                 review.maybeAutoHint(it)
@@ -313,8 +316,7 @@ class BoardInputController(
         state.clearOverlays()
         scope.launch(runtime.stateDispatcher) {
             GameBridge.stepBack()?.let {
-                state.applySnapshot(it)
-                state.refreshAllLegalMovesLocked()
+                applyNavSnapshot(it)
                 if (it.cursor > 0) review.reviewPlyOnce(it.sessionId, it.cursor - 1)
             }
         }
@@ -327,12 +329,27 @@ class BoardInputController(
         state.clearOverlays()
         scope.launch(runtime.stateDispatcher) {
             GameBridge.stepFwd()?.let {
-                state.applySnapshot(it)
-                state.refreshAllLegalMovesLocked()
+                applyNavSnapshot(it)
                 if (it.cursor > 0) review.reviewPlyOnce(it.sessionId, it.cursor - 1)
                 review.maybeAutoHint(it)
             }
         }
+    }
+
+    private fun applyNavSnapshot(next: com.chesscoach.app.nativebridge.SessionSnapshot) {
+        val prev = state._snapshot.value
+        val branchChanged = state.branchKeyFor(next) != state.branchKeyFor(prev) ||
+            state.lineHashFor(next) != state.lineHashFor(prev)
+        if (branchChanged) {
+            if (state.reviewSessionId == next.sessionId) {
+                state.reviewSessionId = -1
+                state._reviewProgress.value = null
+            }
+            state.hydrateSavedReviewForCurrentBranch(next)
+        } else {
+            state.applySnapshot(next)
+        }
+        state.refreshAllLegalMovesLocked()
     }
 
     fun flipBoard() {

@@ -1,0 +1,2 @@
+/app/applet/app/src/main/cpp/CMakeLists.txt
+/app/applet/core/CMakeLists.txt

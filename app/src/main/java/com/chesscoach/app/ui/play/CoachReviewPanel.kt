@@ -279,16 +279,21 @@ fun CoachPanel(
             }
 
             else -> {
+                val rp = state.reviewProgress
                 StudioEmptyState(
                     icon = Icons.Outlined.AutoAwesome,
-                    title = if (snap.totalPlies == 0) "Ready to play" else "Position unreviewed",
-                    description = if (snap.totalPlies == 0) {
-                        "Make a move on the board or start a new game to get real-time coaching."
-                    } else {
-                        "Run Review game or step through moves to inspect evaluations and explanations."
+                    title = when {
+                        rp != null -> "Queued for review…"
+                        snap.totalPlies == 0 -> "Ready to play"
+                        else -> "Position unreviewed"
                     },
-                    actionLabel = if (snap.totalPlies > 0 && !snap.allReviewed) "Review game" else null,
-                    onAction = if (snap.totalPlies > 0 && !snap.allReviewed) actions::onRunFullReview else null,
+                    description = when {
+                        rp != null -> "Move ${rp.first} of ${rp.second} done. Earlier moves are already ready to inspect while this one finishes."
+                        snap.totalPlies == 0 -> "Make a move on the board or start a new game to get real-time coaching."
+                        else -> "Run Review game or step through moves to inspect evaluations and explanations."
+                    },
+                    actionLabel = if (rp == null && snap.totalPlies > 0 && !snap.allReviewed) "Review game" else null,
+                    onAction = if (rp == null && snap.totalPlies > 0 && !snap.allReviewed) actions::onRunFullReview else null,
                 )
             }
         }

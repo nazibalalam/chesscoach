@@ -1,0 +1,34 @@
+{
+  "buildFiles": [
+    "/app/applet/app/src/main/cpp/CMakeLists.txt",
+    "/app/applet/core/CMakeLists.txt"
+  ],
+  "cleanCommandsComponents": [
+    [
+      "/opt/android/sdk/cmake/3.22.1/bin/ninja",
+      "-C",
+      "/app/applet/app/.cxx/Debug/3t5qj1m5/arm64-v8a",
+      "clean"
+    ]
+  ],
+  "buildTargetsCommandComponents": [
+    "/opt/android/sdk/cmake/3.22.1/bin/ninja",
+    "-C",
+    "/app/applet/app/.cxx/Debug/3t5qj1m5/arm64-v8a",
+    "{LIST_OF_TARGETS_TO_BUILD}"
+  ],
+  "libraries": {
+    "chesscoach_native::@6890427a1f51a3e7e1df": {
+      "artifactName": "chesscoach_native",
+      "abi": "arm64-v8a",
+      "output": "/app/applet/app/build/intermediates/cxx/Debug/3t5qj1m5/obj/arm64-v8a/libchesscoach_native.so",
+      "runtimeFiles": []
+    },
+    "chesscoach_core::@e90e183698ad81dfba46": {
+      "artifactName": "chesscoach_core",
+      "abi": "arm64-v8a",
+      "output": "/app/applet/app/.cxx/Debug/3t5qj1m5/arm64-v8a/chesscoach_core/libchesscoach_core.a",
+      "runtimeFiles": []
+    }
+  }
+}

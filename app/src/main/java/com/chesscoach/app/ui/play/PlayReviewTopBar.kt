@@ -1,5 +1,15 @@
 package com.chesscoach.app.ui.play
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -12,11 +22,14 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -33,6 +46,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.RectangleShape
@@ -40,6 +54,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.chesscoach.app.state.PlayPanelTab
 import com.chesscoach.app.ui.components.LocalMotionPreferences
 import com.chesscoach.app.ui.studio.StudioButton
 import com.chesscoach.app.ui.studio.StudioButtonVariant
@@ -223,22 +238,133 @@ internal fun PlayStatusBanners(
     state: PlayReviewUiState,
     actions: PlayReviewActions,
 ) {
-    val c = LocalThemeSpec.current.colors
+    val spec = LocalThemeSpec.current
+    val c = spec.colors
+    val ambient = LocalMotionPreferences.current.ambientAnimationsEnabled
 
+    // Floating re-review bubble when saved review settings differ from current settings.
+    AnimatedVisibility(
+        visible = state.reviewSettingsMismatch != null && state.reviewProgress == null,
+        enter = expandVertically() + fadeIn(),
+        exit = shrinkVertically() + fadeOut(),
+    ) {
+        val reason = state.reviewSettingsMismatch ?: return@AnimatedVisibility
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = StudioMetrics.SpaceMd, vertical = StudioMetrics.SpaceXs),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .studioSurface(
+                        role = SurfaceRole.Raised,
+                        shape = RoundedCornerShape(spec.shapes.xl),
+                        borderWidth = StudioMetrics.Hairline,
+                        overrideBaseColor = c.warningSoft,
+                        overrideBorderColor = c.warning.copy(alpha = 0.45f),
+                    )
+                    .padding(start = StudioMetrics.SpaceSm, end = StudioMetrics.Space2xs, top = 4.dp, bottom = 4.dp)
+                    .testTag("rereview_bubble"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceXs),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.AutoAwesome,
+                    contentDescription = null,
+                    tint = c.warning,
+                    modifier = Modifier.size(18.dp),
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Re-review recommended",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = c.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = reason,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = c.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                StudioButton(
+                    label = "Re-review",
+                    variant = StudioButtonVariant.Primary,
+                    compact = true,
+                    onClick = actions::onReReviewGame,
+                    modifier = Modifier.testTag("rereview_bubble_button"),
+                )
+                IconButton(
+                    onClick = actions::onDismissReviewMismatch,
+                    modifier = Modifier.testTag("rereview_bubble_dismiss"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Dismiss re-review reminder",
+                        tint = c.textSecondary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        }
+    }
+
+    // Compact live progress strip during streaming review; tapping jumps to the live summary.
     state.reviewProgress?.let { (cur, total) ->
+        val pulseAlpha = if (ambient) {
+            val inf = rememberInfiniteTransition(label = "reviewLiveDot")
+            val a by inf.animateFloat(
+                initialValue = 0.35f,
+                targetValue = 1f,
+                animationSpec = infiniteRepeatable(tween(750), RepeatMode.Reverse),
+                label = "reviewLiveDotAlpha",
+            )
+            a
+        } else {
+            1f
+        }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .studioSurface(role = SurfaceRole.Raised, shape = RectangleShape, borderWidth = 0.dp)
-                .padding(horizontal = StudioMetrics.SpaceMd, vertical = StudioMetrics.SpaceXs),
-            verticalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceXs),
+                .clickable { actions.onSelectPanelTab(PlayPanelTab.SUMMARY) }
+                .padding(horizontal = StudioMetrics.SpaceMd, vertical = StudioMetrics.SpaceXs)
+                .testTag("live_review_banner"),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Reviewing game…", style = MaterialTheme.typography.labelMedium, color = c.textPrimary)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceXs),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .alpha(pulseAlpha)
+                            .clip(CircleShape)
+                            .background(c.accent),
+                    )
+                    Text(
+                        text = if (state.panelTab == PlayPanelTab.SUMMARY) {
+                            "Analyzing live · inspect finished moves now"
+                        } else {
+                            "Analyzing live · tap for running summary"
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = c.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 Text(
                     "$cur / $total",
                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily, fontFeatureSettings = "tnum"),
@@ -286,7 +412,7 @@ internal fun PlayStatusBanners(
         }
     }
 
-    if (state.engineThinking && state.reviewProgress == null && LocalMotionPreferences.current.ambientAnimationsEnabled) {
+    if (state.engineThinking && state.reviewProgress == null && ambient) {
         LinearProgressIndicator(
             color = c.accent,
             trackColor = c.inset,

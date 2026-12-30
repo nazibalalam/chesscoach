@@ -361,6 +361,11 @@ Java_com_chesscoach_app_nativebridge_NativeBridge_nativeGetSummary(JNIEnv *env, 
 }
 
 JNIEXPORT jstring JNICALL
+Java_com_chesscoach_app_nativebridge_NativeBridge_nativeGetReviewAt(JNIEnv *env, jobject, jint ply) {
+	return safeCall(env, [&] { return core().getReviewAtJson(ply); });
+}
+
+JNIEXPORT jstring JNICALL
 Java_com_chesscoach_app_nativebridge_NativeBridge_nativeValidateImport(JNIEnv *env, jobject, jstring text) {
 	return safeCall(env, [&] { return core().validateImportJson(fromJString(env, text)); });
 }
@@ -453,6 +458,11 @@ Java_com_chesscoach_app_nativebridge_NativeBridge_nativeGetProgress(JNIEnv *env,
 JNIEXPORT jstring JNICALL
 Java_com_chesscoach_app_nativebridge_NativeBridge_nativeSaveProgress(JNIEnv *env, jobject) {
 	return safeCall(env, [&] { return core().saveProgressJson(); });
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_chesscoach_app_nativebridge_NativeBridge_nativeRecordCurrentGameProgress(JNIEnv *env, jobject, jint sessionId) {
+	return safeCall(env, [&] { return core().recordCurrentGameProgressJson(sessionId); });
 }
 
 } // extern "C"

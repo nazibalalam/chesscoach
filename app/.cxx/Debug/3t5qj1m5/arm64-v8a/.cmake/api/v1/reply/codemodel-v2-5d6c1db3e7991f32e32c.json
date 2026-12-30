@@ -6,6 +6,10 @@
 			[
 				{
 					"build" : ".",
+					"childIndexes" : 
+					[
+						1
+					],
 					"jsonFile" : "directory-.-Debug-f5ebdc15457944623624.json",
 					"minimumCMakeVersion" : 
 					{
@@ -13,6 +17,21 @@
 					},
 					"projectIndex" : 0,
 					"source" : ".",
+					"targetIndexes" : 
+					[
+						1
+					]
+				},
+				{
+					"build" : "chesscoach_core",
+					"jsonFile" : "directory-chesscoach_core-Debug-a0e10eb55816f222fb74.json",
+					"minimumCMakeVersion" : 
+					{
+						"string" : "3.22.1"
+					},
+					"parentIndex" : 0,
+					"projectIndex" : 1,
+					"source" : "/app/applet/core",
 					"targetIndexes" : 
 					[
 						0
@@ -23,11 +42,27 @@
 			"projects" : 
 			[
 				{
+					"childIndexes" : 
+					[
+						1
+					],
 					"directoryIndexes" : 
 					[
 						0
 					],
 					"name" : "chesscoach_native",
+					"targetIndexes" : 
+					[
+						1
+					]
+				},
+				{
+					"directoryIndexes" : 
+					[
+						1
+					],
+					"name" : "chesscoach_core",
+					"parentIndex" : 0,
 					"targetIndexes" : 
 					[
 						0
@@ -37,9 +72,16 @@
 			"targets" : 
 			[
 				{
+					"directoryIndex" : 1,
+					"id" : "chesscoach_core::@e90e183698ad81dfba46",
+					"jsonFile" : "target-chesscoach_core-Debug-6a51e3344aceba405c30.json",
+					"name" : "chesscoach_core",
+					"projectIndex" : 1
+				},
+				{
 					"directoryIndex" : 0,
 					"id" : "chesscoach_native::@6890427a1f51a3e7e1df",
-					"jsonFile" : "target-chesscoach_native-Debug-70f6fc325eb6f11dcf23.json",
+					"jsonFile" : "target-chesscoach_native-Debug-420fa10174a20d275648.json",
 					"name" : "chesscoach_native",
 					"projectIndex" : 0
 				}

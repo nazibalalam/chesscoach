@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -277,6 +279,7 @@ fun <T> StudioSegmentedControl(
     selected: T,
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
+    recommended: T? = null,
 ) {
     val spec = LocalThemeSpec.current
     val c = spec.colors
@@ -294,6 +297,7 @@ fun <T> StudioSegmentedControl(
     ) {
         items.forEach { (id, label) ->
             val isSelected = id == selected
+            val isRecommended = recommended != null && id == recommended
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -322,6 +326,17 @@ fun <T> StudioSegmentedControl(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(horizontal = StudioMetrics.SpaceXs),
                 )
+                if (isRecommended) {
+                    Icon(
+                        imageVector = Icons.Rounded.Star,
+                        contentDescription = "Recommended for this device",
+                        tint = c.warning,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = 2.dp, end = 2.dp)
+                            .size(10.dp),
+                    )
+                }
             }
         }
     }

@@ -1,9 +1,12 @@
 package com.chesscoach.app.state
 
+import com.chesscoach.app.data.BranchReviewCache
 import com.chesscoach.app.data.CoachSettings
 import com.chesscoach.app.data.DrillDeckState
 import com.chesscoach.app.data.GameStore
 import com.chesscoach.app.data.OpeningDrillItem
+import com.chesscoach.app.data.ReviewCacheStore
+import com.chesscoach.app.data.ReviewFingerprint
 import com.chesscoach.app.data.SavedGameRecord
 import com.chesscoach.app.data.ThreatDrillItem
 import com.chesscoach.app.nativebridge.AskChatItem
@@ -22,11 +25,14 @@ import com.chesscoach.app.nativebridge.PuzzleDto
 import com.chesscoach.app.nativebridge.PuzzleThemeDto
 import com.chesscoach.app.nativebridge.QuizQuestionDto
 import com.chesscoach.app.nativebridge.ReviewBridge
+import com.chesscoach.app.nativebridge.ReviewCacheCodec
+import com.chesscoach.app.nativebridge.ReviewDto
 import com.chesscoach.app.nativebridge.SessionSnapshot
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.security.MessageDigest
 
 /**
  * Shared reactive state container owned by [com.chesscoach.app.ChessCoachViewModel].
@@ -34,6 +40,7 @@ import kotlinx.coroutines.flow.asStateFlow
  */
 class SessionStateHolder(
     private val gameStore: GameStore,
+    val reviewCacheStore: ReviewCacheStore,
 ) {
     val _tab = MutableStateFlow(AppTab.PLAY)
     val tab: StateFlow<AppTab> = _tab.asStateFlow()
@@ -90,6 +97,9 @@ class SessionStateHolder(
 
     val _reviewProgress = MutableStateFlow<Pair<Int, Int>?>(null)
     val reviewProgress: StateFlow<Pair<Int, Int>?> = _reviewProgress.asStateFlow()
+
+    val _reviewSettingsMismatch = MutableStateFlow<String?>(null)
+    val reviewSettingsMismatch: StateFlow<String?> = _reviewSettingsMismatch.asStateFlow()
 
     val _hint = MutableStateFlow<HintDto?>(null)
     val hint: StateFlow<HintDto?> = _hint.asStateFlow()
@@ -202,6 +212,144 @@ class SessionStateHolder(
     @Volatile
     var reviewSessionId: Int = -1
 
+    // In-memory overlay for the active game's saved review branch ("main" or "var:<hash>").
+    private val reviewCacheLock = Any()
+    private var activeCachedGameId: String? = null
+    private var activeCachedBranch: BranchReviewCache? = null
+    private var decodedCachedReviews: Map<Int, ReviewDto> = emptyMap()
+    private var cachedSummary: GameSummaryDto? = null
+    private val dismissedMismatchKeys = mutableSetOf<String>()
+
+    fun currentFingerprint(): ReviewFingerprint {
+        val st = _settings.value
+        return ReviewFingerprint(
+            depth = st.depth,
+            searchTimeMs = st.searchTimeMs,
+            multiPv = st.multiPv,
+            level = st.level,
+        )
+    }
+
+    fun branchKeyFor(snap: SessionSnapshot): String =
+        if (!snap.inVariation) ReviewCacheStore.MAIN_BRANCH_KEY
+        else "var:${lineHashFor(snap)}"
+
+    fun lineHashFor(snap: SessionSnapshot): String {
+        val raw = buildString {
+            append(snap.startFen)
+            append('|')
+            for (i in snap.moves.indices) {
+                if (i > 0) append(',')
+                append(snap.moves[i].uci)
+            }
+        }
+        val digest = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8))
+        return buildString(16) {
+            for (i in 0 until 8) {
+                append(((digest[i].toInt() and 0xFF) or 0x100).toString(16).substring(1))
+            }
+        }
+    }
+
+    fun activeBranchCache(): BranchReviewCache? = synchronized(reviewCacheLock) { activeCachedBranch }
+
+    fun activeDecodedCachedReviews(): Map<Int, ReviewDto> = synchronized(reviewCacheLock) { decodedCachedReviews }
+
+    fun isStatsAlreadyRecorded(gameId: String, branchKey: String, lineHash: String): Boolean {
+        val saved = reviewCacheStore.loadGameReviews(gameId)?.branches?.get(branchKey) ?: return false
+        return saved.lineHash == lineHash && saved.statsRecorded
+    }
+
+    fun clearActiveReviewCache() {
+        synchronized(reviewCacheLock) {
+            activeCachedGameId = null
+            activeCachedBranch = null
+            decodedCachedReviews = emptyMap()
+            cachedSummary = null
+        }
+        _reviewSettingsMismatch.value = null
+    }
+
+    /**
+     * Loads any saved review matching the active game + branch ("main" or variation).
+     * Never mixes a main-line review into a variation branch or vice versa.
+     */
+    fun hydrateSavedReviewForCurrentBranch(snap: SessionSnapshot) {
+        val branchKey = branchKeyFor(snap)
+        val lineHash = lineHashFor(snap)
+        val branch = if (snap.totalPlies > 0) {
+            reviewCacheStore.loadGameReviews(snap.gameId)?.branches?.get(branchKey)
+                ?.takeIf { it.lineHash == lineHash && it.reviewsByPlyJson.isNotEmpty() }
+        } else {
+            null
+        }
+        if (branch == null) {
+            clearActiveReviewCache()
+            applySnapshot(snap)
+            return
+        }
+        val decodedReviews = buildMap {
+            for ((ply, json) in branch.reviewsByPlyJson) {
+                ReviewCacheCodec.decodeReview(json)?.let { put(ply, it) }
+            }
+        }
+        val decodedSummary = branch.summaryJson?.let(ReviewCacheCodec::decodeSummary)
+        synchronized(reviewCacheLock) {
+            activeCachedGameId = snap.gameId
+            activeCachedBranch = branch
+            decodedCachedReviews = decodedReviews
+            cachedSummary = decodedSummary
+        }
+        refreshReviewMismatchForCurrentSettings()
+        applySnapshot(snap)
+    }
+
+    /** Stores a branch review snapshot and updates the active in-memory overlay immediately. */
+    fun saveAndActivateBranchReview(
+        gameId: String,
+        branch: BranchReviewCache,
+        decodedReviews: Map<Int, ReviewDto>,
+        summary: GameSummaryDto?,
+    ) {
+        reviewCacheStore.saveBranch(gameId, branch)
+        synchronized(reviewCacheLock) {
+            if (_snapshot.value.gameId == gameId && branchKeyFor(_snapshot.value) == branch.branchKey) {
+                activeCachedGameId = gameId
+                activeCachedBranch = branch
+                decodedCachedReviews = decodedReviews
+                cachedSummary = summary
+            }
+        }
+        refreshReviewMismatchForCurrentSettings()
+    }
+
+    fun dismissReviewMismatch() {
+        val key = synchronized(reviewCacheLock) {
+            val branch = activeCachedBranch ?: return
+            val gid = activeCachedGameId ?: return
+            "$gid|${branch.branchKey}|${branch.fingerprint}|${currentFingerprint()}"
+        }
+        synchronized(reviewCacheLock) { dismissedMismatchKeys += key }
+        _reviewSettingsMismatch.value = null
+    }
+
+    fun clearReviewMismatch() {
+        _reviewSettingsMismatch.value = null
+    }
+
+    fun refreshReviewMismatchForCurrentSettings() {
+        val current = currentFingerprint()
+        val label = synchronized(reviewCacheLock) {
+            val branch = activeCachedBranch ?: return@synchronized null
+            val gid = activeCachedGameId ?: return@synchronized null
+            if (branch.reviewsByPlyJson.isEmpty()) return@synchronized null
+            val key = "$gid|${branch.branchKey}|${branch.fingerprint}|$current"
+            if (key in dismissedMismatchKeys) return@synchronized null
+            branch.fingerprint.diffLabel(current)
+        }
+        _reviewSettingsMismatch.value = label
+    }
+
     fun shouldAutoPlayEngineTurn(snap: SessionSnapshot): Boolean {
         if (!snap.isEngineTurn || snap.gameOver || snap.cursor != snap.totalPlies) return false
         if (_customMoveForEngine.value) return false
@@ -215,8 +363,65 @@ class SessionStateHolder(
     }
 
     fun applySnapshot(snap: SessionSnapshot) {
-        _snapshot.value = snap
-        _summary.value = ReviewBridge.getSummary()
+        val merged = mergeCachedOverlay(snap)
+        _snapshot.value = merged
+        val liveSummary = ReviewBridge.getSummary()
+        val streamingActive = reviewSessionId == snap.sessionId
+        val resolvedSummary = synchronized(reviewCacheLock) {
+            val matchesCache = activeCachedGameId == snap.gameId &&
+                activeCachedBranch?.branchKey == branchKeyFor(snap) &&
+                activeCachedBranch?.lineHash == lineHashFor(snap)
+            when {
+                streamingActive -> liveSummary
+                matchesCache && cachedSummary != null && (!liveSummary.hasAnyReview || !snap.allReviewed) -> cachedSummary
+                else -> liveSummary
+            }
+        }
+        _summary.value = resolvedSummary
+    }
+
+    private fun mergeCachedOverlay(snap: SessionSnapshot): SessionSnapshot {
+        val (branch, cachedReviews) = synchronized(reviewCacheLock) {
+            val matches = activeCachedGameId == snap.gameId &&
+                activeCachedBranch?.branchKey == branchKeyFor(snap) &&
+                activeCachedBranch?.lineHash == lineHashFor(snap)
+            if (matches) activeCachedBranch to decodedCachedReviews else null to emptyMap()
+        }
+        if (branch == null || cachedReviews.isEmpty()) return snap
+        val mergedMoves = snap.moves.mapIndexed { idx, move ->
+            val cr = cachedReviews[idx]
+            if (move.reviewed || cr == null) {
+                move
+            } else {
+                move.copy(
+                    reviewed = true,
+                    cls = cr.cls,
+                    symbol = cr.symbol,
+                    color = cr.color,
+                    theme = cr.theme,
+                    drop = cr.drop,
+                    bestSan = cr.bestSan,
+                    bestUci = cr.bestUci,
+                    leftBook = cr.leftBook,
+                    theoryMoves = cr.theoryMoves,
+                    beforeFen = cr.beforeFen,
+                )
+            }
+        }
+        val mergedAllReviewed = mergedMoves.isNotEmpty() && mergedMoves.all { it.reviewed }
+        val mergedReview = snap.review ?: if (snap.cursor > 0) cachedReviews[snap.cursor - 1] else null
+        val mergedGraph = if (branch.evalGraph.isNotEmpty()) {
+            val size = maxOf(snap.evalGraph.size, branch.evalGraph.size)
+            List(size) { i -> snap.evalGraph.getOrNull(i) ?: branch.evalGraph.getOrNull(i) }
+        } else {
+            snap.evalGraph
+        }
+        return snap.copy(
+            moves = mergedMoves,
+            allReviewed = mergedAllReviewed,
+            review = mergedReview,
+            evalGraph = mergedGraph,
+        )
     }
 
     fun isCurrentSession(sessionId: Int): Boolean =

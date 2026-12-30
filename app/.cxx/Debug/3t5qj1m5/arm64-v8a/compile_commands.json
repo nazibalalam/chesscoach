@@ -1,0 +1,27 @@
+[
+{
+  "directory": "/app/applet/app/.cxx/Debug/3t5qj1m5/arm64-v8a",
+  "command": "/opt/android/sdk/ndk/28.0.12674087/toolchains/llvm/prebuilt/linux-x86_64/bin/clang++ --target=aarch64-none-linux-android29 --sysroot=/opt/android/sdk/ndk/28.0.12674087/toolchains/llvm/prebuilt/linux-x86_64/sysroot -Dchesscoach_native_EXPORTS -I/app/applet/app/src/main/cpp -I/app/applet/core/include -g -DANDROID -fdata-sections -ffunction-sections -funwind-tables -fstack-protector-strong -no-canonical-prefixes -D_FORTIFY_SOURCE=2 -Wformat -Werror=format-security  -std=c++17 -O2 -fexceptions -frtti -fno-limit-debug-info  -fPIC -O2 -Wall -Wextra -Wno-unused-parameter -fexceptions -frtti -std=c++17 -o CMakeFiles/chesscoach_native.dir/native_bridge.cpp.o -c /app/applet/app/src/main/cpp/native_bridge.cpp",
+  "file": "/app/applet/app/src/main/cpp/native_bridge.cpp"
+},
+{
+  "directory": "/app/applet/app/.cxx/Debug/3t5qj1m5/arm64-v8a",
+  "command": "/opt/android/sdk/ndk/28.0.12674087/toolchains/llvm/prebuilt/linux-x86_64/bin/clang++ --target=aarch64-none-linux-android29 --sysroot=/opt/android/sdk/ndk/28.0.12674087/toolchains/llvm/prebuilt/linux-x86_64/sysroot -I/app/applet/core/include -g -DANDROID -fdata-sections -ffunction-sections -funwind-tables -fstack-protector-strong -no-canonical-prefixes -D_FORTIFY_SOURCE=2 -Wformat -Werror=format-security  -std=c++17 -O2 -fexceptions -frtti -fno-limit-debug-info  -fPIC -O2 -Wall -Wextra -Wno-unused-parameter -fexceptions -frtti -std=c++17 -o chesscoach_core/CMakeFiles/chesscoach_core.dir/src/engine/engine_unit.cpp.o -c /app/applet/core/src/engine/engine_unit.cpp",
+  "file": "/app/applet/core/src/engine/engine_unit.cpp"
+},
+{
+  "directory": "/app/applet/app/.cxx/Debug/3t5qj1m5/arm64-v8a",
+  "command": "/opt/android/sdk/ndk/28.0.12674087/toolchains/llvm/prebuilt/linux-x86_64/bin/clang++ --target=aarch64-none-linux-android29 --sysroot=/opt/android/sdk/ndk/28.0.12674087/toolchains/llvm/prebuilt/linux-x86_64/sysroot -I/app/applet/core/include -g -DANDROID -fdata-sections -ffunction-sections -funwind-tables -fstack-protector-strong -no-canonical-prefixes -D_FORTIFY_SOURCE=2 -Wformat -Werror=format-security  -std=c++17 -O2 -fexceptions -frtti -fno-limit-debug-info  -fPIC -O2 -Wall -Wextra -Wno-unused-parameter -fexceptions -frtti -std=c++17 -o chesscoach_core/CMakeFiles/chesscoach_core.dir/src/coaching/coaching_unit.cpp.o -c /app/applet/core/src/coaching/coaching_unit.cpp",
+  "file": "/app/applet/core/src/coaching/coaching_unit.cpp"
+},
+{
+  "directory": "/app/applet/app/.cxx/Debug/3t5qj1m5/arm64-v8a",
+  "command": "/opt/android/sdk/ndk/28.0.12674087/toolchains/llvm/prebuilt/linux-x86_64/bin/clang++ --target=aarch64-none-linux-android29 --sysroot=/opt/android/sdk/ndk/28.0.12674087/toolchains/llvm/prebuilt/linux-x86_64/sysroot -I/app/applet/core/include -g -DANDROID -fdata-sections -ffunction-sections -funwind-tables -fstack-protector-strong -no-canonical-prefixes -D_FORTIFY_SOURCE=2 -Wformat -Werror=format-security  -std=c++17 -O2 -fexceptions -frtti -fno-limit-debug-info  -fPIC -O2 -Wall -Wextra -Wno-unused-parameter -fexceptions -frtti -std=c++17 -o chesscoach_core/CMakeFiles/chesscoach_core.dir/src/learning/learning_unit.cpp.o -c /app/applet/core/src/learning/learning_unit.cpp",
+  "file": "/app/applet/core/src/learning/learning_unit.cpp"
+},
+{
+  "directory": "/app/applet/app/.cxx/Debug/3t5qj1m5/arm64-v8a",
+  "command": "/opt/android/sdk/ndk/28.0.12674087/toolchains/llvm/prebuilt/linux-x86_64/bin/clang++ --target=aarch64-none-linux-android29 --sysroot=/opt/android/sdk/ndk/28.0.12674087/toolchains/llvm/prebuilt/linux-x86_64/sysroot -I/app/applet/core/include -g -DANDROID -fdata-sections -ffunction-sections -funwind-tables -fstack-protector-strong -no-canonical-prefixes -D_FORTIFY_SOURCE=2 -Wformat -Werror=format-security  -std=c++17 -O2 -fexceptions -frtti -fno-limit-debug-info  -fPIC -O2 -Wall -Wextra -Wno-unused-parameter -fexceptions -frtti -std=c++17 -o chesscoach_core/CMakeFiles/chesscoach_core.dir/src/session/session_coaching.cpp.o -c /app/applet/core/src/session/session_coaching.cpp",
+  "file": "/app/applet/core/src/session/session_coaching.cpp"
+}
+]

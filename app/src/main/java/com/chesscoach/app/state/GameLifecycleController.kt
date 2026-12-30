@@ -67,6 +67,8 @@ class GameLifecycleController(
         state._opponentError.value = null
         state._summary.value = null
         state._askHistory.value = emptyList()
+        state.reviewSessionId = -1
+        state.clearActiveReviewCache()
         state._reviewProgress.value = null
         state._engineThinking.value = false
         state._playPanelTab.value = PlayPanelTab.COACH
@@ -264,6 +266,8 @@ class GameLifecycleController(
         state._opponentError.value = null
         state._summary.value = null
         state._askHistory.value = emptyList()
+        state.reviewSessionId = -1
+        state.clearActiveReviewCache()
         state._reviewProgress.value = null
         state._engineThinking.value = false
         state._playPanelTab.value = PlayPanelTab.COACH
@@ -278,7 +282,7 @@ class GameLifecycleController(
             }
             val snap = GameBridge.restoreGame(rec.toGameExportDto())
             if (snap != null) {
-                state.applySnapshot(snap)
+                state.hydrateSavedReviewForCurrentBranch(snap)
                 state.refreshAllLegalMovesLocked()
                 if (state.shouldAutoPlayEngineTurn(snap)) {
                     engine.maybeRequestOpponentMove(manual = false)
@@ -292,12 +296,15 @@ class GameLifecycleController(
             val deletingActive = (state._snapshot.value.gameId == id)
             if (deletingActive) EngineBridge.cancelActiveWork()
             gameStore.deleteGame(id)
+            state.reviewCacheStore.deleteGameReviews(id)
             val list = gameStore.listGames().games
             state._savedGames.value = list
             if (deletingActive) {
                 state.clearOverlays()
                 state._summary.value = null
                 state._askHistory.value = emptyList()
+                state.reviewSessionId = -1
+                state.clearActiveReviewCache()
                 state._reviewProgress.value = null
                 state._engineThinking.value = false
                 state._opponentError.value = null
@@ -308,7 +315,7 @@ class GameLifecycleController(
                     GameBridge.newGame(runtime.newUuid(), "Analysis", false, 0, state._settings.value.oppElo, false, false)
                 }
                 snap?.let {
-                    state.applySnapshot(it)
+                    state.hydrateSavedReviewForCurrentBranch(it)
                     if (next == null) {
                         state.persistCurrentGameLocked()
                         state.refreshSavedGamesLocked()
@@ -336,6 +343,8 @@ class GameLifecycleController(
         state._opponentError.value = null
         state._summary.value = null
         state._askHistory.value = emptyList()
+        state.reviewSessionId = -1
+        state.clearActiveReviewCache()
         state._reviewProgress.value = null
         state._engineThinking.value = false
         state._safetyNetEnabled.value = false

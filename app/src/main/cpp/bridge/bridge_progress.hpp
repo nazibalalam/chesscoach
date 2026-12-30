@@ -78,4 +78,20 @@ inline std::string BridgeCore::saveProgressJson() {
 	return J::Obj().kv("ok", ok).done();
 }
 
+inline std::string BridgeCore::recordCurrentGameProgressJson(int sessionId) {
+	std::lock_guard<std::mutex> lk(stateMu_);
+	if (sessionId > 0 && meta_.sessionId != sessionId) {
+		return J::Obj().kv("ok", false).done();
+	}
+	Session &s = *session_;
+	bool excluded = meta_.excludedFromProgress || meta_.assisted;
+	if (excluded || !s.allMovesReviewed() || s.moves.size() < 4) {
+		return J::Obj().kv("ok", false).done();
+	}
+	s.progress = sharedProgress_;
+	s.recordGameProgress();
+	sharedProgress_ = s.progress;
+	return J::Obj().kv("ok", true).done();
+}
+
 } // namespace ch::bridge

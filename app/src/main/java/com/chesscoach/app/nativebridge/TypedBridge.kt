@@ -182,6 +182,12 @@ object ReviewBridge {
         ResponseParser.parseThreats(NativeBridge.nativeGetThreats())
 
     fun getSummary(): GameSummaryDto = CoachingParser.parseSummary(NativeBridge.nativeGetSummary())
+
+    fun getReviewAt(ply: Int): ReviewDto? {
+        val raw = NativeBridge.nativeGetReviewAt(ply)
+        if (raw.isBlank() || raw == "null") return null
+        return CoachingParser.parseReview(safeJsonObject(raw))
+    }
 }
 
 object AskBridge {
@@ -236,4 +242,6 @@ object ProgressBridge {
     fun reload(): ActionAckDto = ResponseParser.parseAck(NativeBridge.nativeReloadProgress())
     fun get(): ProgressDto = LearningParser.parseProgress(NativeBridge.nativeGetProgress())
     fun save(): ActionAckDto = ResponseParser.parseAck(NativeBridge.nativeSaveProgress())
+    fun recordCurrentGame(sessionId: Int): ActionAckDto =
+        ResponseParser.parseAck(NativeBridge.nativeRecordCurrentGameProgress(sessionId))
 }

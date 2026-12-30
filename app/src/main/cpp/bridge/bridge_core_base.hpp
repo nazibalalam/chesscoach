@@ -415,6 +415,7 @@ class BridgeCore {
 	std::string analyzePositionJson(int sessionId);
 	std::string getThreatsJson();
 	std::string getSummaryJson();
+	std::string getReviewAtJson(int ply);
 
 	// ---- PGN / FEN import & export (bridge_import.hpp)
 	std::string validateImportJson(const std::string &text);
@@ -441,6 +442,7 @@ class BridgeCore {
 	// ---- Progress (bridge_progress.hpp)
 	std::string getProgressJson();
 	std::string saveProgressJson();
+	std::string recordCurrentGameProgressJson(int sessionId);
 };
 
 } // namespace ch::bridge

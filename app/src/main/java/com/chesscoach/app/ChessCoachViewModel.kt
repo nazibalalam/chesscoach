@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.chesscoach.app.data.BackupManager
 import com.chesscoach.app.data.DrillDeckStore
 import com.chesscoach.app.data.GameStore
+import com.chesscoach.app.data.ReviewCacheStore
 import com.chesscoach.app.data.SettingsStore
 import com.chesscoach.app.nativebridge.EngineBridge
 import com.chesscoach.app.nativebridge.GameBridge
@@ -48,10 +49,11 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
     private val settingsStore = SettingsStore(app)
     private val gameStore = GameStore(app.filesDir)
     private val drillStore = DrillDeckStore(app.filesDir)
-    private val backupManager = BackupManager(app, settingsStore, gameStore, drillStore)
+    private val reviewCacheStore = ReviewCacheStore(app.filesDir)
+    private val backupManager = BackupManager(app, settingsStore, gameStore, drillStore, reviewCacheStore)
 
     private val runtime = EngineRuntime(app)
-    private val state = SessionStateHolder(gameStore)
+    private val state = SessionStateHolder(gameStore, reviewCacheStore)
 
     val progress = ProgressController(viewModelScope, runtime, state)
     val learn = LearnController(viewModelScope, runtime, state, progress)
@@ -116,7 +118,7 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
                 }
 
                 if (parsed != null) {
-                    state.applySnapshot(parsed)
+                    state.hydrateSavedReviewForCurrentBranch(parsed)
                     if (recent == null) state.persistCurrentGameLocked()
                 }
                 state.refreshSavedGamesLocked()

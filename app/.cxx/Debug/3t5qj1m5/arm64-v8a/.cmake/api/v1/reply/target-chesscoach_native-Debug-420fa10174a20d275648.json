@@ -33,13 +33,13 @@
 			{
 				"command" : 1,
 				"file" : 0,
-				"line" : 32,
+				"line" : 31,
 				"parent" : 0
 			},
 			{
 				"command" : 2,
 				"file" : 0,
-				"line" : 22,
+				"line" : 21,
 				"parent" : 0
 			},
 			{
@@ -99,8 +99,8 @@
 					"path" : "/app/applet/app/src/main/cpp"
 				},
 				{
-					"backtrace" : 4,
-					"path" : "/app/applet/app/src/main/cpp/../../../.."
+					"backtrace" : 2,
+					"path" : "/app/applet/core/include"
 				}
 			],
 			"language" : "CXX",
@@ -108,7 +108,7 @@
 			{
 				"backtraces" : 
 				[
-					1
+					2
 				],
 				"standard" : "17"
 			},
@@ -122,6 +122,13 @@
 			}
 		}
 	],
+	"dependencies" : 
+	[
+		{
+			"backtrace" : 2,
+			"id" : "chesscoach_core::@e90e183698ad81dfba46"
+		}
+	],
 	"id" : "chesscoach_native::@6890427a1f51a3e7e1df",
 	"link" : 
 	{
@@ -130,6 +137,11 @@
 			{
 				"fragment" : "-Wl,--build-id=sha1 -Wl,--no-rosegment -Wl,--no-undefined-version -Wl,--fatal-warnings -Wl,--no-undefined -Qunused-arguments  -Wl,-z,max-page-size=16384",
 				"role" : "flags"
+			},
+			{
+				"backtrace" : 2,
+				"fragment" : "chesscoach_core/libchesscoach_core.a",
+				"role" : "libraries"
 			},
 			{
 				"backtrace" : 2,

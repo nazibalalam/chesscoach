@@ -51,6 +51,7 @@ class SettingsLibraryController(
                 GameBridge.setLevel(next.level)
                 GameBridge.snapshot()?.let(state::applySnapshot)
             }
+            state.refreshReviewMismatchForCurrentSettings()
             if (!next.autoHint && prev.autoHint) {
                 state.autoHintJob?.cancel()
                 state.autoHintJob = null
@@ -64,10 +65,6 @@ class SettingsLibraryController(
 
     fun setLevel(level: Int) {
         updateSettings { it.copy(level = level) }
-        val snap = state._snapshot.value
-        if (snap.moves.any { it.reviewed } && snap.coachReady && state._reviewProgress.value == null) {
-            review.runFullReview()
-        }
     }
 
     fun dismissSuggestedLevel(level: Int) {

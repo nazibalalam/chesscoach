@@ -163,6 +163,7 @@ internal object NativeBridge {
     external fun nativeAnalyzePosition(sessionId: Int): String
     external fun nativeGetThreats(): String
     external fun nativeGetSummary(): String
+    external fun nativeGetReviewAt(ply: Int): String
 
     external fun nativeValidateImport(text: String): String
     external fun nativeLoadPgn(gameId: String, title: String, pgnText: String, asSide: Int): String
@@ -191,4 +192,5 @@ internal object NativeBridge {
     external fun nativeAskCoach(sessionId: Int, question: String): String
     external fun nativeGetProgress(): String
     external fun nativeSaveProgress(): String
+    external fun nativeRecordCurrentGameProgress(sessionId: Int): String
 }

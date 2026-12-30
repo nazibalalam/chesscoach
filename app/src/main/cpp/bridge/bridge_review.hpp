@@ -437,6 +437,15 @@ inline std::string BridgeCore::getThreatsJson() {
 	}
 }
 
+inline std::string BridgeCore::getReviewAtJson(int ply) {
+	std::lock_guard<std::mutex> lk(stateMu_);
+	const Session &s = *session_;
+	if (ply < 0 || ply >= (int)s.reviews.size() || ply >= (int)s.has.size() || !s.has[ply]) {
+		return "null";
+	}
+	return serializeReview(s.reviews[ply], ply, s.explainTerms && s.level != Level::Advanced);
+}
+
 inline std::string BridgeCore::getSummaryJson() {
 	std::lock_guard<std::mutex> lk(stateMu_);
 	GameSummary gs = session_->buildSummary();
