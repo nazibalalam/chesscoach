@@ -1,6 +1,7 @@
 {
   "buildFiles": [
-    "/app/applet/app/src/main/cpp/CMakeLists.txt"
+    "/app/applet/app/src/main/cpp/CMakeLists.txt",
+    "/app/applet/core/CMakeLists.txt"
   ],
   "cleanCommandsComponents": [
     [
@@ -21,6 +22,12 @@
       "artifactName": "chesscoach_native",
       "abi": "x86_64",
       "output": "/app/applet/app/build/intermediates/cxx/Debug/3t5qj1m5/obj/x86_64/libchesscoach_native.so",
+      "runtimeFiles": []
+    },
+    "chesscoach_core::@e90e183698ad81dfba46": {
+      "artifactName": "chesscoach_core",
+      "abi": "x86_64",
+      "output": "/app/applet/app/.cxx/Debug/3t5qj1m5/x86_64/chesscoach_core/libchesscoach_core.a",
       "runtimeFiles": []
     }
   }

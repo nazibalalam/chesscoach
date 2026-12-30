@@ -5,10 +5,6 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import com.chesscoach.app.ChessCoachViewModel
-import com.chesscoach.app.PendingConfirmMove
-import com.chesscoach.app.PendingSafetyWarning
-import com.chesscoach.app.PlayPanelTab
 import com.chesscoach.app.data.SavedGameRecord
 import com.chesscoach.app.nativebridge.AskChatItem
 import com.chesscoach.app.nativebridge.FocusInfo
@@ -19,6 +15,18 @@ import com.chesscoach.app.nativebridge.MoveItemDto
 import com.chesscoach.app.nativebridge.PosAnalysisDto
 import com.chesscoach.app.nativebridge.ReviewDto
 import com.chesscoach.app.nativebridge.SessionSnapshot
+import com.chesscoach.app.state.AskController
+import com.chesscoach.app.state.BoardInputController
+import com.chesscoach.app.state.EngineLifecycleController
+import com.chesscoach.app.state.GameLifecycleController
+import com.chesscoach.app.state.PendingConfirmMove
+import com.chesscoach.app.state.PendingSafetyWarning
+import com.chesscoach.app.state.PlayPanelTab
+import com.chesscoach.app.state.ProgressController
+import com.chesscoach.app.state.ReviewAnalysisController
+import com.chesscoach.app.state.SettingsLibraryController
+import com.chesscoach.app.state.TrainController
+import kotlinx.coroutines.flow.StateFlow
 
 /**
  * Pure immutable UI state for Play & Review.
@@ -120,7 +128,6 @@ interface PlayReviewActions {
     fun onRetryEngines()
     fun onRetryOpponentMove()
 
-    // Board & moves
     fun canStartDrag(sq: Int): Boolean
     fun isMoveLegal(from: Int, to: Int): Boolean
     fun onSquareTap(sq: Int)
@@ -132,7 +139,6 @@ interface PlayReviewActions {
     fun onTakeBackSafetyMove()
     fun onPlayThroughSafetyWarning()
 
-    // Navigation & view controls
     fun onGoToPly(ply: Int)
     fun onGoToNode(nodeId: Int)
     fun onReturnToGame()
@@ -143,7 +149,6 @@ interface PlayReviewActions {
     fun onFlipBoard()
     fun onSelectPanelTab(tab: PlayPanelTab)
 
-    // Coaching & analysis
     fun onRequestHint()
     fun onRunFullReview()
     fun onAnalyzePosition()
@@ -214,18 +219,10 @@ fun playStatusLabel(
 fun whoIsWinningLabel(evalText: String, winPctWhite: Double, evaluating: Boolean = false): Pair<String, Int> {
     val t = evalText.trim()
     if (t.isEmpty()) return (if (evaluating) "Evaluating…" else "Equal 0.0") to 0
-    if (t.startsWith("#-")) {
-        return "Black M${t.removePrefix("#-")}" to -1
-    }
-    if (t.startsWith("#")) {
-        return "White M${t.removePrefix("#")}" to 1
-    }
-    if (t.startsWith("M") || t.startsWith("+M")) {
-        return "White $t" to 1
-    }
-    if (t.startsWith("-M")) {
-        return "Black $t" to -1
-    }
+    if (t.startsWith("#-")) return "Black M${t.removePrefix("#-")}" to -1
+    if (t.startsWith("#")) return "White M${t.removePrefix("#")}" to 1
+    if (t.startsWith("M") || t.startsWith("+M")) return "White $t" to 1
+    if (t.startsWith("-M")) return "Black $t" to -1
     val cp = t.removePrefix("+").toDoubleOrNull()
     return when {
         cp != null && cp >= 0.4 -> "White +${"%.1f".format(cp)}" to 1
@@ -237,12 +234,24 @@ fun whoIsWinningLabel(evalText: String, winPctWhite: Double, evaluating: Boolean
 }
 
 /**
- * Thin lifecycle-aware adapter binding [ChessCoachViewModel] to pure
- * [PlayReviewUiState] + [PlayReviewActions] contracts.
+ * Lifecycle-aware adapter binding Play & Review directly to the focused domain controllers.
  */
 @Composable
 fun rememberPlayReviewBinding(
-    vm: ChessCoachViewModel,
+    game: GameLifecycleController,
+    board: BoardInputController,
+    engine: EngineLifecycleController,
+    review: ReviewAnalysisController,
+    ask: AskController,
+    train: TrainController,
+    settingsController: SettingsLibraryController,
+    progressController: ProgressController,
+    panelTabFlow: StateFlow<PlayPanelTab>,
+    showNewGameSheetFlow: StateFlow<Boolean>,
+    showGamesSheetFlow: StateFlow<Boolean>,
+    onSelectPanelTab: (PlayPanelTab) -> Unit,
+    onOpenNewGameSheet: (Boolean) -> Unit,
+    onOpenGamesSheet: (Boolean) -> Unit,
     onBack: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenPgnFile: () -> Unit,
@@ -254,35 +263,35 @@ fun rememberPlayReviewBinding(
     onCopyFen: () -> Unit,
     onCopyPgn: () -> Unit,
 ): Pair<PlayReviewUiState, PlayReviewActions> {
-    val snap by vm.snapshot.collectAsState()
-    val selectedSq by vm.selectedSq.collectAsState()
-    val legalFromSelected by vm.legalFromSelected.collectAsState()
-    val pendingPromo by vm.pendingPromo.collectAsState()
-    val pendingConfirm by vm.pendingConfirmMove.collectAsState()
-    val pendingSafety by vm.pendingSafetyWarning.collectAsState()
-    val engineError by vm.engineError.collectAsState()
-    val opponentError by vm.opponentError.collectAsState()
-    val engineThinking by vm.engineThinking.collectAsState()
-    val liveEvaluating by vm.liveEvaluating.collectAsState()
-    val reviewProgress by vm.reviewProgress.collectAsState()
-    val hint by vm.hint.collectAsState()
-    val posAnalysis by vm.posAnalysis.collectAsState()
-    val threatsHtml by vm.threatsHtml.collectAsState()
-    val summary by vm.summary.collectAsState()
-    val askHistory by vm.askHistory.collectAsState()
-    val askLoading by vm.askLoading.collectAsState()
-    val panelTab by vm.playPanelTab.collectAsState()
-    val activeFocus by vm.activeFocus.collectAsState()
-    val focusOutcome by vm.focusOutcome.collectAsState()
-    val drills by vm.drills.collectAsState()
-    val savedGames by vm.savedGames.collectAsState()
-    val showNewSheet by vm.showNewGameSheet.collectAsState()
-    val showGamesSheet by vm.showGamesSheet.collectAsState()
-    val safetyNetEnabled by vm.safetyNetEnabled.collectAsState()
-    val autoPlayEngines by vm.autoPlayEngines.collectAsState()
-    val engineDelayMs by vm.engineDelayMs.collectAsState()
-    val customMoveForEngine by vm.customMoveForEngine.collectAsState()
-    val settings by vm.settings.collectAsState()
+    val snap by game.snapshot.collectAsState()
+    val selectedSq by board.selectedSq.collectAsState()
+    val legalFromSelected by board.legalFromSelected.collectAsState()
+    val pendingPromo by board.pendingPromo.collectAsState()
+    val pendingConfirm by board.pendingConfirmMove.collectAsState()
+    val pendingSafety by board.pendingSafetyWarning.collectAsState()
+    val engineError by engine.engineError.collectAsState()
+    val opponentError by engine.opponentError.collectAsState()
+    val engineThinking by engine.engineThinking.collectAsState()
+    val liveEvaluating by review.liveEvaluating.collectAsState()
+    val reviewProgress by review.reviewProgress.collectAsState()
+    val hint by review.hint.collectAsState()
+    val posAnalysis by review.posAnalysis.collectAsState()
+    val threatsHtml by review.threatsHtml.collectAsState()
+    val summary by review.summary.collectAsState()
+    val askHistory by ask.history.collectAsState()
+    val askLoading by ask.loading.collectAsState()
+    val panelTab by panelTabFlow.collectAsState()
+    val activeFocus by progressController.activeFocus.collectAsState()
+    val focusOutcome by progressController.focusOutcome.collectAsState()
+    val drills by train.drills.collectAsState()
+    val savedGames by game.savedGames.collectAsState()
+    val showNewSheet by showNewGameSheetFlow.collectAsState()
+    val showGamesSheet by showGamesSheetFlow.collectAsState()
+    val safetyNetEnabled by game.safetyNetEnabled.collectAsState()
+    val autoPlayEngines by game.autoPlayEngines.collectAsState()
+    val engineDelayMs by game.engineDelayMs.collectAsState()
+    val customMoveForEngine by game.customMoveForEngine.collectAsState()
+    val settings by settingsController.settings.collectAsState()
 
     val gameMistakeCount = remember(drills, snap.gameId) {
         drills.mistakes.count { it.gameId == snap.gameId }
@@ -328,16 +337,21 @@ fun rememberPlayReviewBinding(
         defaultBlackLimitStrength = settings.blackLimitStrength,
     )
 
-    val actions = remember(vm, onBack, onOpenSettings, onOpenPgnFile, onPastePgn, onOpenExampleGames, onOpenFen, onSavePgn, onSharePgn, onCopyFen, onCopyPgn) {
+    val actions = remember(
+        game, board, engine, review, ask, train, settingsController,
+        onSelectPanelTab, onOpenNewGameSheet, onOpenGamesSheet,
+        onBack, onOpenSettings, onOpenPgnFile, onPastePgn, onOpenExampleGames,
+        onOpenFen, onSavePgn, onSharePgn, onCopyFen, onCopyPgn,
+    ) {
         object : PlayReviewActions {
             override fun onBack() = onBack()
             override fun onOpenSettings() = onOpenSettings()
-            override fun onOpenNewGameSheet(open: Boolean) = vm.openNewGameSheet(open)
-            override fun onOpenGamesSheet(open: Boolean) = vm.openGamesSheet(open)
-            override fun onOpenSavedGame(gameId: String) = vm.openSavedGame(gameId)
-            override fun onDeleteSavedGame(gameId: String) = vm.deleteSavedGame(gameId)
+            override fun onOpenNewGameSheet(open: Boolean) = onOpenNewGameSheet(open)
+            override fun onOpenGamesSheet(open: Boolean) = onOpenGamesSheet(open)
+            override fun onOpenSavedGame(gameId: String) = game.openSavedGame(gameId)
+            override fun onDeleteSavedGame(gameId: String) = game.deleteSavedGame(gameId)
             override fun onNewGame(vsEngine: Boolean, humanColor: Int, safetyNet: Boolean) =
-                vm.newGame(vsEngine, humanColor, safetyNet)
+                game.newGame(vsEngine, humanColor, safetyNet)
             override fun onNewGameConfigured(
                 whiteIsEngine: Boolean,
                 blackIsEngine: Boolean,
@@ -346,7 +360,7 @@ fun rememberPlayReviewBinding(
                 whiteLimitStrength: Boolean,
                 blackLimitStrength: Boolean,
                 safetyNet: Boolean,
-            ) = vm.newGameWithControllers(
+            ) = game.newGameWithControllers(
                 whiteIsEngine, blackIsEngine,
                 whiteElo, blackElo,
                 whiteLimitStrength, blackLimitStrength,
@@ -360,18 +374,18 @@ fun rememberPlayReviewBinding(
                 whiteLimitStrength: Boolean,
                 blackLimitStrength: Boolean,
                 safetyNet: Boolean,
-            ) = vm.updateActiveControllers(
+            ) = game.updateActiveControllers(
                 whiteIsEngine, blackIsEngine,
                 whiteElo, blackElo,
                 whiteLimitStrength, blackLimitStrength,
                 safetyNet,
             )
-            override fun onToggleAutoPlay() = vm.toggleAutoPlayEngines()
-            override fun onCycleEngineSpeed() = vm.cycleEngineDelayMs()
-            override fun onSetEngineDelayMs(delayMs: Int) = vm.setEngineDelayMs(delayMs)
-            override fun onManualEngineMove() = vm.triggerManualEngineMove()
-            override fun onToggleCustomMove() = vm.toggleCustomMoveForEngine()
-            override fun onSetSafetyNet(enabled: Boolean) = vm.setSafetyNetEnabled(enabled)
+            override fun onToggleAutoPlay() = game.toggleAutoPlayEngines()
+            override fun onCycleEngineSpeed() = game.cycleEngineDelayMs()
+            override fun onSetEngineDelayMs(delayMs: Int) = game.setEngineDelayMs(delayMs)
+            override fun onManualEngineMove() = game.triggerManualEngineMove()
+            override fun onToggleCustomMove() = game.toggleCustomMoveForEngine()
+            override fun onSetSafetyNet(enabled: Boolean) = game.setSafetyNetEnabled(enabled)
             override fun onOpenPgnFile() = onOpenPgnFile()
             override fun onPastePgn() = onPastePgn()
             override fun onOpenExampleGames() = onOpenExampleGames()
@@ -380,46 +394,46 @@ fun rememberPlayReviewBinding(
             override fun onSharePgn() = onSharePgn()
             override fun onCopyFen() = onCopyFen()
             override fun onCopyPgn() = onCopyPgn()
-            override fun onResign() = vm.resign()
-            override fun onRetryEngines() = vm.startEngines()
-            override fun onRetryOpponentMove() = vm.retryOpponentMove()
-            override fun canStartDrag(sq: Int): Boolean = vm.canStartDragOnBoard(sq)
-            override fun isMoveLegal(from: Int, to: Int): Boolean = vm.isMoveLegalOnBoard(from, to)
-            override fun onSquareTap(sq: Int) = vm.onSquareTap(sq)
-            override fun onDragMove(from: Int, to: Int) = vm.onDragMove(from, to)
-            override fun onSubmitPromotion(piece: Char) = vm.submitPromotion(piece)
-            override fun onCancelPromotion() = vm.cancelPromotion()
-            override fun onConfirmPendingMove() = vm.confirmPendingMove()
-            override fun onCancelPendingMove() = vm.cancelPendingMove()
-            override fun onTakeBackSafetyMove() = vm.takeBackSafetyMove()
-            override fun onPlayThroughSafetyWarning() = vm.playThroughSafetyWarning()
-            override fun onGoToPly(ply: Int) = vm.goTo(ply)
-            override fun onGoToNode(nodeId: Int) = vm.goToNode(nodeId)
-            override fun onReturnToGame() = vm.returnToGame()
-            override fun onDeleteVariation() = vm.deleteVariation()
-            override fun onStepBack() = vm.stepBack()
-            override fun onStepFwd() = vm.stepFwd()
-            override fun onUndo() = vm.undo()
-            override fun onFlipBoard() = vm.flipBoard()
-            override fun onSelectPanelTab(tab: PlayPanelTab) = vm.selectPlayPanelTab(tab)
-            override fun onRequestHint() = vm.requestHint()
-            override fun onRunFullReview() = vm.runFullReview()
-            override fun onAnalyzePosition() = vm.analyzePosition()
-            override fun onShowThreats() = vm.showThreats()
-            override fun onPlayFromHere() = vm.playFromHere()
-            override fun onShowSummary() = vm.showSummaryInCoach()
-            override fun onStartGuidedReview() = vm.startGuidedReview()
-            override fun onPractiseMistakes() = vm.practiseGameMistakes()
-            override fun onAskAboutMove(rv: ReviewDto) = vm.askAboutMove("Explain my last move")
-            override fun onAskCoach(question: String) = vm.askCoach(question)
+            override fun onResign() = game.resign()
+            override fun onRetryEngines() = engine.startEngines()
+            override fun onRetryOpponentMove() = engine.retryOpponentMove()
+            override fun canStartDrag(sq: Int): Boolean = board.canStartDragOnBoard(sq)
+            override fun isMoveLegal(from: Int, to: Int): Boolean = board.isMoveLegalOnBoard(from, to)
+            override fun onSquareTap(sq: Int) = board.onSquareTap(sq)
+            override fun onDragMove(from: Int, to: Int) = board.onDragMove(from, to)
+            override fun onSubmitPromotion(piece: Char) = board.submitPromotion(piece)
+            override fun onCancelPromotion() = board.cancelPromotion()
+            override fun onConfirmPendingMove() = board.confirmPendingMove()
+            override fun onCancelPendingMove() = board.cancelPendingMove()
+            override fun onTakeBackSafetyMove() = board.takeBackSafetyMove()
+            override fun onPlayThroughSafetyWarning() = board.playThroughSafetyWarning()
+            override fun onGoToPly(ply: Int) = board.goTo(ply)
+            override fun onGoToNode(nodeId: Int) = board.goToNode(nodeId)
+            override fun onReturnToGame() = board.returnToGame()
+            override fun onDeleteVariation() = board.deleteVariation()
+            override fun onStepBack() = board.stepBack()
+            override fun onStepFwd() = board.stepFwd()
+            override fun onUndo() = board.undo()
+            override fun onFlipBoard() = board.flipBoard()
+            override fun onSelectPanelTab(tab: PlayPanelTab) = onSelectPanelTab(tab)
+            override fun onRequestHint() = review.requestHint()
+            override fun onRunFullReview() = review.runFullReview()
+            override fun onAnalyzePosition() = review.analyzePosition()
+            override fun onShowThreats() = review.showThreats()
+            override fun onPlayFromHere() = game.playFromHere()
+            override fun onShowSummary() = review.showSummaryInCoach()
+            override fun onStartGuidedReview() = train.startGuidedReview()
+            override fun onPractiseMistakes() = train.practiseGameMistakes()
+            override fun onAskAboutMove(rv: ReviewDto) = ask.askAboutMove("Explain my last move")
+            override fun onAskCoach(question: String) = ask.askCoach(question)
             override fun onStartPreview(kind: String, ply: Int, altIndex: Int, stepIdx: Int) =
-                vm.startPreview(kind, ply, altIndex, stepIdx)
+                board.startPreview(kind, ply, altIndex, stepIdx)
             override fun onStartPreviewLine(fen: String, ucis: List<String>, stepIdx: Int) =
-                vm.startPreviewLine(fen, ucis, stepIdx)
-            override fun onStepPreview(delta: Int) = vm.stepPreview(delta)
-            override fun onEndPreview() = vm.endPreview()
-            override fun onDismissCoachOverlay() = vm.dismissCoachOverlay()
-            override fun onHandleActionLink(action: String, arg: String) = vm.handleActionLink(action, arg)
+                board.startPreviewLine(fen, ucis, stepIdx)
+            override fun onStepPreview(delta: Int) = board.stepPreview(delta)
+            override fun onEndPreview() = board.endPreview()
+            override fun onDismissCoachOverlay() = board.dismissCoachOverlay()
+            override fun onHandleActionLink(action: String, arg: String) = settingsController.handleActionLink(action, arg)
         }
     }
 

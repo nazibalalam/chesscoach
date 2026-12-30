@@ -228,6 +228,15 @@ CMAKE_TOOLCHAIN_FILE:FILEPATH=/opt/android/sdk/ndk/28.0.12674087/build/cmake/and
 CMAKE_VERBOSE_MAKEFILE:BOOL=FALSE
 
 //Value Computed by CMake
+chesscoach_core_BINARY_DIR:STATIC=/app/applet/app/.cxx/Debug/3t5qj1m5/x86_64/chesscoach_core
+
+//Value Computed by CMake
+chesscoach_core_IS_TOP_LEVEL:STATIC=OFF
+
+//Value Computed by CMake
+chesscoach_core_SOURCE_DIR:STATIC=/app/applet/core
+
+//Value Computed by CMake
 chesscoach_native_BINARY_DIR:STATIC=/app/applet/app/.cxx/Debug/3t5qj1m5/x86_64
 
 //Value Computed by CMake
@@ -322,7 +331,7 @@ CMAKE_MODULE_LINKER_FLAGS_RELWITHDEBINFO-ADVANCED:INTERNAL=1
 //ADVANCED property for variable: CMAKE_NM
 CMAKE_NM-ADVANCED:INTERNAL=1
 //number of local generators
-CMAKE_NUMBER_OF_MAKEFILES:INTERNAL=1
+CMAKE_NUMBER_OF_MAKEFILES:INTERNAL=2
 //ADVANCED property for variable: CMAKE_OBJCOPY
 CMAKE_OBJCOPY-ADVANCED:INTERNAL=1
 //ADVANCED property for variable: CMAKE_OBJDUMP

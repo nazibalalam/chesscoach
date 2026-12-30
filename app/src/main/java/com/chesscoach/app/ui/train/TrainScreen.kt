@@ -24,7 +24,7 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.chesscoach.app.TrainSection
+import com.chesscoach.app.state.TrainSection
 import com.chesscoach.app.ui.studio.StudioDivider
 import com.chesscoach.app.ui.studio.StudioIconButton
 import com.chesscoach.app.ui.studio.StudioScaffold

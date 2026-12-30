@@ -1,19 +1,15 @@
 # Chess Coach 2.0
 
-A chess coach that **teaches** instead of just printing engine numbers. It uses the bundled **Stockfish `lite-single`** engine (`nn-61e7af4bb97d.nnue`, ~2.3 MB) for evaluation, MultiPV alternatives, threats, and Q&A, paired with a C++17 rules & pedagogy layer so tactical claims and explanations stay grounded in Stockfish analysis.
+A chess coach that **teaches** instead of just printing engine numbers. It uses the bundled **Stockfish `lite-single`** engine (`nn-61e7af4bb97d.nnue`, ~2.3 MB) for evaluation, MultiPV alternatives, threats, and Q&A, paired with a pure C++17 rules & pedagogy library so tactical claims and explanations stay grounded in Stockfish analysis.
 
-* `app/` - Native Kotlin + Jetpack Compose Android app wrapping the shared C++17 core (`*.hpp`) via CMake/NDK/JNI and bundled `app/src/main/jniLibs/arm64-v8a/libstockfish.so`
-* `*.hpp` (repo root) - Shared C++17 chess rules, tactics, opening book, coaching explanations, lessons, puzzles, quizzes, and session engine
+* `core/` — Compiled pure C++17 static library (`chesscoach_core`: public headers in `core/include/chesscoach/`, implementations in `core/src/`).
+* `app/src/main/cpp/` — Modular JNI bridge linking `chesscoach_core` and serializing snapshots/payloads.
+* `app/src/main/java/com/chesscoach/app/` — Kotlin + Jetpack Compose app organized into `nativebridge/` (100% typed DTOs & gateways), `state/` (9 focused domain controllers), `data/` (local stores & backup), and `ui/` (feature-sliced Compose screens).
+* `archive/` — Quarantined legacy root headers, old `Makefile`/`tests/`/`tools/`, and superseded `BridgeParser.kt`.
 
 ## Build & Verify
 
-Build the Android APK via Gradle (`./gradlew assembleDebug`) or GitHub Actions (`.github/workflows/build-android.yml`). See `scripts/build_stockfish_arm64.sh` and `NOTICE_GPLv3.txt` for how the bundled `arm64-v8a` Stockfish `lite-single` binary was built.
-
-To run the shared C++17 core test suite without an Android SDK:
-
-```sh
-make test                 # rules/perft, content, parser, session (+ review tests if Stockfish is installed)
-```
+Run `compile_applet` (or `./gradlew assembleDebug` locally) to compile `chesscoach_core`, `chesscoach_native` (`arm64-v8a` & `x86_64`), and the Android APK. See `scripts/build_stockfish_arm64.sh` and `NOTICE_GPLv3.txt` for how the bundled Stockfish `lite-single` binary was built.
 
 ## Move classifications
 
@@ -30,35 +26,22 @@ Computed from the drop in your win probability against the engine's best line (s
 
 ## What the coach explains
 
-* **What happened, why it matters, what to do instead** - with the engine's line and the better move's idea.
+* **What happened, why it matters, what to do instead** — with the engine's line and the better move's idea.
 * **Threats**: what the opponent was threatening before your move, and what they threaten after it.
 * **Why a move is brilliant or great**, including the evidence (the sacrificed piece, the mating line, the runner-up's evaluation).
 * **Alternatives**: other good moves with their ideas; click to preview any line on the board.
 * **Opening theory**: opening name, its ideas and, if you left theory, what the main line played.
-* **Coach level** (toolbar): *Beginner* uses plain words and definitions and no numbers; *Intermediate* adds concepts and pawn-unit evaluations; *Advanced* is concise and engine-oriented.
-* **A thinking prompt** after every mistake ("What can my opponent capture after this move?") - the aim is to teach you to find it yourself.
+* **Coach level** (Settings): *Beginner* uses plain words and definitions and no numbers; *Intermediate* adds concepts and pawn-unit evaluations; *Advanced* is concise and engine-oriented.
+* **A thinking prompt** after every mistake — aimed at teaching you to spot the motif yourself.
 
 ## Learning and training
 
-* **Learn**: 25 lessons in three levels (beginner -> advanced), 111 pages. Diagrams you can click to explore, "Play the idea" demonstrations, practice sets and quizzes.
-* **Train**: 186 puzzles *mined and verified with Stockfish* (unique solutions), adaptive rating, 3-level hints, solution explanations. **My mistakes** turns the errors from your reviewed game into puzzles.
-* **Quiz**: concept questions and questions generated from positions (best move, which tactic, free piece, material count).
-* **Ask the Coach**: ask in plain English - *Why was my last move bad? What should I play? What is my opponent threatening? Is Nf3 good? What's the plan? Who is better? What is a fork? Teach me about pins. What should I work on?* Answers come from the actual position, the engine and your history.
-* **Progress**: accuracy trend, puzzle rating, recurring weaknesses (from *your own* games only) and a personalised training plan with one-click links to the matching lessons and puzzles. Stored in app storage on Android (with JSON export/backup).
-
-When you open a PGN, the app asks which side you played; games you only analyse are never counted as your weaknesses.
+* **Learn**: 25 lessons in three levels (beginner → advanced), interactive diagrams, "Play the idea" demonstrations, practice sets, and quizzes.
+* **Train**: Stockfish-verified puzzles with adaptive rating, 3-level hints, and solution explanations. **My mistakes** turns errors from reviewed games into drills.
+* **Quiz**: concept questions and position-generated tactical/material checks.
+* **Ask the Coach**: structured Q&A bubbles grounded in the current position, Stockfish, and your history.
+* **Progress**: accuracy trend, puzzle rating, recurring weaknesses, and personalised training focus stored locally with ZIP backup/export.
 
 ## Architecture & AI Routing
 
-See **`AGENTS.md`** for the task-to-file routing map, strict layer rules, and per-module guides:
-
-* `core/` — Concrete, UI-agnostic C++17 core (`engine/`, `coaching/`, `learning/`, `session/`). Root `*.hpp` files remain as compatibility forwarding headers for `Makefile`, `tests/`, and `tools/`.
-* `app/src/main/cpp/bridge/` & `nativebridge/` — Modular C++ domain adapters, thin JNI dispatch, typed Kotlin `*Bridge` gateways, and domain-split DTOs/parsers.
-* `app/src/main/java/com/chesscoach/app/state/` — Coordinator (`ChessCoachViewModel.kt`) + 7 focused domain controllers over a shared 3-lane `EngineRuntime`.
-* `app/src/main/java/com/chesscoach/app/ui/` — Feature-sliced Jetpack Compose screens, panels, sheets, board canvas layers, and locked Studio theme/metrics contracts.
-* `scripts/` Stockfish build script — `tools/` puzzle mining and verification — `tests/` core C++ test suite.
-
-## Honest limits
-
-The coach is as good as the Stockfish depth/time settings you configure (Settings -> Stockfish Engine; Brilliant/Great moves are re-checked deeper).
-Opening theory covers mainstream lines only; a move outside the book is not necessarily bad.
+See **`AGENTS.md`** for the task-to-file routing map, strict layer rules, and per-module READMEs.

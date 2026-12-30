@@ -4,8 +4,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import com.chesscoach.app.ChessCoachViewModel
 import com.chesscoach.app.data.CoachSettings
+import com.chesscoach.app.state.EngineLifecycleController
+import com.chesscoach.app.state.GameLifecycleController
+import com.chesscoach.app.state.SettingsLibraryController
 import com.chesscoach.app.ui.theme.ThemeRegistry
 
 data class SettingsUiState(
@@ -31,14 +33,18 @@ interface SettingsActions {
 
 @Composable
 fun rememberSettingsBinding(
-    vm: ChessCoachViewModel,
+    settingsController: SettingsLibraryController,
+    engineController: EngineLifecycleController,
+    gameController: GameLifecycleController,
     onBack: () -> Unit,
     onExportBackup: () -> Unit,
     onImportBackup: () -> Unit,
+    onOpenLicenses: () -> Unit,
+    onShowToast: (String) -> Unit,
 ): Pair<SettingsUiState, SettingsActions> {
-    val settings by vm.settings.collectAsState()
-    val engineName by vm.engineName.collectAsState()
-    val snap by vm.snapshot.collectAsState()
+    val settings by settingsController.settings.collectAsState()
+    val engineName by engineController.engineName.collectAsState()
+    val snap by gameController.snapshot.collectAsState()
 
     val state = SettingsUiState(
         settings = settings,
@@ -46,30 +52,33 @@ fun rememberSettingsBinding(
         engineReady = snap.coachReady && snap.oppReady,
     )
 
-    val actions = remember(vm, onBack, onExportBackup, onImportBackup) {
+    val actions = remember(
+        settingsController, engineController,
+        onBack, onExportBackup, onImportBackup, onOpenLicenses, onShowToast,
+    ) {
         object : SettingsActions {
             override fun onBack() = onBack()
-            override fun onSetLevel(level: Int) = vm.setLevel(level)
+            override fun onSetLevel(level: Int) = settingsController.setLevel(level)
             override fun onUpdateSettings(transform: (CoachSettings) -> CoachSettings) =
-                vm.updateSettings(transform)
+                settingsController.updateSettings(transform)
             override fun onSelectTheme(themeId: String, defaultAccentId: String) {
-                vm.updateSettings { s ->
+                settingsController.updateSettings { s ->
                     s.copy(themePreset = themeId, accentId = defaultAccentId)
                 }
             }
             override fun onSelectAccent(accentId: String) {
-                vm.updateSettings { s -> s.copy(accentId = accentId) }
+                settingsController.updateSettings { s -> s.copy(accentId = accentId) }
             }
             override fun onSelectBoard(boardId: String) {
-                vm.updateSettings { s -> s.copy(boardPaletteId = boardId) }
+                settingsController.updateSettings { s -> s.copy(boardPaletteId = boardId) }
             }
             override fun onRestartEngine() {
-                vm.applyAndRestartEngines()
-                vm.showToast("Stockfish settings applied")
+                engineController.applyAndRestartEngines()
+                onShowToast("Stockfish settings applied")
             }
             override fun onExportBackup() = onExportBackup()
             override fun onImportBackup() = onImportBackup()
-            override fun onOpenLicenses() = vm.openLicensesDialog(true)
+            override fun onOpenLicenses() = onOpenLicenses()
         }
     }
 

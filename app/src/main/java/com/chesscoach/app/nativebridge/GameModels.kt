@@ -215,7 +215,7 @@ data class VariationBranchDto(
 )
 
 
-object GameParser {
+internal object GameParser {
     private fun JSONArray?.toMoveItems(): List<MoveItemDto> {
         if (this == null) return emptyList()
         return List(length()) { i ->

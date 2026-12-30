@@ -5,9 +5,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import com.chesscoach.app.ActiveMistakeDeckSession
-import com.chesscoach.app.ChessCoachViewModel
-import com.chesscoach.app.TrainSection
 import com.chesscoach.app.data.MistakeDrillItem
 import com.chesscoach.app.data.OpeningDrillItem
 import com.chesscoach.app.data.ThreatDrillItem
@@ -16,6 +13,11 @@ import com.chesscoach.app.nativebridge.PuzzleDto
 import com.chesscoach.app.nativebridge.PuzzleThemeDto
 import com.chesscoach.app.nativebridge.QuizQuestionDto
 import com.chesscoach.app.nativebridge.ThreatsAgainstDto
+import com.chesscoach.app.state.ActiveMistakeDeckSession
+import com.chesscoach.app.state.LearnController
+import com.chesscoach.app.state.ProgressController
+import com.chesscoach.app.state.TrainController
+import com.chesscoach.app.state.TrainSection
 
 data class TrainTabItem(
     val section: TrainSection,
@@ -26,25 +28,20 @@ data class TrainTabItem(
 data class TrainUiState(
     val section: TrainSection,
     val tabs: List<TrainTabItem>,
-    // Puzzles
     val puzzleThemes: List<PuzzleThemeDto>,
     val puzzleTotalCount: Int,
     val selectedPuzzleTheme: String,
     val activePuzzle: PuzzleDto?,
     val puzzleRating: Int,
     val puzzleStreak: Int,
-    // Quiz
     val quizQuestions: List<QuizQuestionDto>,
-    // Mistake deck
     val mistakeSession: ActiveMistakeDeckSession?,
     val mistakeDueCount: Int,
     val mistakeActiveCount: Int,
-    // Threat deck
     val threatQueue: List<ThreatDrillItem>,
     val threatUpdateSchedule: Boolean,
     val threatDueCount: Int,
     val threatActiveCount: Int,
-    // Opening repair deck
     val openingQueue: List<OpeningDrillItem>,
     val openingUpdateSchedule: Boolean,
     val openingDueCount: Int,
@@ -55,55 +52,50 @@ interface TrainActions {
     fun onBack()
     fun onOpenSettings()
     fun onSelectSection(section: TrainSection)
-    // Shared engine helpers
     suspend fun getLegalMovesForFenAndMoves(fen: String, moves: List<String>): LegalMovesSeqDto
     suspend fun getThreatsAgainst(fen: String, victimColor: Int): ThreatsAgainstDto?
-    // Puzzles
     fun onSelectPuzzleTheme(themeId: String)
     fun onNextPuzzle()
     fun onRecordPuzzleResult(puzzle: PuzzleDto, solved: Boolean, hintsUsed: Int)
-    // Quiz
     fun onStartQuiz(kind: String, count: Int)
     fun onRecordQuizResult(kind: String, score: Int, total: Int)
     fun onOpenLesson(lessonId: String)
-    // Mistakes
     fun onStartDueMistakes()
     fun onPractiseAllMistakes()
     fun onRecordMistakeOutcome(item: MistakeDrillItem, solved: Boolean)
     fun onAdvanceMistakeDeck()
-    // Threats
     fun onStartThreatDrills(dueOnly: Boolean)
     fun onRecordThreatOutcome(item: ThreatDrillItem, solved: Boolean)
     fun onAdvanceThreatDeck()
-    // Openings
     fun onStartOpeningDrills(dueOnly: Boolean)
     fun onRecordOpeningOutcome(item: OpeningDrillItem, solved: Boolean)
     fun onAdvanceOpeningDeck()
 }
 
 /**
- * Thin lifecycle-aware adapter binding [ChessCoachViewModel] to pure
- * [TrainUiState] + [TrainActions] contracts.
+ * Lifecycle-aware adapter binding Train directly to [TrainController], [ProgressController], and [LearnController].
  */
 @Composable
 fun rememberTrainBinding(
-    vm: ChessCoachViewModel,
+    train: TrainController,
+    progressController: ProgressController,
+    learn: LearnController,
     onBack: () -> Unit,
     onOpenSettings: () -> Unit,
 ): Pair<TrainUiState, TrainActions> {
-    val section by vm.trainSection.collectAsState()
-    val drills by vm.drills.collectAsState()
-    val puzzleThemes by vm.puzzleThemes.collectAsState()
-    val puzzleTotalCount by vm.puzzleTotalCount.collectAsState()
-    val selectedPuzzleTheme by vm.selectedPuzzleTheme.collectAsState()
-    val activePuzzle by vm.activePuzzle.collectAsState()
-    val progress by vm.progress.collectAsState()
-    val quizQuestions by vm.quizQuestions.collectAsState()
-    val mistakeSession by vm.mistakeDeckSession.collectAsState()
-    val threatQueue by vm.threatDeckQueue.collectAsState()
-    val threatUpdateSchedule by vm.threatUpdateSchedule.collectAsState()
-    val openingQueue by vm.openingDeckQueue.collectAsState()
-    val openingUpdateSchedule by vm.openingUpdateSchedule.collectAsState()
+    val section by train.section.collectAsState()
+    val drills by train.drills.collectAsState()
+    val puzzleThemes by train.puzzleThemes.collectAsState()
+    val puzzleTotalCount by train.puzzleTotalCount.collectAsState()
+    val selectedPuzzleTheme by train.selectedPuzzleTheme.collectAsState()
+    val activePuzzle by train.activePuzzle.collectAsState()
+    val progress by progressController.progress.collectAsState()
+    val quizQuestions by train.quizQuestions.collectAsState()
+    val mistakeSession by train.mistakeDeckSession.collectAsState()
+    val threatQueue by train.threatDeckQueue.collectAsState()
+    val threatUpdateSchedule by train.threatUpdateSchedule.collectAsState()
+    val openingQueue by train.openingDeckQueue.collectAsState()
+    val openingUpdateSchedule by train.openingUpdateSchedule.collectAsState()
 
     val mistakeDue = remember(drills) { drills.dueMistakes().size }
     val mistakeActive = remember(drills) { drills.activeMistakes().size }
@@ -119,7 +111,7 @@ fun rememberTrainBinding(
         if ((section == TrainSection.THREATS && !hasThreats) ||
             (section == TrainSection.OPENINGS && !hasOpenings)
         ) {
-            vm.selectTrainSection(TrainSection.PUZZLES)
+            train.selectSection(TrainSection.PUZZLES)
         }
     }
 
@@ -156,38 +148,38 @@ fun rememberTrainBinding(
         openingActiveCount = openingActive,
     )
 
-    val actions = remember(vm, onBack, onOpenSettings) {
+    val actions = remember(train, learn, onBack, onOpenSettings) {
         object : TrainActions {
             override fun onBack() = onBack()
             override fun onOpenSettings() = onOpenSettings()
-            override fun onSelectSection(section: TrainSection) = vm.selectTrainSection(section)
+            override fun onSelectSection(section: TrainSection) = train.selectSection(section)
             override suspend fun getLegalMovesForFenAndMoves(fen: String, moves: List<String>) =
-                vm.getLegalMovesForFenAndMoves(fen, moves)
+                train.getLegalMovesForFenAndMoves(fen, moves)
             override suspend fun getThreatsAgainst(fen: String, victimColor: Int) =
-                vm.getThreatsAgainst(fen, victimColor)
+                train.getThreatsAgainst(fen, victimColor)
             override fun onSelectPuzzleTheme(themeId: String) =
-                vm.startPuzzleTheme(themeId, switchToTab = false)
-            override fun onNextPuzzle() = vm.loadNextPuzzle()
+                train.startPuzzleTheme(themeId, switchToTab = false)
+            override fun onNextPuzzle() = train.loadNextPuzzle()
             override fun onRecordPuzzleResult(puzzle: PuzzleDto, solved: Boolean, hintsUsed: Int) =
-                vm.recordPuzzleResult(puzzle, solved = solved, hintsUsed = hintsUsed)
+                train.recordPuzzleResult(puzzle, solved = solved, hintsUsed = hintsUsed)
             override fun onStartQuiz(kind: String, count: Int) =
-                vm.startQuiz(kind, count, switchToTab = false)
+                train.startQuiz(kind, count, switchToTab = false)
             override fun onRecordQuizResult(kind: String, score: Int, total: Int) =
-                vm.recordQuizResult(kind, score, total)
-            override fun onOpenLesson(lessonId: String) = vm.openLesson(lessonId)
-            override fun onStartDueMistakes() = vm.startDueMistakeDrills()
-            override fun onPractiseAllMistakes() = vm.practiseAllActiveMistakes()
+                train.recordQuizResult(kind, score, total)
+            override fun onOpenLesson(lessonId: String) = learn.openLesson(lessonId)
+            override fun onStartDueMistakes() = train.startDueMistakeDrills()
+            override fun onPractiseAllMistakes() = train.practiseAllActiveMistakes()
             override fun onRecordMistakeOutcome(item: MistakeDrillItem, solved: Boolean) =
-                vm.recordMistakeDeckOutcome(item, solved)
-            override fun onAdvanceMistakeDeck() = vm.advanceMistakeDeck()
-            override fun onStartThreatDrills(dueOnly: Boolean) = vm.startThreatDrills(dueOnly)
+                train.recordMistakeDeckOutcome(item, solved)
+            override fun onAdvanceMistakeDeck() = train.advanceMistakeDeck()
+            override fun onStartThreatDrills(dueOnly: Boolean) = train.startThreatDrills(dueOnly)
             override fun onRecordThreatOutcome(item: ThreatDrillItem, solved: Boolean) =
-                vm.recordThreatDeckOutcome(item, solved)
-            override fun onAdvanceThreatDeck() = vm.advanceThreatDeck()
-            override fun onStartOpeningDrills(dueOnly: Boolean) = vm.startOpeningDrills(dueOnly)
+                train.recordThreatDeckOutcome(item, solved)
+            override fun onAdvanceThreatDeck() = train.advanceThreatDeck()
+            override fun onStartOpeningDrills(dueOnly: Boolean) = train.startOpeningDrills(dueOnly)
             override fun onRecordOpeningOutcome(item: OpeningDrillItem, solved: Boolean) =
-                vm.recordOpeningDeckOutcome(item, solved)
-            override fun onAdvanceOpeningDeck() = vm.advanceOpeningDeck()
+                train.recordOpeningDeckOutcome(item, solved)
+            override fun onAdvanceOpeningDeck() = train.advanceOpeningDeck()
         }
     }
 

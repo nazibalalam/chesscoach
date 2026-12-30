@@ -160,7 +160,7 @@ data class AskChatItem(
 )
 
 
-object CoachingParser {
+internal object CoachingParser {
     fun parseReview(o: JSONObject?): ReviewDto? {
         if (o == null) return null
         val terms = o.optJSONArray("terms")?.let { arr ->

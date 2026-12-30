@@ -23,7 +23,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
-import com.chesscoach.app.ChessCoachViewModel
+import com.chesscoach.app.state.TrainController
 import com.chesscoach.app.nativebridge.ArrowDto
 import com.chesscoach.app.nativebridge.LegalMoveDto
 import com.chesscoach.app.ui.components.ChessBoardCanvas
@@ -43,8 +43,8 @@ import kotlinx.coroutines.launch
 
 /** Guided review modal stepping through up to 3 largest-drop flagged moves from a game. */
 @Composable
-fun GuidedReviewDialog(vm: ChessCoachViewModel) {
-    val items by vm.guidedReviewItems.collectAsState()
+fun GuidedReviewDialog(train: TrainController) {
+    val items by train.guidedReviewItems.collectAsState()
     if (items.isEmpty()) return
 
     var index by remember(items) { mutableIntStateOf(0) }
@@ -66,7 +66,7 @@ fun GuidedReviewDialog(vm: ChessCoachViewModel) {
     val userColor = remember(item) { sideToMoveFromFen(item.beforeFen) }
 
     LaunchedEffect(item) {
-        val seq = vm.getLegalMovesForFenAndMoves(item.beforeFen, emptyList())
+        val seq = train.getLegalMovesForFenAndMoves(item.beforeFen, emptyList())
         if (seq.ok) {
             board = seq.board
             legalMoves = seq.moves
@@ -115,7 +115,7 @@ fun GuidedReviewDialog(vm: ChessCoachViewModel) {
     val spec = LocalThemeSpec.current
     val c = spec.colors
     AlertDialog(
-        onDismissRequest = vm::closeGuidedReview,
+        onDismissRequest = train::closeGuidedReview,
         containerColor = c.surfaceRaised,
         shape = RoundedCornerShape(spec.shapes.lg),
         title = {
@@ -181,7 +181,7 @@ fun GuidedReviewDialog(vm: ChessCoachViewModel) {
                 TextButton(
                     onClick = {
                         if (index + 1 < items.size) index++
-                        else vm.closeGuidedReview()
+                        else train.closeGuidedReview()
                     },
                 ) {
                     Text(
@@ -193,7 +193,7 @@ fun GuidedReviewDialog(vm: ChessCoachViewModel) {
             }
         },
         dismissButton = {
-            TextButton(onClick = vm::closeGuidedReview) {
+            TextButton(onClick = train::closeGuidedReview) {
                 Text("Close", color = c.textSecondary)
             }
         },

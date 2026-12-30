@@ -1,4 +1,4 @@
-package com.chesscoach.app
+package com.chesscoach.app.state
 
 import com.chesscoach.app.data.MistakeDrillItem
 

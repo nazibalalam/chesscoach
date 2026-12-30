@@ -1,0 +1,63 @@
+package com.chesscoach.app.state
+
+import com.chesscoach.app.data.SavedGameRecord
+import com.chesscoach.app.nativebridge.GameExportDto
+
+/** Pure mapper keeping `data` and `nativebridge` strictly independent leaf packages. */
+internal fun GameExportDto.toSavedGameRecord(): SavedGameRecord = SavedGameRecord(
+    id = id,
+    title = title,
+    mode = mode,
+    human = human,
+    hasControllers = hasControllers,
+    whiteIsEngine = whiteIsEngine,
+    blackIsEngine = blackIsEngine,
+    whiteElo = whiteElo,
+    blackElo = blackElo,
+    whiteLimitStrength = whiteLimitStrength,
+    blackLimitStrength = blackLimitStrength,
+    analyseAs = analyseAs,
+    startFen = startFen,
+    uciMoves = uciMoves,
+    result = result,
+    gameOver = gameOver,
+    resigned = resigned,
+    isVariation = isVariation,
+    branchPly = branchPly,
+    assisted = assisted,
+    excludedFromProgress = excludedFromProgress,
+    whiteName = whiteName,
+    blackName = blackName,
+    eventName = eventName,
+    openingName = openingName,
+    updatedAtMs = updatedAtMs,
+)
+
+internal fun SavedGameRecord.toGameExportDto(): GameExportDto = GameExportDto(
+    id = id,
+    title = title,
+    mode = mode,
+    human = human,
+    hasControllers = hasControllers,
+    whiteIsEngine = whiteIsEngine,
+    blackIsEngine = blackIsEngine,
+    whiteElo = whiteElo,
+    blackElo = blackElo,
+    whiteLimitStrength = whiteLimitStrength,
+    blackLimitStrength = blackLimitStrength,
+    analyseAs = analyseAs,
+    startFen = startFen,
+    uciMoves = uciMoves,
+    result = result,
+    gameOver = gameOver,
+    resigned = resigned,
+    isVariation = isVariation,
+    branchPly = branchPly,
+    assisted = assisted,
+    excludedFromProgress = excludedFromProgress,
+    whiteName = whiteName,
+    blackName = blackName,
+    eventName = eventName,
+    openingName = openingName,
+    updatedAtMs = updatedAtMs,
+)

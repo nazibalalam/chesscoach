@@ -4,9 +4,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import com.chesscoach.app.ChessCoachViewModel
 import com.chesscoach.app.nativebridge.LessonDetailDto
 import com.chesscoach.app.nativebridge.LessonSummaryDto
+import com.chesscoach.app.state.LearnController
+import com.chesscoach.app.state.TrainController
 
 data class LearnUiState(
     val lessons: List<LessonSummaryDto>,
@@ -25,17 +26,17 @@ interface LearnActions {
 }
 
 /**
- * Thin lifecycle-aware adapter binding [ChessCoachViewModel] to pure
- * [LearnUiState] + [LearnActions] contracts.
+ * Lifecycle-aware adapter binding Learn directly to [LearnController] and [TrainController].
  */
 @Composable
 fun rememberLearnBinding(
-    vm: ChessCoachViewModel,
+    learn: LearnController,
+    train: TrainController,
     onBack: () -> Unit,
     onOpenSettings: () -> Unit,
 ): Pair<LearnUiState, LearnActions> {
-    val lessons by vm.lessons.collectAsState()
-    val activeLesson by vm.activeLesson.collectAsState()
+    val lessons by learn.lessons.collectAsState()
+    val activeLesson by learn.activeLesson.collectAsState()
     val completedCount = remember(lessons) { lessons.count { it.done } }
 
     val state = LearnUiState(
@@ -44,18 +45,18 @@ fun rememberLearnBinding(
         completedCount = completedCount,
     )
 
-    val actions = remember(vm, onBack, onOpenSettings) {
+    val actions = remember(learn, train, onBack, onOpenSettings) {
         object : LearnActions {
             override fun onBack() = onBack()
             override fun onOpenSettings() = onOpenSettings()
-            override fun onOpenLesson(lessonId: String) = vm.openLesson(lessonId)
-            override fun onCloseLesson() = vm.closeLesson()
-            override fun onCompleteLesson(lessonId: String) = vm.completeLesson(lessonId)
+            override fun onOpenLesson(lessonId: String) = learn.openLesson(lessonId)
+            override fun onCloseLesson() = learn.closeLesson()
+            override fun onCompleteLesson(lessonId: String) = learn.completeLesson(lessonId)
             override fun onStartPracticePuzzles(theme: String) {
-                vm.startPuzzleTheme(theme.ifEmpty { "any" })
+                train.startPuzzleTheme(theme.ifEmpty { "any" })
             }
             override fun onStartLessonQuiz(theme: String, count: Int) {
-                vm.startQuiz(theme.ifEmpty { "mixed" }, count)
+                train.startQuiz(theme.ifEmpty { "mixed" }, count)
             }
         }
     }

@@ -64,7 +64,7 @@ data class ProgressDto(
     val recommendations: List<RecommendationDto> = emptyList(),
 )
 
-object LearningParser {
+internal object LearningParser {
     fun parseLessons(json: String): List<LessonSummaryDto> {
         val arr = safeJsonObject(json)?.optJSONArray("lessons") ?: return emptyList()
         return List(arr.length()) { i ->

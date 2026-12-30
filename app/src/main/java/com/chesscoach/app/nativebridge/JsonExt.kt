@@ -11,6 +11,16 @@ sealed interface BridgeResult<out T> {
     fun getOrNull(): T? = (this as? Ok)?.value
 }
 
+/** Typed outcome for asynchronous/cancellable engine, review, and ask calls. */
+sealed interface BridgeOutcome<out T> {
+    data class Ok<T>(val value: T) : BridgeOutcome<T>
+    data object Cancelled : BridgeOutcome<Nothing>
+    data object Skipped : BridgeOutcome<Nothing>
+    data class Err(val message: String) : BridgeOutcome<Nothing>
+
+    fun getOrNull(): T? = (this as? Ok)?.value
+}
+
 internal fun safeJsonObject(json: String): JSONObject? = try {
     JSONObject(json)
 } catch (_: Exception) {

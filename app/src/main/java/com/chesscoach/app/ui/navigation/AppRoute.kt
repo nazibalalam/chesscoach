@@ -1,7 +1,7 @@
 package com.chesscoach.app.ui.navigation
 
 import androidx.compose.runtime.Immutable
-import com.chesscoach.app.TrainSection
+import com.chesscoach.app.state.TrainSection
 
 /**
  * Typed full-screen destinations for the entire app.

@@ -5,7 +5,7 @@ package com.chesscoach.app.nativebridge
  * Engine-backed calls run on dedicated coach/opponent dispatchers;
  * all state/UI/navigation/lesson/puzzle calls run on the non-blocking state dispatcher.
  */
-object NativeBridge {
+internal object NativeBridge {
     init {
         System.loadLibrary("chesscoach_native")
     }

@@ -7,7 +7,7 @@
 #include <vector>
 
 #include "../json_util.hpp"
-#include "session.hpp"
+#include <chesscoach/session/session.hpp>
 
 namespace ch::bridge {
 

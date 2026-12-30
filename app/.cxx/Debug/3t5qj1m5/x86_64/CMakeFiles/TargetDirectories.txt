@@ -1,3 +1,6 @@
 /app/applet/app/.cxx/Debug/3t5qj1m5/x86_64/CMakeFiles/chesscoach_native.dir
 /app/applet/app/.cxx/Debug/3t5qj1m5/x86_64/CMakeFiles/edit_cache.dir
 /app/applet/app/.cxx/Debug/3t5qj1m5/x86_64/CMakeFiles/rebuild_cache.dir
+/app/applet/app/.cxx/Debug/3t5qj1m5/x86_64/chesscoach_core/CMakeFiles/chesscoach_core.dir
+/app/applet/app/.cxx/Debug/3t5qj1m5/x86_64/chesscoach_core/CMakeFiles/edit_cache.dir
+/app/applet/app/.cxx/Debug/3t5qj1m5/x86_64/chesscoach_core/CMakeFiles/rebuild_cache.dir

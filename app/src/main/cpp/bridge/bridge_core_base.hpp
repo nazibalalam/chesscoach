@@ -14,7 +14,7 @@
 
 #include "../json_util.hpp"
 #include "bridge_snapshot.hpp"
-#include "session.hpp"
+#include <chesscoach/session/session.hpp>
 
 namespace ch::bridge {
 
