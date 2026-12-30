@@ -1002,6 +1002,8 @@ inline GameReview reviewGame(const std::vector<Position> &ps, const std::vector<
                              const TrickyCheckFn &trickyFn = nullptr, int trickyDepth = 18) {
 	int k = std::max(1, std::min(5, mpv));
 	GameReview g;
+	g.reviews.reserve(mv.size());
+	g.evalWhite.reserve(ps.size());
 	for (size_t i = 0; i < mv.size(); i++) {
 		if (cancelled && cancelled()) return g;
 		ReviewCtx ctx;
@@ -1023,11 +1025,11 @@ inline GameReview reviewGame(const std::vector<Position> &ps, const std::vector<
 		Review r = reviewOne(ps[i], mv[i], an, depth, voiceOf(i), ctx, k, trickyFn, trickyDepth);
 		r.ply = (int)i;
 		g.reviews.push_back(r);
+		g.evalWhite.push_back(whitePov(r.sBest, ps[i].stm));
 		if (progress) progress(i + 1, mv.size());
 	}
-	for (size_t i = 0; i < ps.size(); i++) {
-		Analysis a = an(ps[i], depth, k);
-		g.evalWhite.push_back(whitePov(a.lines.empty() ? Score{} : a.lines[0].score, ps[i].stm));
+	if (!g.reviews.empty() && ps.size() > mv.size()) {
+		g.evalWhite.push_back(whitePov(g.reviews.back().sPlayed, ps[mv.size() - 1].stm));
 	}
 	return g;
 }

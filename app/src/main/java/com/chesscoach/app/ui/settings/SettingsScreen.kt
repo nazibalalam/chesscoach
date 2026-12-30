@@ -132,7 +132,7 @@ fun SettingsScreen(
         showBook = st.showBookArrows,
         showPreviews = st.showPreviewArrows,
         autoHint = st.autoHint,
-        opacityScale = (st.arrowOpacity / 88f).coerceIn(0.45f, 1.15f),
+        opacityScale = (st.arrowOpacity / 100f).coerceIn(0.5f, 1f),
     )
     val motionPrefs = MotionPreferences(
         moveAnimationsEnabled = st.moveAnimationsEnabled,

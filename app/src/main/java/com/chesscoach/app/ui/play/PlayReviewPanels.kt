@@ -275,6 +275,9 @@ fun CoachPanel(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Row(
+                                modifier = Modifier
+                                    .weight(1f, fill = false)
+                                    .padding(end = StudioMetrics.SpaceXs),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceXs),
                             ) {
@@ -290,6 +293,8 @@ fun CoachPanel(
                                     "${idx + 1}. ${ln.san}",
                                     style = MaterialTheme.typography.titleSmall.copy(fontFamily = MonoFontFamily),
                                     color = c.accent,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
                             StudioBadge(text = ln.evalText)
@@ -471,7 +476,16 @@ private fun SummaryContent(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(sd.playerName, style = MaterialTheme.typography.titleSmall, color = c.textPrimary)
+                Text(
+                    sd.playerName,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = c.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .padding(end = StudioMetrics.SpaceXs),
+                )
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceXs),
                     verticalAlignment = Alignment.CenterVertically,
@@ -722,6 +736,9 @@ private fun MoveReviewContent(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Row(
+                                modifier = Modifier
+                                    .weight(1f, fill = false)
+                                    .padding(end = StudioMetrics.SpaceXs),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceXs),
                             ) {
@@ -735,6 +752,9 @@ private fun MoveReviewContent(
                                     "$displayRank. ${alt.san}",
                                     style = MaterialTheme.typography.titleSmall.copy(fontFamily = MonoFontFamily),
                                     color = if (alt.isPlayed) c.textPrimary else c.accent,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
                                 )
                                 if (alt.isPlayed) {
                                     StudioBadge(text = "Played", highlighted = true)
@@ -1612,6 +1632,41 @@ private fun PvStepsList(
     }
 }
 
+private val AskQuestionCategories: List<Pair<String, List<String>>> = listOf(
+    "This Move" to listOf(
+        "Explain my last move",
+        "Why wasn't it best?",
+        "Better move here?",
+    ),
+    "Position" to listOf(
+        "Top 3 moves",
+        "What's the threat?",
+        "Best plan",
+        "Position evaluation",
+        "Tactical scan",
+        "Opening check",
+    ),
+    "Concepts" to listOf(
+        "Opening principles",
+        "Middlegame thinking",
+        "Endgame principles",
+        "How do I think?",
+        "How to avoid blunders",
+        "How to calculate",
+        "Converting an advantage",
+        "Castling",
+        "En passant",
+        "Stalemate",
+        "Piece values",
+        "Time management",
+    ),
+    "Training" to listOf(
+        "How do I improve?",
+        "Give me a puzzle",
+        "Help",
+    ),
+)
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AskPanel(
@@ -1620,48 +1675,13 @@ fun AskPanel(
     onSend: (String) -> Unit,
     onHandleAction: (String, String) -> Unit,
     onPreviewLine: (String, List<String>, Int) -> Unit,
+    showTray: Boolean = false,
+    selectedCategory: Int = 0,
+    onSelectCategory: (Int) -> Unit = {},
 ) {
     val spec = LocalThemeSpec.current
     val c = spec.colors
     val chatScroll = rememberScrollState()
-
-    val categories = remember {
-        listOf(
-            "This Move" to listOf(
-                "Explain my last move",
-                "Why wasn't it best?",
-                "Better move here?",
-            ),
-            "Position" to listOf(
-                "Top 3 moves",
-                "What's the threat?",
-                "Best plan",
-                "Position evaluation",
-                "Tactical scan",
-                "Opening check",
-            ),
-            "Concepts" to listOf(
-                "Opening principles",
-                "Middlegame thinking",
-                "Endgame principles",
-                "How do I think?",
-                "How to avoid blunders",
-                "How to calculate",
-                "Converting an advantage",
-                "Castling",
-                "En passant",
-                "Stalemate",
-                "Piece values",
-                "Time management",
-            ),
-            "Training" to listOf(
-                "How do I improve?",
-                "Give me a puzzle",
-                "Help",
-            ),
-        )
-    }
-    var selectedCategory by remember { mutableStateOf(0) }
 
     LaunchedEffect(history.size, loading) {
         chatScroll.animateScrollTo(chatScroll.maxValue)
@@ -1845,6 +1865,9 @@ fun AskPanel(
                                                 verticalAlignment = Alignment.CenterVertically,
                                             ) {
                                                 Row(
+                                                    modifier = Modifier
+                                                        .weight(1f, fill = false)
+                                                        .padding(end = StudioMetrics.SpaceXs),
                                                     verticalAlignment = Alignment.CenterVertically,
                                                     horizontalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceXs),
                                                 ) {
@@ -1860,6 +1883,9 @@ fun AskPanel(
                                                         text = "$rank. ${alt.san}",
                                                         style = MaterialTheme.typography.titleSmall.copy(fontFamily = MonoFontFamily),
                                                         color = if (alt.isPlayed) c.textPrimary else c.accent,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.weight(1f, fill = false),
                                                     )
                                                     if (alt.isPlayed) {
                                                         StudioBadge(text = "Played", highlighted = true)
@@ -1912,6 +1938,11 @@ fun AskPanel(
                                             text = "The better line, step by step",
                                             style = MaterialTheme.typography.labelLarge,
                                             color = c.accent,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .padding(end = StudioMetrics.SpaceXs),
                                         )
                                         if (canPreview) {
                                             StudioButton(
@@ -1999,13 +2030,37 @@ fun AskPanel(
             }
         }
 
-        // Categorized scrollable fixed-question bubble tray (no free-text typing)
+        if (showTray) {
+            AskQuestionTray(
+                selectedCategory = selectedCategory,
+                onSelectCategory = onSelectCategory,
+                loading = loading,
+                onSend = onSend,
+            )
+        }
+    }
+}
+
+/** Categorized scrollable fixed-question bubble tray anchored above the system navigation bar. */
+@Composable
+internal fun AskQuestionTray(
+    selectedCategory: Int,
+    onSelectCategory: (Int) -> Unit,
+    loading: Boolean,
+    onSend: (String) -> Unit,
+) {
+    val spec = LocalThemeSpec.current
+    val c = spec.colors
+    val safeCategory = selectedCategory.coerceIn(0, AskQuestionCategories.lastIndex)
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+    ) {
         StudioDivider()
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(c.surface)
-                .padding(top = 4.dp, bottom = StudioMetrics.SpaceXs),
+                .padding(top = 2.dp, bottom = StudioMetrics.SpaceXs),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             Row(
@@ -2016,8 +2071,8 @@ fun AskPanel(
                 horizontalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceXs),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                categories.forEachIndexed { idx, (catName, _) ->
-                    val active = idx == selectedCategory
+                AskQuestionCategories.forEachIndexed { idx, (catName, _) ->
+                    val active = idx == safeCategory
                     val shape = RoundedCornerShape(spec.shapes.xl)
                     Box(
                         modifier = Modifier
@@ -2029,7 +2084,7 @@ fun AskPanel(
                                 if (active) c.accent.copy(alpha = 0.55f) else Color.Transparent,
                                 shape,
                             )
-                            .clickable { selectedCategory = idx }
+                            .clickable { onSelectCategory(idx) }
                             .padding(horizontal = 12.dp, vertical = 6.dp)
                             .testTag("ask_category_${catName.lowercase().replace(' ', '_')}"),
                         contentAlignment = Alignment.Center,
@@ -2046,7 +2101,7 @@ fun AskPanel(
                 }
             }
 
-            val questions = categories.getOrNull(selectedCategory)?.second.orEmpty()
+            val questions = AskQuestionCategories.getOrNull(safeCategory)?.second.orEmpty()
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2065,7 +2120,7 @@ fun AskPanel(
                             .border(StudioMetrics.Hairline, c.border, shape)
                             .clickable(enabled = !loading) { onSend(prompt) }
                             .padding(horizontal = 12.dp, vertical = 7.dp)
-                            .testTag("ask_bubble_${selectedCategory}_$idx"),
+                            .testTag("ask_bubble_${safeCategory}_$idx"),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(

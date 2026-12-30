@@ -194,7 +194,6 @@ inline std::vector<std::string> explainSolution(const Puzzle &p, bool brief = fa
 	Position pos;
 	pos.setFen(p.fen);
 	std::vector<Move> seq;
-	size_t shown = 0;
 	for (size_t i = 0; i < p.sol.size(); i++) {
 		Move m;
 		if (!findLegal(pos, p.sol[i], m)) break;
@@ -204,7 +203,6 @@ inline std::vector<std::string> explainSolution(const Puzzle &p, bool brief = fa
 		auto d = firstN(describeMove(pos, m), brief ? 1 : 3);
 		if (user) {
 			out.push_back(num + san + (d.empty() ? " is the key move." : " - it " + joinAnd(d) + "."));
-			shown++;
 		} else out.push_back(num + san + " is the opponent's best defence, but it does not help.");
 		seq.push_back(m);
 		pos = pos.after(m);

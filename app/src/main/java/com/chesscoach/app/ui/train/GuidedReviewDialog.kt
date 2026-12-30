@@ -4,7 +4,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -127,7 +129,10 @@ fun GuidedReviewDialog(vm: ChessCoachViewModel) {
             }
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceSm)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceSm),
+            ) {
                 ChessBoardCanvas(
                     board = board,
                     flipped = userColor == 1,

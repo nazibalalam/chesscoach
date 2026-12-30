@@ -240,8 +240,19 @@ class Engine {
 	void send(const std::string &s) {
 		if (wfd_ < 0) return;
 		std::string l = s + "\n";
-		ssize_t r = write(wfd_, l.c_str(), l.size());
-		(void)r;
+		const char *p = l.data();
+		size_t left = l.size();
+		while (left > 0) {
+			ssize_t r = write(wfd_, p, left);
+			if (r > 0) {
+				p += r;
+				left -= static_cast<size_t>(r);
+			} else if (r < 0 && errno == EINTR) {
+				continue;
+			} else {
+				break;
+			}
+		}
 	}
 	bool recv(std::string &line) {
 		if (!rf_) return false;

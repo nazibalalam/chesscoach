@@ -58,6 +58,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -648,7 +649,8 @@ fun ChessBoardCanvas(
 /** Compact 4x4 live board preview used inside the Appearance settings picker. */
 @Composable
 fun MiniBoardPreview(palette: BoardPalette, modifier: Modifier = Modifier) {
-    Canvas(modifier = modifier.clip(RoundedCornerShape(CoachDimens.RadiusSm))) {
+    val shape = RoundedCornerShape(LocalThemeSpec.current.shapes.sm)
+    Canvas(modifier = modifier.clip(shape)) {
         val cs = min(size.width, size.height) / 4f
         for (r in 0 until 4) {
             for (c in 0 until 4) {
@@ -673,7 +675,8 @@ fun MiniPieceSetPreview(
     modifier: Modifier = Modifier,
 ) {
     val painters = rememberPiecePainters(pieceSet)
-    Canvas(modifier = modifier.clip(RoundedCornerShape(CoachDimens.RadiusSm))) {
+    val shape = RoundedCornerShape(LocalThemeSpec.current.shapes.sm)
+    Canvas(modifier = modifier.clip(shape)) {
         val cs = min(size.width, size.height) / 2f
         val samples = listOf('K' to palette.light, 'n' to palette.dark, 'q' to palette.dark, 'P' to palette.light)
         samples.forEachIndexed { idx, (pc, bg) ->
@@ -738,13 +741,22 @@ fun PromotionPickerDialog(
     onSelect: (Char) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val spec = LocalThemeSpec.current
+    val c = spec.colors
     val painters = rememberPiecePainters(LocalPieceSet.current)
     val options = listOf('q' to "Queen", 'r' to "Rook", 'b' to "Bishop", 'n' to "Knight")
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = CoachColors.SurfaceElevated,
-        shape = RoundedCornerShape(CoachDimens.RadiusLg),
-        title = { Text("Promote pawn", color = CoachColors.TextPrimary, fontWeight = FontWeight.SemiBold) },
+        containerColor = c.surfaceRaised,
+        shape = RoundedCornerShape(spec.shapes.lg),
+        title = {
+            Text(
+                "Promote pawn",
+                style = androidx.compose.material3.MaterialTheme.typography.titleMedium,
+                color = c.textPrimary,
+                fontWeight = FontWeight.SemiBold,
+            )
+        },
         text = {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 options.forEach { (code, name) ->
@@ -754,15 +766,16 @@ fun PromotionPickerDialog(
                     Column(
                         modifier = Modifier
                             .weight(1f)
-                            .clip(RoundedCornerShape(CoachDimens.RadiusMd))
+                            .clip(RoundedCornerShape(spec.shapes.md))
                             .clickable { onSelect(code) }
-                            .padding(vertical = 4.dp),
+                            .padding(vertical = 4.dp)
+                            .testTag("promo_option_$code"),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Surface(
                             color = tileBg,
-                            shape = RoundedCornerShape(CoachDimens.RadiusMd),
+                            shape = RoundedCornerShape(spec.shapes.md),
                             modifier = Modifier.size(48.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
@@ -775,13 +788,20 @@ fun PromotionPickerDialog(
                                 }
                             }
                         }
-                        Text(name, fontSize = 11.sp, color = CoachColors.TextSecondary, maxLines = 1)
+                        Text(
+                            name,
+                            style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
+                            color = c.textSecondary,
+                            maxLines = 1,
+                        )
                     }
                 }
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel", color = CoachColors.TextSecondary) }
+            TextButton(onClick = onDismiss) {
+                Text("Cancel", color = c.textSecondary)
+            }
         }
     )
 }

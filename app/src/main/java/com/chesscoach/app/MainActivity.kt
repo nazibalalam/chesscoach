@@ -26,13 +26,16 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -131,7 +134,7 @@ class MainActivity : ComponentActivity() {
                 showBook = settings.showBookArrows,
                 showPreviews = settings.showPreviewArrows,
                 autoHint = settings.autoHint,
-                opacityScale = (settings.arrowOpacity / 88f).coerceIn(0.45f, 1.15f),
+                opacityScale = (settings.arrowOpacity / 100f).coerceIn(0.5f, 1f),
             )
             val motionPrefs = com.chesscoach.app.ui.components.MotionPreferences(
                 moveAnimationsEnabled = settings.moveAnimationsEnabled,
@@ -143,7 +146,7 @@ class MainActivity : ComponentActivity() {
             )
             val spec = rememberResolvedThemeSpec(preset.id, accent)
 
-            SideEffect {
+            LaunchedEffect(spec.isLight) {
                 val style = if (spec.isLight) {
                     SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
                 } else {
@@ -250,6 +253,7 @@ private fun ChessCoachApp(
     val showGuided by vm.showGuidedReview.collectAsState()
     val activeLesson by vm.activeLesson.collectAsState()
     val reviewProgress by vm.reviewProgress.collectAsState()
+    val playPanelTab by vm.playPanelTab.collectAsState()
 
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -555,14 +559,24 @@ private fun ChessCoachApp(
             }
         }
 
-        // Single snackbar host anchored cleanly above system navigation / IME
+        // Single snackbar host anchored cleanly above system navigation / IME / bottom action bars
+        val snackbarBottomOffset = when {
+            imeVisible -> 8.dp
+            navigator.current is AppRoute.PlayReview && playPanelTab == PlayPanelTab.ASK -> 116.dp
+            navigator.current is AppRoute.PlayReview -> 68.dp
+            navigator.current is AppRoute.Learn && activeLesson != null -> 68.dp
+            navigator.current is AppRoute.Train -> 68.dp
+            else -> 12.dp
+        }
+        val snackbarBottomInsets = WindowInsets.navigationBars
+            .union(WindowInsets.ime)
+            .only(WindowInsetsSides.Bottom)
         SnackbarHost(
             hostState = snackbar,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .imePadding()
-                .padding(bottom = if (imeVisible) 8.dp else 12.dp, start = 12.dp, end = 12.dp),
+                .windowInsetsPadding(snackbarBottomInsets)
+                .padding(bottom = snackbarBottomOffset, start = 12.dp, end = 12.dp),
         ) { data ->
             Snackbar(
                 snackbarData = data,
@@ -694,7 +708,10 @@ private fun ChessCoachApp(
                     )
                 },
                 text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceSm)) {
+                    Column(
+                        modifier = Modifier.verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceSm),
+                    ) {
                         Text(
                             "Supports PGN from Chess.com, Lichess, variations, comments, or a raw FEN.",
                             style = MaterialTheme.typography.bodySmall,
@@ -804,7 +821,10 @@ private fun ChessCoachApp(
                     )
                 },
                 text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceSm)) {
+                    Column(
+                        modifier = Modifier.verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceSm),
+                    ) {
                         OutlinedTextField(
                             value = fenInput,
                             onValueChange = { fenInput = it },

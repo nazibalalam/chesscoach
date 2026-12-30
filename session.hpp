@@ -170,22 +170,27 @@ class ManagedEngine {
 		}
 	}
 
-	void configureOpponentElo(int elo, bool limitStrength = true) {
+	bool configureOpponentElo(int elo, bool limitStrength = true) {
 		std::lock_guard<std::mutex> lk(mu_);
 		std::string err;
-		if (!ensureAliveLocked(err)) return;
-		if (!limitStrength) {
-			eng_->option("UCI_LimitStrength", "false");
-			eng_->option("Skill Level", "20");
-		} else if (elo >= 1320) {
-			eng_->option("Skill Level", "20");
-			eng_->option("UCI_LimitStrength", "true");
-			eng_->option("UCI_Elo", std::to_string(std::min(3190, elo)));
-		} else {
-			eng_->option("UCI_LimitStrength", "false");
-			eng_->option("Skill Level", std::to_string(std::max(0, std::min(20, (elo - 600) / 40))));
+		if (!ensureAliveLocked(err)) return false;
+		try {
+			if (!limitStrength) {
+				eng_->option("UCI_LimitStrength", "false");
+				eng_->option("Skill Level", "20");
+			} else if (elo >= 1320) {
+				eng_->option("Skill Level", "20");
+				eng_->option("UCI_LimitStrength", "true");
+				eng_->option("UCI_Elo", std::to_string(std::min(3190, elo)));
+			} else {
+				eng_->option("UCI_LimitStrength", "false");
+				eng_->option("Skill Level", std::to_string(std::max(0, std::min(20, (elo - 600) / 40))));
+			}
+			eng_->newGame();
+			return true;
+		} catch (const std::exception &) {
+			return false;
 		}
-		eng_->newGame();
 	}
 
 	Analysis analyseCached(const Position &P, int depth, int mpv = 3, int movetimeMs = 0) {
@@ -241,8 +246,8 @@ class ManagedEngine {
 		}
 	}
 
-	void configureSideStrength(int elo, bool limitStrength) {
-		configureOpponentElo(elo, limitStrength);
+	bool configureSideStrength(int elo, bool limitStrength) {
+		return configureOpponentElo(elo, limitStrength);
 	}
 
   private:
@@ -551,13 +556,13 @@ class Session {
 		}
 		for (const auto &kv : tg) if (!done.count(kv.first)) f << "[" << kv.first << " \"" << kv.second << "\"]\n";
 		f << "\n";
-		std::string line;
+		std::string outLine;
 		for (const auto &r : reviews) {
 			std::string t = std::to_string(r.fullmove) + (r.mover == WHITE ? ". " : "... ") + r.san + clsSymbol(r.cls) + " {" + pgnComment(r) + "} ";
-			if (line.size() + t.size() > 90) { f << line << "\n"; line.clear(); }
-			line += t;
+			if (outLine.size() + t.size() > 90) { f << outLine << "\n"; outLine.clear(); }
+			outLine += t;
 		}
-		f << line << result << "\n";
+		f << outLine << result << "\n";
 		return f.str();
 	}
 
@@ -842,22 +847,37 @@ class Session {
 	std::vector<SessionArrow> currentArrows() const {
 		std::vector<SessionArrow> out;
 		if (previewing || !showArrows) return out;
-		for (const auto &a : threatArrows) out.push_back(a);
+		auto pushUnique = [&](const SessionArrow &a) {
+			for (const auto &e : out) {
+				if (e.from == a.from && e.to == a.to && e.kind == a.kind) return;
+			}
+			out.push_back(a);
+		};
+		for (const auto &a : threatArrows) pushUnique(a);
 		if (cursor > 0 && cursor <= (int)has.size() && has[cursor - 1]) {
 			const Review &r = reviews[cursor - 1];
 			if (showBestArrow && !r.isBest && r.drop >= 5 && !r.best.null()) {
-				out.push_back({r.m.from, r.m.to, "#c0392b", "mistake"});
-				out.push_back({r.best.from, r.best.to, "#2f9e44", "suggestion"});
+				pushUnique({r.m.from, r.m.to, "#c0392b", "mistake"});
+				pushUnique({r.best.from, r.best.to, "#2f9e44", "suggestion"});
 			}
 			// Show Stockfish's #1 opponent reply as a dashed threat arrow on flagged moves.
 			if (r.drop >= 5 && !r.afterPv.empty() && cursor < (int)pos.size()) {
 				Move reply;
 				if (findLegal(pos[cursor], r.afterPv[0], reply) && reply.from != reply.to) {
-					out.push_back({reply.from, reply.to, "#e67700", "threat"});
+					pushUnique({reply.from, reply.to, "#e67700", "threat"});
 				}
 			}
 		}
-		for (const auto &a : extraArrows) out.push_back(a);
+		for (const auto &a : extraArrows) {
+			bool overlapsSameVector = false;
+			for (const auto &e : out) {
+				if (e.from == a.from && e.to == a.to && a.kind == "hint" && e.kind == "suggestion") {
+					overlapsSameVector = true;
+					break;
+				}
+			}
+			if (!overlapsSameVector) pushUnique(a);
+		}
 		return out;
 	}
 
@@ -1130,7 +1150,7 @@ class Session {
 			if (!ok) break;
 			dec = i;
 		}
-		if (dec >= 1 && dec < (int)w.size() - 1 && dec - 1 < (int)reviews.size() && has[dec - 1]) {
+		if (dec >= 1 && dec < (int)w.size() && dec - 1 < (int)reviews.size() && has[dec - 1]) {
 			st.decisivePly = dec - 1;
 			st.decisiveLabel = moveLabel(reviews[dec - 1]);
 			st.decisiveWinner = nm(w[dec] > 50.0 ? WHITE : BLACK);

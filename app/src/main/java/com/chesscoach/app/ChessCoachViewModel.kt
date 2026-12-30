@@ -333,24 +333,7 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
                 }
 
                 val snapJson = if (recent != null) {
-                    if (recent.hasControllers) {
-                        NativeBridge.nativeRestoreGameWithControllers(
-                            recent.id, recent.title, recent.mode, recent.human, recent.analyseAs,
-                            recent.startFen, recent.uciMoves.toTypedArray(), recent.result, recent.resigned,
-                            recent.isVariation, recent.branchPly, recent.assisted, recent.excludedFromProgress,
-                            recent.whiteName, recent.blackName, recent.eventName, -1,
-                            recent.whiteIsEngine, recent.blackIsEngine,
-                            recent.whiteElo, recent.blackElo,
-                            recent.whiteLimitStrength, recent.blackLimitStrength
-                        )
-                    } else {
-                        NativeBridge.nativeRestoreGame(
-                            recent.id, recent.title, recent.mode, recent.human, recent.analyseAs,
-                            recent.startFen, recent.uciMoves.toTypedArray(), recent.result, recent.resigned,
-                            recent.isVariation, recent.branchPly, recent.assisted, recent.excludedFromProgress,
-                            recent.whiteName, recent.blackName, recent.eventName, -1
-                        )
-                    }
+                    restoreGameJson(recent)
                 } else {
                     NativeBridge.nativeNewGame(newUuid(), "Analysis", false, 0, saved.oppElo, false, false)
                 }
@@ -384,6 +367,31 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun newUuid(): String = UUID.randomUUID().toString()
+
+    private fun safeJsonObject(json: String): JSONObject? = try {
+        JSONObject(json)
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun restoreGameJson(rec: SavedGameRecord): String = if (rec.hasControllers) {
+        NativeBridge.nativeRestoreGameWithControllers(
+            rec.id, rec.title, rec.mode, rec.human, rec.analyseAs,
+            rec.startFen, rec.uciMoves.toTypedArray(), rec.result, rec.resigned,
+            rec.isVariation, rec.branchPly, rec.assisted, rec.excludedFromProgress,
+            rec.whiteName, rec.blackName, rec.eventName, -1,
+            rec.whiteIsEngine, rec.blackIsEngine,
+            rec.whiteElo, rec.blackElo,
+            rec.whiteLimitStrength, rec.blackLimitStrength
+        )
+    } else {
+        NativeBridge.nativeRestoreGame(
+            rec.id, rec.title, rec.mode, rec.human, rec.analyseAs,
+            rec.startFen, rec.uciMoves.toTypedArray(), rec.result, rec.resigned,
+            rec.isVariation, rec.branchPly, rec.assisted, rec.excludedFromProgress,
+            rec.whiteName, rec.blackName, rec.eventName, -1
+        )
+    }
 
     private fun applySnapshot(snap: SessionSnapshot) {
         _snapshot.value = snap
@@ -486,10 +494,10 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
                 _engineError.value = "Chess engine is unavailable on this device. Please reinstall the app or tap Retry."
                 return@launch
             }
-            val res = JSONObject(NativeBridge.nativeStartEngines(stockfishPath))
-            val ok = res.optBoolean("ok", false)
-            _engineName.value = res.optString("engineName")
-            _engineError.value = if (ok) null else res.optString("error", "Failed to start Stockfish")
+            val res = safeJsonObject(NativeBridge.nativeStartEngines(stockfishPath))
+            val ok = res?.optBoolean("ok", false) == true
+            _engineName.value = res?.optString("engineName").orEmpty()
+            _engineError.value = if (ok) null else res?.optString("error", "Failed to start Stockfish") ?: "Failed to start Stockfish"
             withContext(stateDispatcher) {
                 BridgeParser.parseSnapshot(NativeBridge.nativeSnapshot())?.let(::applySnapshot)
             }
@@ -518,7 +526,7 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
 
     fun onAppResumed() {
         viewModelScope.launch(stateDispatcher) {
-            val st = JSONObject(NativeBridge.nativeEngineStatus())
+            val st = safeJsonObject(NativeBridge.nativeEngineStatus()) ?: return@launch
             if (!st.optBoolean("coachReady", false) || !st.optBoolean("oppReady", false)) {
                 if (File(stockfishPath).exists()) startEngines()
             } else if (reviewInterruptedByPause) {
@@ -565,7 +573,11 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
                 NativeBridge.nativeSetLevel(next.level)
                 BridgeParser.parseSnapshot(NativeBridge.nativeSnapshot())?.let(::applySnapshot)
             }
-            if (next.autoHint && (!prev.autoHint || next.autoHintShowArrow != prev.autoHintShowArrow)) {
+            if (!next.autoHint && prev.autoHint) {
+                autoHintJob?.cancel()
+                autoHintJob = null
+                lastAutoHintKey = null
+            } else if (next.autoHint && (!prev.autoHint || next.autoHintShowArrow != prev.autoHintShowArrow)) {
                 lastAutoHintKey = null
                 maybeAutoHint(_snapshot.value)
             }
@@ -841,24 +853,7 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
                 refreshSavedGamesLocked()
                 return@launch
             }
-            val snapJson = if (rec.hasControllers) {
-                NativeBridge.nativeRestoreGameWithControllers(
-                    rec.id, rec.title, rec.mode, rec.human, rec.analyseAs,
-                    rec.startFen, rec.uciMoves.toTypedArray(), rec.result, rec.resigned,
-                    rec.isVariation, rec.branchPly, rec.assisted, rec.excludedFromProgress,
-                    rec.whiteName, rec.blackName, rec.eventName, -1,
-                    rec.whiteIsEngine, rec.blackIsEngine,
-                    rec.whiteElo, rec.blackElo,
-                    rec.whiteLimitStrength, rec.blackLimitStrength
-                )
-            } else {
-                NativeBridge.nativeRestoreGame(
-                    rec.id, rec.title, rec.mode, rec.human, rec.analyseAs,
-                    rec.startFen, rec.uciMoves.toTypedArray(), rec.result, rec.resigned,
-                    rec.isVariation, rec.branchPly, rec.assisted, rec.excludedFromProgress,
-                    rec.whiteName, rec.blackName, rec.eventName, -1
-                )
-            }
+            val snapJson = restoreGameJson(rec)
             val snap = BridgeParser.parseSnapshot(snapJson)
             if (snap != null) {
                 applySnapshot(snap)
@@ -888,12 +883,7 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
                 _opponentError.value = null
                 val next = list.firstOrNull()
                 val snapJson = if (next != null) {
-                    NativeBridge.nativeRestoreGame(
-                        next.id, next.title, next.mode, next.human, next.analyseAs,
-                        next.startFen, next.uciMoves.toTypedArray(), next.result, next.resigned,
-                        next.isVariation, next.branchPly, next.assisted, next.excludedFromProgress,
-                        next.whiteName, next.blackName, next.eventName, -1
-                    )
+                    restoreGameJson(next)
                 } else {
                     NativeBridge.nativeNewGame(newUuid(), "Analysis", false, 0, _settings.value.oppElo, false, false)
                 }
@@ -1093,8 +1083,8 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
         val customOverride = _customMoveForEngine.value && snap.isEngineTurn
         if (!customOverride && snap.whiteIsEngine != snap.blackIsEngine && _safetyNetEnabled.value) {
             viewModelScope.launch(stateDispatcher) {
-                val res = JSONObject(NativeBridge.nativeCheckSafetyNet(prevFen, uci))
-                if (res.optBoolean("ok", false) && res.optBoolean("warn", false)) {
+                val res = safeJsonObject(NativeBridge.nativeCheckSafetyNet(prevFen, uci))
+                if (res?.optBoolean("ok", false) == true && res.optBoolean("warn", false)) {
                     _pendingSafetyWarning.value = PendingSafetyWarning(uci = uci, prevFen = prevFen)
                 } else {
                     applyUserMoveOnStateThread(uci, markAssisted = false)
@@ -1252,7 +1242,10 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(oppDispatcher) {
             val json = NativeBridge.nativeRequestOpponentMove(sid)
             _engineThinking.value = false
-            val o = JSONObject(json)
+            val o = safeJsonObject(json) ?: run {
+                if (isCurrentSession(sid)) _opponentError.value = "Engine didn't reply"
+                return@launch
+            }
             if (o.optBoolean("ok", false)) {
                 val updated = BridgeParser.parseSnapshot(json)
                 if (updated != null && isCurrentSession(sid) && !_customMoveForEngine.value) {
@@ -1331,7 +1324,10 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
                 reviewSessionId = -1
                 _reviewProgress.value = null
             }
-            val o = JSONObject(json)
+            val o = safeJsonObject(json) ?: run {
+                if (isCurrentSession(sid)) _toast.value = "Review error: invalid engine response"
+                return@launch
+            }
             if (o.optBoolean("ok", false)) {
                 val reviewed = BridgeParser.parseSnapshot(json)
                 if (reviewed != null && isCurrentSession(sid)) {
@@ -1358,7 +1354,7 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
         val userSide = if (snap.mode == "play") snap.human else snap.analyseAs
 
         // 1. Mistake deck (Task 12)
-        val rawMistakes = JSONObject(NativeBridge.nativeGetMistakePuzzles()).optJSONArray("puzzles")
+        val rawMistakes = safeJsonObject(NativeBridge.nativeGetMistakePuzzles())?.optJSONArray("puzzles")
         if (rawMistakes != null && rawMistakes.length() > 0) {
             val newMistakes = buildList {
                 for (i in 0 until rawMistakes.length()) {
@@ -1440,13 +1436,14 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         val sid = snap.sessionId
+        val expectedFen = snap.fen
         _posAnalysis.value = null
         _threatsHtml.value = null
         _playPanelTab.value = PlayPanelTab.COACH
         viewModelScope.launch(coachDispatcher) {
             val json = NativeBridge.nativeGetHint(sid)
-            val o = JSONObject(json)
-            if (!o.optBoolean("ok", false) || !isCurrentSession(sid)) return@launch
+            val o = safeJsonObject(json) ?: return@launch
+            if (!o.optBoolean("ok", false) || !isCurrentSession(sid) || _snapshot.value.fen != expectedFen) return@launch
             o.optJSONObject("snapshot")?.let { BridgeParser.parseSnapshot(it.toString())?.let(::applySnapshot) }
             _hint.value = HintDto(
                 level = o.optInt("level"),
@@ -1475,16 +1472,25 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
 
         autoHintJob?.cancel()
         autoHintJob = viewModelScope.launch(coachDispatcher) {
-            var o = JSONObject(NativeBridge.nativeGetHint(sid))
-            if (!o.optBoolean("ok", false) || !isCurrentSession(sid)) return@launch
+            if (!_settings.value.autoHint) return@launch
+            var o = safeJsonObject(NativeBridge.nativeGetHint(sid)) ?: return@launch
+            if (!o.optBoolean("ok", false) || !isCurrentSession(sid) || !_settings.value.autoHint) return@launch
             if (wantArrow && o.optInt("level", 1) < 2) {
-                val second = JSONObject(NativeBridge.nativeGetHint(sid))
-                if (second.optBoolean("ok", false) && isCurrentSession(sid)) {
+                val second = safeJsonObject(NativeBridge.nativeGetHint(sid))
+                if (second != null && second.optBoolean("ok", false) && isCurrentSession(sid) && _settings.value.autoHint) {
                     o = second
                 }
             }
             val latest = _snapshot.value
-            if (!isCurrentSession(sid) || latest.fen != snap.fen || latest.previewing || latest.gameOver) return@launch
+            if (
+                !isCurrentSession(sid) ||
+                !_settings.value.autoHint ||
+                latest.fen != snap.fen ||
+                latest.previewing ||
+                latest.gameOver ||
+                _posAnalysis.value != null ||
+                _threatsHtml.value != null
+            ) return@launch
             o.optJSONObject("snapshot")?.let { BridgeParser.parseSnapshot(it.toString())?.let(::applySnapshot) }
             _hint.value = HintDto(
                 level = o.optInt("level"),
@@ -1504,13 +1510,14 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         val sid = snap.sessionId
+        val expectedFen = snap.fen
         _hint.value = null
         _threatsHtml.value = null
         _playPanelTab.value = PlayPanelTab.COACH
         viewModelScope.launch(coachDispatcher) {
             val json = NativeBridge.nativeAnalyzePosition(sid)
-            val o = JSONObject(json)
-            if (!o.optBoolean("ok", false) || !isCurrentSession(sid)) return@launch
+            val o = safeJsonObject(json) ?: return@launch
+            if (!o.optBoolean("ok", false) || !isCurrentSession(sid) || _snapshot.value.fen != expectedFen) return@launch
             val updatedSnap = o.optJSONObject("snapshot")?.toString() ?: NativeBridge.nativeSnapshot()
             BridgeParser.parseSnapshot(updatedSnap)?.let(::applySnapshot)
             val linesArr = o.optJSONArray("lines")
@@ -1551,13 +1558,17 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         val sid = snap.sessionId
+        val expectedFen = snap.fen
         _hint.value = null
         _posAnalysis.value = null
         _playPanelTab.value = PlayPanelTab.COACH
         _threatsHtml.value = "Calculating threats with Stockfish…"
         viewModelScope.launch(coachDispatcher) {
-            val o = JSONObject(NativeBridge.nativeGetThreats())
-            if (!o.optBoolean("ok", false) || !isCurrentSession(sid)) return@launch
+            val o = safeJsonObject(NativeBridge.nativeGetThreats()) ?: run {
+                if (isCurrentSession(sid) && _snapshot.value.fen == expectedFen) _threatsHtml.value = null
+                return@launch
+            }
+            if (!o.optBoolean("ok", false) || !isCurrentSession(sid) || _snapshot.value.fen != expectedFen || _threatsHtml.value == null) return@launch
             o.optJSONObject("snapshot")?.let { BridgeParser.parseSnapshot(it.toString())?.let(::applySnapshot) }
             _threatsHtml.value = o.optString("html")
         }
@@ -1588,7 +1599,10 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
             } else {
                 NativeBridge.nativeAskCoach(sid, trimmed)
             }
-            val o = JSONObject(json)
+            val o = safeJsonObject(json) ?: run {
+                _askLoading.value = false
+                return@launch
+            }
             if (o.optBoolean("cancelled", false) || !isCurrentSession(sid)) {
                 _askLoading.value = false
                 return@launch
@@ -1663,6 +1677,7 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
                 applySnapshot(it)
                 refreshAllLegalMovesLocked()
                 if (it.cursor > 0) reviewPlyOnce(it.sessionId, it.cursor - 1)
+                maybeAutoHint(it)
             }
         }
     }
@@ -1677,6 +1692,7 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
                 applySnapshot(it)
                 refreshAllLegalMovesLocked()
                 if (it.cursor > 0) reviewPlyOnce(it.sessionId, it.cursor - 1)
+                maybeAutoHint(it)
             }
         }
     }
@@ -1691,6 +1707,7 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
                 applySnapshot(it)
                 refreshAllLegalMovesLocked()
                 if (it.cursor > 0) reviewPlyOnce(it.sessionId, it.cursor - 1)
+                maybeAutoHint(it)
             }
         }
     }
@@ -1707,6 +1724,7 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
                 refreshAllLegalMovesLocked()
                 if (it.statusNote.isNotEmpty()) _toast.value = it.statusNote
                 if (it.cursor > 0) reviewPlyOnce(it.sessionId, it.cursor - 1)
+                maybeAutoHint(it)
             }
         }
     }
@@ -1735,6 +1753,7 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
                 applySnapshot(it)
                 refreshAllLegalMovesLocked()
                 if (it.cursor > 0) reviewPlyOnce(it.sessionId, it.cursor - 1)
+                maybeAutoHint(it)
             }
         }
     }
@@ -1794,7 +1813,10 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
         NativeBridge.nativeCancelActiveWork()
         viewModelScope.launch(stateDispatcher) {
             val json = NativeBridge.nativeLoadPgn(newId, "", trimmed, asSide)
-            val o = JSONObject(json)
+            val o = safeJsonObject(json) ?: run {
+                _toast.value = "That isn't a PGN"
+                return@launch
+            }
             if (o.optBoolean("ok", false)) {
                 clearOverlays()
                 _opponentError.value = null
@@ -1829,7 +1851,10 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
         NativeBridge.nativeCancelActiveWork()
         viewModelScope.launch(stateDispatcher) {
             val json = NativeBridge.nativeLoadFen(newId, "Custom position", fen.trim())
-            val o = JSONObject(json)
+            val o = safeJsonObject(json) ?: run {
+                _toast.value = "Invalid FEN"
+                return@launch
+            }
             if (o.optBoolean("ok", false)) {
                 clearOverlays()
                 _opponentError.value = null
@@ -1886,7 +1911,10 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
         NativeBridge.nativeCancelActiveWork()
         viewModelScope.launch(stateDispatcher) {
             val json = NativeBridge.nativeLoadPgn(newId, "", trimmed, -1)
-            val o = JSONObject(json)
+            val o = safeJsonObject(json) ?: run {
+                _toast.value = "That isn't a PGN"
+                return@launch
+            }
             if (o.optBoolean("ok", false)) {
                 val loaded = BridgeParser.parseSnapshot(json)
                 if (loaded != null && loaded.totalPlies > 0) {
@@ -1955,7 +1983,10 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
         NativeBridge.nativeCancelActiveWork()
         viewModelScope.launch(stateDispatcher) {
             val json = NativeBridge.nativeLoadFen(newId, "Custom position", trimmed)
-            val o = JSONObject(json)
+            val o = safeJsonObject(json) ?: run {
+                _toast.value = "Invalid FEN"
+                return@launch
+            }
             if (o.optBoolean("ok", false)) {
                 val finalSnap = BridgeParser.parseSnapshot(
                     NativeBridge.nativeConfigureControllers(
@@ -1996,7 +2027,8 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     suspend fun exportPgnText(annotated: Boolean): Result<String> = withContext(stateDispatcher) {
-        val o = JSONObject(NativeBridge.nativeExportPgn(annotated))
+        val o = safeJsonObject(NativeBridge.nativeExportPgn(annotated))
+            ?: return@withContext Result.failure(Exception("Could not export PGN"))
         if (o.optBoolean("ok", false)) Result.success(o.optString("pgn"))
         else Result.failure(Exception(o.optString("error", "Could not export PGN")))
     }
@@ -2034,12 +2066,7 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
                     refreshSavedGamesLocked()
                     val recent = _savedGames.value.firstOrNull()
                     val snapJson = if (recent != null) {
-                        NativeBridge.nativeRestoreGame(
-                            recent.id, recent.title, recent.mode, recent.human, recent.analyseAs,
-                            recent.startFen, recent.uciMoves.toTypedArray(), recent.result, recent.resigned,
-                            recent.isVariation, recent.branchPly, recent.assisted, recent.excludedFromProgress,
-                            recent.whiteName, recent.blackName, recent.eventName, -1
-                        )
+                        restoreGameJson(recent)
                     } else {
                         NativeBridge.nativeNewGame(newUuid(), "Analysis", false, 0, nextSettings.oppElo, false, false)
                     }
@@ -2268,9 +2295,13 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
     fun loadNextPuzzle(theme: String = _selectedPuzzleTheme.value, excludeId: String = _activePuzzle.value?.id ?: "") {
         viewModelScope.launch(stateDispatcher) {
             val json = NativeBridge.nativePickPuzzle(theme, excludeId)
-            val o = JSONObject(json)
-            if (o.optBoolean("ok", false)) {
-                _activePuzzle.value = BridgeParser.parsePuzzle(o.getJSONObject("puzzle"))
+            val o = safeJsonObject(json) ?: run {
+                _toast.value = "No puzzle found"
+                return@launch
+            }
+            val pz = o.optJSONObject("puzzle")
+            if (o.optBoolean("ok", false) && pz != null) {
+                _activePuzzle.value = BridgeParser.parsePuzzle(pz)
             } else {
                 _toast.value = o.optString("error", "No puzzle found")
             }

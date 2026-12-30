@@ -418,14 +418,15 @@ private fun AccuracyChartCanvas(
     Canvas(modifier = modifier.padding(vertical = StudioMetrics.SpaceXs)) {
         val h = size.height
         val w = size.width
-        val dash = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
+        val dash = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx()), 0f)
+        val gridStroke = 1.dp.toPx()
         // Subtle 25% / 50% / 75% guide lines
         for (frac in listOf(0.25f, 0.5f, 0.75f)) {
             drawLine(
                 color = gridColor.copy(alpha = 0.65f),
                 start = Offset(0f, h * frac),
                 end = Offset(w, h * frac),
-                strokeWidth = 1f,
+                strokeWidth = gridStroke,
                 pathEffect = dash,
             )
         }
@@ -456,11 +457,13 @@ private fun AccuracyChartCanvas(
         drawPath(
             path = linePath,
             color = accentColor,
-            style = Stroke(width = 3.5f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+            style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
         )
+        val outerR = 4.dp.toPx()
+        val innerR = 2.5.dp.toPx()
         pts.forEach { p ->
-            drawCircle(color = pointFill, radius = 6f, center = p)
-            drawCircle(color = accentColor, radius = 4.5f, center = p)
+            drawCircle(color = pointFill, radius = outerR, center = p)
+            drawCircle(color = accentColor, radius = innerR, center = p)
         }
     }
 }

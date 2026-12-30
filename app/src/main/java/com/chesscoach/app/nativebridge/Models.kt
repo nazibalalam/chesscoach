@@ -428,6 +428,12 @@ data class ProgressDto(
 )
 
 object BridgeParser {
+    private fun safeJsonObject(json: String): JSONObject? = try {
+        JSONObject(json)
+    } catch (_: Exception) {
+        null
+    }
+
     private fun JSONArray?.toStringList(): List<String> {
         if (this == null) return emptyList()
         return List(length()) { optString(it) }
@@ -593,7 +599,7 @@ object BridgeParser {
     }
 
     fun parseSnapshot(json: String): SessionSnapshot? {
-        val o = JSONObject(json)
+        val o = safeJsonObject(json) ?: return null
         if (!o.optBoolean("ok", false)) return null
         val arrows = o.optJSONArray("arrows")?.let { arr ->
             List(arr.length()) { i ->
@@ -717,7 +723,7 @@ object BridgeParser {
     }
 
     fun parseVariationBranch(json: String): VariationBranchDto? {
-        val o = JSONObject(json)
+        val o = safeJsonObject(json) ?: return null
         if (!o.optBoolean("ok", false) || !o.optBoolean("needsVariation", false)) return null
         return VariationBranchDto(
             branchPly = o.optInt("branchPly", 0),
@@ -729,7 +735,7 @@ object BridgeParser {
     }
 
     fun parseLegalMoves(json: String): List<LegalMoveDto> {
-        val o = JSONObject(json)
+        val o = safeJsonObject(json) ?: return emptyList()
         if (!o.optBoolean("ok", false)) return emptyList()
         val arr = o.optJSONArray("moves") ?: return emptyList()
         return List(arr.length()) { i ->
@@ -738,7 +744,7 @@ object BridgeParser {
     }
 
     fun parseLegalMovesSeq(json: String): LegalMovesSeqDto {
-        val o = JSONObject(json)
+        val o = safeJsonObject(json) ?: return LegalMovesSeqDto(ok = false)
         if (!o.optBoolean("ok", false)) return LegalMovesSeqDto(ok = false)
         val arr = o.optJSONArray("moves") ?: JSONArray()
         val moves = List(arr.length()) { i ->
@@ -756,7 +762,7 @@ object BridgeParser {
     }
 
     fun parseThreatsAgainst(json: String): ThreatsAgainstDto? {
-        val o = JSONObject(json)
+        val o = safeJsonObject(json) ?: return null
         if (!o.optBoolean("ok", false)) return null
         val arr = o.optJSONArray("threats") ?: JSONArray()
         val list = List(arr.length()) { i ->
@@ -781,7 +787,7 @@ object BridgeParser {
     }
 
     fun parseSummary(json: String): GameSummaryDto {
-        val o = JSONObject(json)
+        val o = safeJsonObject(json) ?: return GameSummaryDto(false)
         if (!o.optBoolean("ok", false) || !o.optBoolean("hasAnyReview", false)) return GameSummaryDto(false)
         fun moments(arr: JSONArray?): List<StoryMomentDto> {
             if (arr == null) return emptyList()
@@ -843,7 +849,7 @@ object BridgeParser {
     }
 
     fun parseLessons(json: String): List<LessonSummaryDto> {
-        val arr = JSONObject(json).optJSONArray("lessons") ?: return emptyList()
+        val arr = safeJsonObject(json)?.optJSONArray("lessons") ?: return emptyList()
         return List(arr.length()) { i ->
             arr.getJSONObject(i).let {
                 LessonSummaryDto(it.optString("id"), it.optString("title"), it.optString("blurb"), it.optInt("level"), it.optInt("pageCount"), it.optBoolean("done"))
@@ -852,7 +858,7 @@ object BridgeParser {
     }
 
     fun parseLessonDetail(json: String): LessonDetailDto? {
-        val o = JSONObject(json)
+        val o = safeJsonObject(json) ?: return null
         if (!o.optBoolean("ok", false)) return null
         val pages = o.optJSONArray("pages")?.let { arr ->
             List(arr.length()) { i ->
@@ -886,14 +892,14 @@ object BridgeParser {
     }
 
     fun parsePuzzleThemes(json: String): Pair<Int, List<PuzzleThemeDto>> {
-        val o = JSONObject(json)
+        val o = safeJsonObject(json) ?: return 0 to emptyList()
         val arr = o.optJSONArray("themes") ?: return 0 to emptyList()
         val list = List(arr.length()) { i -> arr.getJSONObject(i).let { PuzzleThemeDto(it.optString("id"), it.optString("label")) } }
         return o.optInt("totalCount", 186) to list
     }
 
     fun parseQuiz(json: String): List<QuizQuestionDto> {
-        val arr = JSONObject(json).optJSONArray("questions") ?: return emptyList()
+        val arr = safeJsonObject(json)?.optJSONArray("questions") ?: return emptyList()
         return List(arr.length()) { i ->
             arr.getJSONObject(i).let {
                 QuizQuestionDto(
@@ -906,7 +912,7 @@ object BridgeParser {
     }
 
     fun parseAskAnswer(json: String): AskAnswerDto {
-        val o = JSONObject(json)
+        val o = safeJsonObject(json) ?: return AskAnswerDto(html = "<p>Could not read coach response.</p>", action = "", arg = "", arrows = emptyList())
         val sections = o.optJSONArray("sections")?.let { arr ->
             List(arr.length()) { i ->
                 arr.getJSONObject(i).let {
@@ -958,7 +964,7 @@ object BridgeParser {
     }
 
     fun parseProgress(json: String): ProgressDto {
-        val o = JSONObject(json)
+        val o = safeJsonObject(json) ?: return ProgressDto()
         if (!o.optBoolean("ok", false)) return ProgressDto()
         val games = o.optJSONArray("games")?.let { arr ->
             List(arr.length()) { i ->

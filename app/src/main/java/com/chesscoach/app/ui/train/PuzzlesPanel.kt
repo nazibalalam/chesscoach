@@ -352,8 +352,10 @@ fun PuzzlesPanel(
                                 label = "Hint ($hints/3)",
                                 icon = Icons.Outlined.Lightbulb,
                                 compact = true,
+                                enabled = hints < 3,
                                 modifier = Modifier.testTag("puzzle_hint_button"),
                                 onClick = {
+                                    if (hints >= 3) return@StudioButton
                                     val expected = pz.sol.getOrNull(step) ?: return@StudioButton
                                     hints++
                                     val f = sqFromName(expected.substring(0, 2))
@@ -366,7 +368,7 @@ fun PuzzlesPanel(
                                         }
                                         else -> {
                                             hintSq = f
-                                            hintArrows = listOf(ArrowDto(f, t, "#4FB864"))
+                                            hintArrows = listOf(ArrowDto(f, t, "#4FB864", kind = "hint"))
                                             feedback = "Hint 3: Play $expected."
                                         }
                                     }

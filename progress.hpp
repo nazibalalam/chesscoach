@@ -110,6 +110,7 @@ struct Progress {
 	bool save() {
 		if (path.empty()) path = defaultPath();
 		std::string tmp = path + ".tmp";
+		bool writeOk = false;
 		{
 			std::ofstream f(tmp);
 			if (!f) return false;
@@ -117,7 +118,11 @@ struct Progress {
 			f << "level\t" << level << "\n";
 			for (auto &l : lessonsDone) f << "lesson\t" << l << "\n";
 			for (auto &kv : puzzles) f << "puzzle\t" << kv.first << "\t" << kv.second.attempts << "\t" << kv.second.solved << "\t" << kv.second.fails << "\t" << kv.second.last << "\n";
-			for (auto &kv : puzzleThemeSolved) f << "ptheme\t" << kv.first << "\t" << kv.second << "\t" << puzzleThemeFailed[kv.first] << "\n";
+			for (auto &kv : puzzleThemeSolved) {
+				auto fit = puzzleThemeFailed.find(kv.first);
+				int fails = (fit != puzzleThemeFailed.end()) ? fit->second : 0;
+				f << "ptheme\t" << kv.first << "\t" << kv.second << "\t" << fails << "\n";
+			}
 			for (auto &q : quizzes) f << "quiz\t" << q.ts << "\t" << q.kind << "\t" << q.score << "\t" << q.total << "\n";
 			for (auto &g : games) {
 				f << "game\t" << g.ts << "\t" << clean(g.white) << "\t" << clean(g.black) << "\t" << clean(g.result) << "\t" << clean(g.opening) << "\t" << g.userColor << "\t" << g.accuracy << "\t" << g.moves;
@@ -128,9 +133,19 @@ struct Progress {
 				for (auto &kv : g.themes) { f << (first ? "" : ",") << kv.first << "=" << kv.second; first = false; }
 				f << "\n";
 			}
+			f.flush();
+			writeOk = f.good();
+		}
+		if (!writeOk) {
+			std::remove(tmp.c_str());
+			return false;
+		}
+		if (std::rename(tmp.c_str(), path.c_str()) != 0) {
+			std::remove(tmp.c_str());
+			return false;
 		}
 		dirty = false;
-		return std::rename(tmp.c_str(), path.c_str()) == 0;
+		return true;
 	}
 
 	// ---- recording
@@ -260,8 +275,7 @@ inline GameRecord makeGameRecord(const std::vector<Review> &reviews, const std::
 		int ph = phaseOf(r.before);
 		ps[ph] += a; pn[ph]++;
 		if (isBadCls(r.cls) && !r.theme.empty()) g.themes[r.theme]++;
-		if (g.opening.empty() && r.book) g.opening = r.openingName;
-		else if (r.book) g.opening = r.openingName;
+		if (r.book && !r.openingName.empty()) g.opening = r.openingName;
 	}
 	g.moves = n;
 	std::vector<const Review *> all;

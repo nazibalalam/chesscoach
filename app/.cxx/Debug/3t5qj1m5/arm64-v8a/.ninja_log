@@ -1,3 +1,5 @@
 # ninja log v5
-0	52959	1798573900099063178	CMakeFiles/chesscoach_native.dir/native_bridge.cpp.o	5c1ed33995382d4e
-52961	53077	1798573900679632852	/app/applet/app/build/intermediates/cxx/Debug/3t5qj1m5/obj/arm64-v8a/libchesscoach_native.so	863a3fcb537c7b8f
+0	51682	1798606526205654434	CMakeFiles/chesscoach_native.dir/native_bridge.cpp.o	5c1ed33995382d4e
+51685	51775	1798606526839857264	/app/applet/app/build/intermediates/cxx/Debug/3t5qj1m5/obj/arm64-v8a/libchesscoach_native.so	863a3fcb537c7b8f
+89	57703	1798606767208698910	CMakeFiles/chesscoach_native.dir/native_bridge.cpp.o	5c1ed33995382d4e
+57703	57812	1798606767785563985	/app/applet/app/build/intermediates/cxx/Debug/3t5qj1m5/obj/arm64-v8a/libchesscoach_native.so	863a3fcb537c7b8f

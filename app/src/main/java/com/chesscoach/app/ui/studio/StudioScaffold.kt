@@ -7,15 +7,21 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -27,6 +33,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
@@ -52,26 +59,45 @@ fun StudioScaffold(
     applyNavBarsPadding: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val horizontalInsets = WindowInsets.navigationBars
+        .union(WindowInsets.displayCutout)
+        .only(WindowInsetsSides.Horizontal)
+    val bottomInsets = WindowInsets.navigationBars
+        .union(WindowInsets.ime)
+        .only(WindowInsetsSides.Bottom)
+
     Box(modifier = modifier.fillMaxSize()) {
         StudioBackdrop(modifier = Modifier.fillMaxSize())
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .then(if (applyNavBarsPadding && bottomBar == null) Modifier.navigationBarsPadding() else Modifier)
-                .imePadding(),
+                .windowInsetsPadding(horizontalInsets),
         ) {
             topBar?.invoke()
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxWidth(),
+                    .fillMaxWidth()
+                    .then(
+                        if (applyNavBarsPadding && bottomBar == null) {
+                            Modifier.windowInsetsPadding(bottomInsets)
+                        } else {
+                            Modifier
+                        }
+                    )
+                    .clipToBounds(),
                 content = content,
             )
             bottomBar?.let { bar ->
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .navigationBarsPadding(),
+                        .studioSurface(
+                            role = SurfaceRole.Surface,
+                            shape = RectangleShape,
+                            borderWidth = 0.dp,
+                        )
+                        .windowInsetsPadding(bottomInsets),
                 ) {
                     bar()
                 }
@@ -100,6 +126,7 @@ fun StudioTopBar(
         Modifier
             .fillMaxWidth()
             .statusBarsPadding()
+            .clipToBounds()
     } else {
         Modifier
             .fillMaxWidth()
@@ -109,13 +136,14 @@ fun StudioTopBar(
                 borderWidth = 0.dp,
             )
             .statusBarsPadding()
+            .clipToBounds()
     }
 
     Column(modifier = barModifier) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(StudioMetrics.TopBarHeight)
+                .heightIn(min = StudioMetrics.TopBarHeight)
                 .padding(
                     start = if (onBack != null) StudioMetrics.SpaceXs else StudioMetrics.SpaceLg,
                     end = StudioMetrics.SpaceXs,

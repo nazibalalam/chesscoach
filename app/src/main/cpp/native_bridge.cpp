@@ -44,7 +44,7 @@ std::vector<std::string> fromStringArray(JNIEnv *env, jobjectArray arr) {
 	for (jsize i = 0; i < n; i++) {
 		auto elem = static_cast<jstring>(env->GetObjectArrayElement(arr, i));
 		out.push_back(fromJString(env, elem));
-		env->DeleteLocalRef(elem);
+		if (elem) env->DeleteLocalRef(elem);
 	}
 	return out;
 }
@@ -329,7 +329,10 @@ Java_com_chesscoach_app_nativebridge_NativeBridge_nativeRunFullReview(JNIEnv *en
 		jclass cls = env->GetObjectClass(thiz);
 		jmethodID onProg = env->GetMethodID(cls, "onReviewProgress", "(II)V");
 		auto cb = [&](int cur, int total) {
-			if (onProg) env->CallVoidMethod(thiz, onProg, cur, total);
+			if (onProg) {
+				env->CallVoidMethod(thiz, onProg, cur, total);
+				if (env->ExceptionCheck()) env->ExceptionClear();
+			}
 		};
 		std::string res = core().runFullReviewJson(sessionId, cb);
 		env->DeleteLocalRef(cls);

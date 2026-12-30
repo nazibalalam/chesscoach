@@ -33,7 +33,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.chesscoach.app.nativebridge.MoveItemDto
-import com.chesscoach.app.ui.theme.CoachColors
 import com.chesscoach.app.ui.theme.LocalThemeSpec
 import com.chesscoach.app.ui.theme.TabularMono
 import com.chesscoach.app.ui.theme.moveClassColor
@@ -68,12 +67,13 @@ fun VerticalEvalBar(
     val topColor = if (topIsWhite) whiteSide else blackSide
     val bottomColor = if (topIsWhite) blackSide else whiteSide
 
-    val barShape = RoundedCornerShape(LocalThemeSpec.current.shapes.sm)
+    val spec = LocalThemeSpec.current
+    val barShape = RoundedCornerShape(spec.shapes.sm)
     Column(
         modifier = modifier
             .width(30.dp)
             .clip(barShape)
-            .border(0.75.dp, CoachColors.Border, barShape)
+            .border(0.75.dp, spec.colors.border, barShape)
     ) {
         Box(
             modifier = Modifier
@@ -132,13 +132,14 @@ fun HorizontalEvalBar(
     )
     val whiteSide = Color(0xFFEEEBE4)
     val blackSide = Color(0xFF23272C)
-    val barShape = RoundedCornerShape(LocalThemeSpec.current.shapes.sm)
+    val spec = LocalThemeSpec.current
+    val barShape = RoundedCornerShape(spec.shapes.sm)
     Row(
         modifier = modifier
             .fillMaxWidth()
             .height(22.dp)
             .clip(barShape)
-            .border(0.75.dp, CoachColors.Border, barShape)
+            .border(0.75.dp, spec.colors.border, barShape)
             .background(blackSide),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -187,10 +188,11 @@ fun EvalGraph(
     onPickPly: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val surfaceColor = CoachColors.Surface
-    val borderColor = CoachColors.Border
-    val accentBlue = CoachColors.AccentBlue
-    val isLight = CoachColors.isLight
+    val spec = LocalThemeSpec.current
+    val surfaceColor = spec.colors.surface
+    val borderColor = spec.colors.border
+    val cursorColor = spec.colors.info
+    val isLight = spec.isLight
     val lineColor = if (isLight) Color(0xFF2D333B) else Color(0xFFE6E8EC)
     val areaColor = if (isLight) Color(0xFF2D333B).copy(alpha = 0.14f) else Color(0xFFE6E8EC).copy(alpha = 0.16f)
 
@@ -199,7 +201,7 @@ fun EvalGraph(
         m.ply to moveClassColor(m.cls, m.color)
     }
 
-    val graphShape = RoundedCornerShape(LocalThemeSpec.current.shapes.md)
+    val graphShape = RoundedCornerShape(spec.shapes.md)
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -225,7 +227,7 @@ fun EvalGraph(
                 color = borderColor,
                 start = Offset(0f, midY),
                 end = Offset(w, midY),
-                strokeWidth = 1.5f
+                strokeWidth = 1.dp.toPx()
             )
 
             if (evalGraph.size < 2) return@Canvas
@@ -254,23 +256,24 @@ fun EvalGraph(
             areaPath.close()
 
             drawPath(areaPath, color = areaColor)
-            drawPath(linePath, color = lineColor.copy(alpha = 0.85f), style = Stroke(width = 2.5f))
+            drawPath(linePath, color = lineColor.copy(alpha = 0.85f), style = Stroke(width = 1.5.dp.toPx()))
 
             val cx = (cursor.coerceIn(0, n).toFloat() / n.toFloat()) * w
             drawLine(
-                color = accentBlue,
+                color = cursorColor,
                 start = Offset(cx, 0f),
                 end = Offset(cx, h),
-                strokeWidth = 2.5f
+                strokeWidth = 1.5.dp.toPx()
             )
 
+            val dotR = 2.5.dp.toPx()
             for (m in moves) {
                 val dotCol = dotColors[m.ply] ?: continue
                 val idx = (m.ply + 1).coerceIn(0, n)
                 val wp = evalGraph.getOrNull(idx)?.toFloat() ?: 50f
                 val mx = (idx.toFloat() / n.toFloat()) * w
                 val my = h - (wp / 100f) * h
-                drawCircle(color = dotCol, radius = 4.5f, center = Offset(mx, my))
+                drawCircle(color = dotCol, radius = dotR, center = Offset(mx, my))
             }
         }
     }

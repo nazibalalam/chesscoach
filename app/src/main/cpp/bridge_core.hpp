@@ -743,11 +743,15 @@ class BridgeCore {
 		oppReadyFlag_.store(ok2);
 		std::string nm = ok1 ? coachEng_.name() : (ok2 ? oppEng_.name() : "");
 		if (ok2) {
-			oppEng_.configureOpponentElo(oppElo, limitStrength);
+			bool cfgOk = oppEng_.configureOpponentElo(oppElo, limitStrength);
 			{
 				std::lock_guard<std::mutex> clk(oppCfgMu_);
-				lastConfiguredOppElo_ = oppElo;
-				lastConfiguredOppLimit_ = limitStrength;
+				if (cfgOk) {
+					lastConfiguredOppElo_ = oppElo;
+					lastConfiguredOppLimit_ = limitStrength;
+				} else {
+					lastConfiguredOppElo_ = -1;
+				}
 			}
 			pendingOppElo_.store(-1);
 		}
@@ -1110,8 +1114,8 @@ class BridgeCore {
 
 	std::string undoJson() {
 		std::lock_guard<std::mutex> lk(stateMu_);
-		meta_.resigned = false;
 		bool changed = session_->undo();
+		if (changed) meta_.resigned = false;
 		checkTerminalStateLocked();
 		cancelGen_.fetch_add(1);
 		if (!changed && session_->tree.locked && !session_->inVariation()) {
@@ -1304,12 +1308,17 @@ class BridgeCore {
 			std::lock_guard<std::mutex> clk(oppCfgMu_);
 			if (lastConfiguredOppElo_ != sideElo || lastConfiguredOppLimit_ != sideLimit) {
 				needCfg = true;
-				lastConfiguredOppElo_ = sideElo;
-				lastConfiguredOppLimit_ = sideLimit;
 			}
 		}
 		if (needCfg) {
-			oppEng_.configureSideStrength(sideElo, sideLimit);
+			bool cfgOk = oppEng_.configureSideStrength(sideElo, sideLimit);
+			std::lock_guard<std::mutex> clk(oppCfgMu_);
+			if (cfgOk) {
+				lastConfiguredOppElo_ = sideElo;
+				lastConfiguredOppLimit_ = sideLimit;
+			} else {
+				lastConfiguredOppElo_ = -1;
+			}
 		}
 		try {
 			Position P;
@@ -1380,9 +1389,8 @@ class BridgeCore {
 			TrickyCheckFn trickyFn = makeTrickyChecker(sessionId, cancelSnap, gen);
 			Review r = reviewOne(P, m, an, dp, you ? Voice::youV(lv) : Voice::side(P.stm, lv), ctx, mpvCfg, trickyFn, 14);
 			r.ply = ply;
-			Analysis b = an(P, dp, mpvCfg), a = an(A, dp, mpvCfg);
-			Score bw = whitePov(b.lines.empty() ? Score{} : b.lines[0].score, P.stm);
-			Score aw = whitePov(a.lines.empty() ? Score{} : a.lines[0].score, A.stm);
+			Score bw = whitePov(r.sBest, P.stm);
+			Score aw = whitePov(r.sPlayed, P.stm);
 			std::lock_guard<std::mutex> lk(stateMu_);
 			if (!isSessionValid(sessionId, cancelSnap, gen)) {
 				return J::Obj().kv("ok", false).kv("cancelled", true).done();
@@ -1586,7 +1594,7 @@ class BridgeCore {
 		}
 		Position P;
 		Level lv;
-		int dp = 12, stMs = 0, mpvCfg = 3;
+		int dp = 12, stMs = 0, mpvCfg = 3, sid = 0, gen = 0, cancelSnap = 0;
 		{
 			std::lock_guard<std::mutex> lk(stateMu_);
 			if (session_->previewing) session_->endPreview();
@@ -1595,10 +1603,16 @@ class BridgeCore {
 			dp = session_->depth;
 			stMs = session_->searchTimeMs;
 			mpvCfg = session_->multiPv;
+			sid = meta_.sessionId;
+			gen = session_->generation.load();
+			cancelSnap = cancelGen_.load();
 		}
 		if (pendingCoachClear_.exchange(false)) coachEng_.clearCache();
 		try {
 			Analysis cur = coachEng_.analyseCached(P, dp, std::min(mpvCfg, 3), stMs);
+			if (!isSessionValid(sid, cancelSnap, gen)) {
+				return J::Obj().kv("ok", false).kv("cancelled", true).done();
+			}
 			Analysis nullAn;
 			bool hasNull = false;
 			Position nullPos;
@@ -1610,6 +1624,9 @@ class BridgeCore {
 			}
 			AskAnswer ans = answerThreatsEngine(P, cur, nullAn, hasNull, lv);
 			std::lock_guard<std::mutex> lk(stateMu_);
+			if (!isSessionValid(sid, cancelSnap, gen)) {
+				return J::Obj().kv("ok", false).kv("cancelled", true).done();
+			}
 			session_->applyThreatArrowsFromAnalysis(P, cur, nullAn, hasNull);
 			return J::Obj()
 			    .kv("ok", true)
@@ -2014,7 +2031,7 @@ class BridgeCore {
 		if (q.intent == Intent::WhyMove && hasSel && !q.hasMove) {
 			ans = answerWhyReview(selCopy, lv);
 			std::lock_guard<std::mutex> lk(stateMu_);
-			if (!selCopy.isBest && !selCopy.best.null()) {
+			if (isSessionValid(sessionId, cancelSnap, gen) && !selCopy.isBest && !selCopy.best.null()) {
 				session_->extraArrows.clear();
 				session_->extraArrows.push_back({selCopy.m.from, selCopy.m.to, "#c0392b", "mistake"});
 				session_->extraArrows.push_back({selCopy.best.from, selCopy.best.to, "#2f9e44", "suggestion"});
@@ -2041,6 +2058,9 @@ class BridgeCore {
 
 					if (q.intent == Intent::Threats) {
 						Analysis cur = coachEng_.analyseCached(P, dp, std::min(mpvCfg, 3), stMs);
+						if (!isSessionValid(sessionId, cancelSnap, gen)) {
+							return J::Obj().kv("ok", false).kv("cancelled", true).done();
+						}
 						Analysis nullAn;
 						bool hasNull = false;
 						Position nullPos;
@@ -2050,57 +2070,70 @@ class BridgeCore {
 							nullAn = coachEng_.analyseCached(nullPos, threatDepth, std::min(mpvCfg, 3), threatMs);
 							hasNull = true;
 						}
-						if (sessionId > 0 && activeSessionId_.load() != sessionId) {
+						if (!isSessionValid(sessionId, cancelSnap, gen)) {
 							return J::Obj().kv("ok", false).kv("cancelled", true).done();
 						}
 						ans = answerThreatsEngine(P, cur, nullAn, hasNull, lv);
 						std::lock_guard<std::mutex> lk(stateMu_);
-						session_->applyThreatArrowsFromAnalysis(P, cur, nullAn, hasNull);
-						updatedSnap = true;
+						if (isSessionValid(sessionId, cancelSnap, gen)) {
+							session_->applyThreatArrowsFromAnalysis(P, cur, nullAn, hasNull);
+							updatedSnap = true;
+						}
 					} else if (q.intent == Intent::Candidate && q.hasMove) {
 						Analysis before = coachEng_.analyseCached(P, dp, mpvCfg, stMs);
+						if (!isSessionValid(sessionId, cancelSnap, gen)) {
+							return J::Obj().kv("ok", false).kv("cancelled", true).done();
+						}
 						Review r = reviewOne(P, q.move, fn, dp, Voice::youV(lv), ReviewCtx{}, mpvCfg, trickyFn, 14);
-						if (sessionId > 0 && activeSessionId_.load() != sessionId) {
+						if (!isSessionValid(sessionId, cancelSnap, gen)) {
 							return J::Obj().kv("ok", false).kv("cancelled", true).done();
 						}
 						ans = answerCandidate(P, r, before, lv);
 						std::lock_guard<std::mutex> lk(stateMu_);
-						session_->extraArrows.clear();
-						if (!r.isBest && !r.best.null()) {
-							session_->extraArrows.push_back({r.best.from, r.best.to, "#2f9e44", "suggestion"});
-							session_->extraArrows.push_back({r.m.from, r.m.to, isBadCls(r.cls) ? "#c0392b" : "#2d6cdf", isBadCls(r.cls) ? "mistake" : "preview"});
-						} else {
-							session_->extraArrows.push_back({r.m.from, r.m.to, "#2f9e44", "suggestion"});
+						if (isSessionValid(sessionId, cancelSnap, gen)) {
+							session_->extraArrows.clear();
+							if (!r.isBest && !r.best.null()) {
+								session_->extraArrows.push_back({r.best.from, r.best.to, "#2f9e44", "suggestion"});
+								session_->extraArrows.push_back({r.m.from, r.m.to, isBadCls(r.cls) ? "#c0392b" : "#2d6cdf", isBadCls(r.cls) ? "mistake" : "preview"});
+							} else {
+								session_->extraArrows.push_back({r.m.from, r.m.to, "#2f9e44", "suggestion"});
+							}
+							updatedSnap = true;
 						}
-						updatedSnap = true;
 					} else if (q.intent == Intent::WhyMove && q.hasMove) {
 						Analysis before = coachEng_.analyseCached(P, dp, mpvCfg, stMs);
+						if (!isSessionValid(sessionId, cancelSnap, gen)) {
+							return J::Obj().kv("ok", false).kv("cancelled", true).done();
+						}
 						Review r = reviewOne(P, q.move, fn, dp, Voice::youV(lv), ReviewCtx{}, mpvCfg, trickyFn, 14);
-						if (sessionId > 0 && activeSessionId_.load() != sessionId) {
+						if (!isSessionValid(sessionId, cancelSnap, gen)) {
 							return J::Obj().kv("ok", false).kv("cancelled", true).done();
 						}
 						ans = answerCandidate(P, r, before, lv);
 						std::lock_guard<std::mutex> lk(stateMu_);
-						session_->extraArrows.clear();
-						session_->extraArrows.push_back({r.m.from, r.m.to, isBadCls(r.cls) ? "#c0392b" : "#2f9e44", isBadCls(r.cls) ? "mistake" : "suggestion"});
-						if (!r.isBest && !r.best.null()) session_->extraArrows.push_back({r.best.from, r.best.to, "#2f9e44", "suggestion"});
-						updatedSnap = true;
+						if (isSessionValid(sessionId, cancelSnap, gen)) {
+							session_->extraArrows.clear();
+							session_->extraArrows.push_back({r.m.from, r.m.to, isBadCls(r.cls) ? "#c0392b" : "#2f9e44", isBadCls(r.cls) ? "mistake" : "suggestion"});
+							if (!r.isBest && !r.best.null()) session_->extraArrows.push_back({r.best.from, r.best.to, "#2f9e44", "suggestion"});
+							updatedSnap = true;
+						}
 					} else if (q.intent == Intent::WhyMove && !q.hasMove && hasPlayed) {
 						Review r = reviewOne(prevP, playedMv, fn, dp, playedYou ? Voice::youV(lv) : Voice::side(prevP.stm, lv), prevCtx, mpvCfg, trickyFn, 14);
 						r.ply = playedPly;
-						Analysis b = fn(prevP, dp, mpvCfg), af = fn(prevP.after(playedMv), dp, mpvCfg);
-						Score bw = whitePov(b.lines.empty() ? Score{} : b.lines[0].score, prevP.stm);
-						Score aw = whitePov(af.lines.empty() ? Score{} : af.lines[0].score, prevP.after(playedMv).stm);
-						if (sessionId > 0 && activeSessionId_.load() != sessionId) {
+						Score bw = whitePov(r.sBest, prevP.stm);
+						Score aw = whitePov(r.sPlayed, prevP.stm);
+						if (!isSessionValid(sessionId, cancelSnap, gen)) {
 							return J::Obj().kv("ok", false).kv("cancelled", true).done();
 						}
 						ans = answerWhyReview(r, lv);
 						std::lock_guard<std::mutex> lk(stateMu_);
-						session_->applySingleReview(playedPly, playedMv, r, bw, aw);
-						updatedSnap = true;
+						if (isSessionValid(sessionId, cancelSnap, gen)) {
+							session_->applySingleReview(playedPly, playedMv, r, bw, aw);
+							updatedSnap = true;
+						}
 					} else {
 						Analysis a = coachEng_.analyseCached(P, dp, mpvCfg, stMs);
-						if (sessionId > 0 && activeSessionId_.load() != sessionId) {
+						if (!isSessionValid(sessionId, cancelSnap, gen)) {
 							return J::Obj().kv("ok", false).kv("cancelled", true).done();
 						}
 						if (q.intent == Intent::BestMove) {
@@ -2120,8 +2153,10 @@ class BridgeCore {
 						}
 						if (!ans.arrows.empty()) {
 							std::lock_guard<std::mutex> lk(stateMu_);
-							session_->setExtraArrowsFromUcis(P, ans.arrows, "suggestion");
-							updatedSnap = true;
+							if (isSessionValid(sessionId, cancelSnap, gen)) {
+								session_->setExtraArrowsFromUcis(P, ans.arrows, "suggestion");
+								updatedSnap = true;
+							}
 						}
 					}
 				} catch (const std::exception &e) {

@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -43,12 +44,15 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.testTag
@@ -94,6 +98,7 @@ fun PlayReviewScreen(
     var showDelayDialog by remember { mutableStateOf(false) }
     var showResignConfirm by remember { mutableStateOf(false) }
     var deleteTarget by remember { mutableStateOf<SavedGameRecord?>(null) }
+    var askSelectedCategory by rememberSaveable { mutableIntStateOf(0) }
 
     val statusText = remember(
         snap,
@@ -131,7 +136,7 @@ fun PlayReviewScreen(
         PlayPanelTab.SUMMARY -> hasSummaryActions
         PlayPanelTab.COACH -> true
         PlayPanelTab.MOVES -> hasMovesActions
-        PlayPanelTab.ASK -> false
+        PlayPanelTab.ASK -> true
     }
 
     StudioScaffold(
@@ -140,12 +145,13 @@ fun PlayReviewScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .studioSurface(role = SurfaceRole.Surface, shape = RectangleShape, borderWidth = 0.dp)
-                    .statusBarsPadding(),
+                    .statusBarsPadding()
+                    .clipToBounds(),
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(StudioMetrics.TopBarHeight)
+                        .heightIn(min = StudioMetrics.TopBarHeight)
                         .padding(start = StudioMetrics.SpaceXs, end = StudioMetrics.SpaceXs),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -165,39 +171,17 @@ fun PlayReviewScreen(
                             .weight(1f)
                             .clip(RoundedCornerShape(spec.shapes.sm))
                             .clickable { actions.onOpenGamesSheet(true) }
-                            .padding(horizontal = StudioMetrics.SpaceXs, vertical = 2.dp)
+                            .padding(horizontal = StudioMetrics.SpaceXs, vertical = 4.dp)
                             .testTag("play_games_title_button"),
                         verticalArrangement = Arrangement.Center,
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceXs),
-                        ) {
-                            Text(
-                                text = snap.gameTitle.ifBlank { "Analysis" },
-                                style = MaterialTheme.typography.titleMedium,
-                                color = c.textPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false),
-                            )
-                            Surface(
-                                onClick = { showModeSheet = true },
-                                shape = RoundedCornerShape(spec.shapes.xl),
-                                color = if (snap.hasEngineSide) c.accentSoft else c.inset,
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("mode_switch_chip"),
-                            ) {
-                                Text(
-                                    text = modeBadgeLabel(snap),
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                    color = if (snap.hasEngineSide) c.accent else c.textSecondary,
-                                    maxLines = 1,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                )
-                            }
-                        }
+                        Text(
+                            text = snap.gameTitle.ifBlank { "Analysis" },
+                            style = MaterialTheme.typography.titleMedium,
+                            color = c.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                         Text(
                             text = subtitle,
                             style = MaterialTheme.typography.labelSmall,
@@ -205,6 +189,29 @@ fun PlayReviewScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
+                    }
+                    // Sibling in topBar Row so 48dp touch target fits cleanly inside 56dp without colliding with subtitle/banners
+                    Box(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clickable { showModeSheet = true }
+                            .testTag("mode_switch_chip"),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(spec.shapes.xl))
+                                .background(if (snap.hasEngineSide) c.accentSoft else c.inset)
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = modeBadgeLabel(snap),
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = if (snap.hasEngineSide) c.accent else c.textSecondary,
+                                maxLines = 1,
+                            )
+                        }
                     }
                     StudioIconButton(
                         onClick = { actions.onOpenNewGameSheet(true) },
@@ -287,20 +294,24 @@ fun PlayReviewScreen(
         },
         bottomBar = if (showBottomBubbles) {
             {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .studioSurface(role = SurfaceRole.Surface, shape = RectangleShape, borderWidth = 0.dp),
-                ) {
-                    StudioDivider()
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .padding(horizontal = StudioMetrics.SpaceMd, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceXs),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
+                if (state.panelTab == PlayPanelTab.ASK) {
+                    AskQuestionTray(
+                        selectedCategory = askSelectedCategory,
+                        onSelectCategory = { askSelectedCategory = it },
+                        loading = state.askLoading,
+                        onSend = actions::onAskCoach,
+                    )
+                } else {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        StudioDivider()
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = StudioMetrics.SpaceMd, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceXs),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
                         when (state.panelTab) {
                             PlayPanelTab.SUMMARY -> {
                                 if (!snap.allReviewed && snap.totalPlies > 0) {
@@ -422,6 +433,7 @@ fun PlayReviewScreen(
 
                             PlayPanelTab.ASK -> Unit
                         }
+                        }
                     }
                 }
             }
@@ -458,6 +470,7 @@ fun PlayReviewScreen(
                         .clip(RoundedCornerShape(2.dp)),
                 )
             }
+            StudioDivider()
         }
 
         // Engine error banner
@@ -489,8 +502,8 @@ fun PlayReviewScreen(
             }
         }
 
-        // Subtle thinking shimmer bar when Stockfish is calculating
-        if (state.engineThinking && com.chesscoach.app.ui.components.LocalMotionPreferences.current.ambientAnimationsEnabled) {
+        // Subtle thinking shimmer bar when Stockfish is calculating (hidden during full review to avoid stacked bars)
+        if (state.engineThinking && state.reviewProgress == null && com.chesscoach.app.ui.components.LocalMotionPreferences.current.ambientAnimationsEnabled) {
             LinearProgressIndicator(
                 color = c.accent,
                 trackColor = c.inset,
@@ -611,6 +624,8 @@ fun PlayReviewScreen(
                                 "Check what they can take",
                                 style = MaterialTheme.typography.labelLarge,
                                 color = c.warning,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f),
                             )
                             StudioButton(label = "Take back", variant = StudioButtonVariant.Primary, compact = true, onClick = actions::onTakeBackSafetyMove)
@@ -658,13 +673,15 @@ fun PlayReviewScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                "Previewing moves (${snap.previewIdx}/${snap.previewMoves.size})",
+                                "Preview ${snap.previewIdx}/${snap.previewMoves.size}",
                                 style = MaterialTheme.typography.labelMedium.copy(
                                     fontFamily = MonoFontFamily,
                                     fontFeatureSettings = "tnum",
                                     fontWeight = FontWeight.SemiBold,
                                 ),
                                 color = c.accent,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f),
                             )
                             StudioButton(label = "Back", compact = true, onClick = { actions.onStepPreview(-1) })

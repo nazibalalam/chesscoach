@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.chesscoach.app.ui.theme.StudioMetrics
@@ -34,13 +35,13 @@ fun StudioBoardStage(
     toolbar: (@Composable () -> Unit)? = null,
     panel: @Composable () -> Unit,
 ) {
-    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+    BoxWithConstraints(modifier = modifier.fillMaxSize().clipToBounds()) {
         val isWide = maxWidth >= wideBreakpoint
         if (isWide) {
             val boardSide = min(
                 (maxWidth.value * 0.56f) - 24f,
                 maxHeight.value - 24f,
-            ).coerceAtLeast(220f).dp
+            ).coerceAtLeast(160f).dp
             Row(
                 modifier = Modifier
                     .fillMaxSize()
@@ -57,11 +58,12 @@ fun StudioBoardStage(
                 Column(
                     modifier = Modifier
                         .weight(1f)
-                        .fillMaxHeight(),
+                        .fillMaxHeight()
+                        .clipToBounds(),
                     verticalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceSm),
                 ) {
                     toolbar?.invoke()
-                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    Box(modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
                         panel()
                     }
                 }
@@ -70,7 +72,7 @@ fun StudioBoardStage(
             val boardSide = min(
                 maxWidth.value - 24f,
                 maxHeight.value * portraitBoardFraction,
-            ).coerceAtLeast(180f).dp
+            ).coerceAtLeast(140f).dp
             Column(
                 modifier = Modifier.fillMaxSize(),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -87,7 +89,8 @@ fun StudioBoardStage(
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .fillMaxWidth(),
+                        .fillMaxWidth()
+                        .clipToBounds(),
                 ) {
                     panel()
                 }

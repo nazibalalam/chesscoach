@@ -211,7 +211,7 @@ private fun LessonReaderScreen(
     val arrows = remember(page, demoStep) {
         if (demoStep > 0) emptyList()
         else page.arrows.mapNotNull {
-            if (it.length >= 4) ArrowDto(sqFromName(it.substring(0, 2)), sqFromName(it.substring(2, 4)), "#4FB864") else null
+            if (it.length >= 4) ArrowDto(sqFromName(it.substring(0, 2)), sqFromName(it.substring(2, 4)), "#4FB864", kind = "custom") else null
         }
     }
     val marks = remember(page) { page.marks.map { sqFromName(it) }.filter { it >= 0 }.toSet() }
@@ -236,11 +236,7 @@ private fun LessonReaderScreen(
             }
         },
         bottomBar = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .studioSurface(role = SurfaceRole.Surface, shape = RectangleShape, borderWidth = 0.dp),
-            ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
                 StudioDivider()
                 Row(
                     modifier = Modifier
@@ -333,6 +329,7 @@ private fun LessonReaderScreen(
                                 StudioButton(
                                     label = "Reset",
                                     compact = true,
+                                    enabled = demoStep > 0,
                                     onClick = {
                                         board = parseFenBoard(page.fen)
                                         demoStep = 0
