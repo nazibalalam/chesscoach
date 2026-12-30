@@ -48,12 +48,15 @@ Computed from the drop in your win probability against the engine's best line (s
 
 When you open a PGN, the app asks which side you played; games you only analyse are never counted as your weaknesses.
 
-## Files
+## Architecture & AI Routing
 
-`board.hpp` rules, SAN/PGN, SEE - `uci.hpp` engine - `tactics.hpp` threats, motifs, sacrifice detection - `book.hpp` openings -
-`knowledge.hpp` glossary & themes - `coach.hpp` classification & explanations - `puzzles*.hpp`, `quiz.hpp`, `lessons.hpp`,
-`progress.hpp`, `ask.hpp`, `report.hpp`, `session.hpp` teaching content & session logic - `app/` native Android app & JNI bridge -
-`scripts/` Stockfish build script - `tools/` puzzle mining and verification - `tests/` core C++ test suite.
+See **`AGENTS.md`** for the task-to-file routing map, strict layer rules, and per-module guides:
+
+* `core/` — Concrete, UI-agnostic C++17 core (`engine/`, `coaching/`, `learning/`, `session/`). Root `*.hpp` files remain as compatibility forwarding headers for `Makefile`, `tests/`, and `tools/`.
+* `app/src/main/cpp/bridge/` & `nativebridge/` — Modular C++ domain adapters, thin JNI dispatch, typed Kotlin `*Bridge` gateways, and domain-split DTOs/parsers.
+* `app/src/main/java/com/chesscoach/app/state/` — Coordinator (`ChessCoachViewModel.kt`) + 7 focused domain controllers over a shared 3-lane `EngineRuntime`.
+* `app/src/main/java/com/chesscoach/app/ui/` — Feature-sliced Jetpack Compose screens, panels, sheets, board canvas layers, and locked Studio theme/metrics contracts.
+* `scripts/` Stockfish build script — `tools/` puzzle mining and verification — `tests/` core C++ test suite.
 
 ## Honest limits
 
