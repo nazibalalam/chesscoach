@@ -8,13 +8,24 @@ import androidx.compose.runtime.remember
 import com.chesscoach.app.data.MistakeDrillItem
 import com.chesscoach.app.data.OpeningDrillItem
 import com.chesscoach.app.data.ThreatDrillItem
+import com.chesscoach.app.nativebridge.BookBranchDto
 import com.chesscoach.app.nativebridge.LegalMovesSeqDto
+import com.chesscoach.app.nativebridge.OpeningConceptDto
+import com.chesscoach.app.nativebridge.OpeningFamilyDto
+import com.chesscoach.app.nativebridge.OpeningHubDto
+import com.chesscoach.app.nativebridge.OpeningMoveEvalDto
+import com.chesscoach.app.nativebridge.OpeningPositionDto
+import com.chesscoach.app.nativebridge.OpeningQuizDto
+import com.chesscoach.app.nativebridge.OpeningTrapDto
 import com.chesscoach.app.nativebridge.PuzzleDto
 import com.chesscoach.app.nativebridge.PuzzleThemeDto
 import com.chesscoach.app.nativebridge.QuizQuestionDto
 import com.chesscoach.app.nativebridge.ThreatsAgainstDto
 import com.chesscoach.app.state.ActiveMistakeDeckSession
 import com.chesscoach.app.state.LearnController
+import com.chesscoach.app.state.OpeningPunishUiState
+import com.chesscoach.app.state.OpeningSparStyle
+import com.chesscoach.app.state.OpeningTrainerMode
 import com.chesscoach.app.state.ProgressController
 import com.chesscoach.app.state.TrainController
 import com.chesscoach.app.state.TrainSection
@@ -46,6 +57,15 @@ data class TrainUiState(
     val openingUpdateSchedule: Boolean,
     val openingDueCount: Int,
     val openingActiveCount: Int,
+    val openingHub: OpeningHubDto,
+    val openingMode: OpeningTrainerMode,
+    val activeOpeningFamily: OpeningFamilyDto?,
+    val openingSparStyle: OpeningSparStyle,
+    val openingBlunderCheck: Boolean,
+    val openingTraps: List<OpeningTrapDto>,
+    val openingQuizzes: List<OpeningQuizDto>,
+    val openingConcepts: List<OpeningConceptDto>,
+    val openingPunishState: OpeningPunishUiState,
 )
 
 interface TrainActions {
@@ -70,6 +90,36 @@ interface TrainActions {
     fun onStartOpeningDrills(dueOnly: Boolean)
     fun onRecordOpeningOutcome(item: OpeningDrillItem, solved: Boolean)
     fun onAdvanceOpeningDeck()
+
+    // Pure C++17 Interactive Opening Trainer
+    fun onOpenOpeningHub()
+    fun onOpenOpeningFamily(family: OpeningFamilyDto, style: OpeningSparStyle)
+    fun onOpenNextOpeningFamily(currentId: String)
+    fun onSetOpeningSparStyle(style: OpeningSparStyle)
+    fun onSetOpeningBlunderCheck(enabled: Boolean)
+    fun onStartOpeningTraps(familyId: String)
+    fun onStartOpeningQuizzes(familyId: String)
+    fun onStartOpeningConcepts(familyId: String)
+    suspend fun inspectOpeningPosition(fen: String, familyId: String, expectedUci: String): OpeningPositionDto
+    suspend fun pickOpeningSparringReply(
+        fen: String,
+        familyId: String,
+        preferredUci: String,
+        preferSurprise: Boolean,
+    ): BookBranchDto?
+    suspend fun evaluateOpeningMove(
+        prevFen: String,
+        userUci: String,
+        familyId: String,
+        expectedUci: String,
+    ): OpeningMoveEvalDto
+    fun onRecordOpeningRun(familyId: String, accuracyPct: Int, blundersInRun: Int, cleanRun: Boolean)
+    fun onRecordOpeningTrapResult(trapId: String, solved: Boolean)
+    fun onRecordOpeningQuizResult(correct: Boolean)
+    fun onRecordOpeningConceptResult(correct: Boolean)
+    fun onResetOpeningProgress()
+    fun onCancelOpeningPunish()
+    fun onAnalyzeOpeningPunish(prevFen: String, playedUci: String)
 }
 
 /**
@@ -96,6 +146,15 @@ fun rememberTrainBinding(
     val threatUpdateSchedule by train.threatUpdateSchedule.collectAsState()
     val openingQueue by train.openingDeckQueue.collectAsState()
     val openingUpdateSchedule by train.openingUpdateSchedule.collectAsState()
+    val openingHub by train.openingHub.collectAsState()
+    val openingMode by train.openingMode.collectAsState()
+    val activeOpeningFamily by train.activeOpeningFamily.collectAsState()
+    val openingSparStyle by train.openingSparStyle.collectAsState()
+    val openingBlunderCheck by train.openingBlunderCheck.collectAsState()
+    val openingTraps by train.openingTraps.collectAsState()
+    val openingQuizzes by train.openingQuizzes.collectAsState()
+    val openingConcepts by train.openingConcepts.collectAsState()
+    val openingPunishState by train.openingPunishState.collectAsState()
 
     val mistakeDue = remember(drills) { drills.dueMistakes().size }
     val mistakeActive = remember(drills) { drills.activeMistakes().size }
@@ -115,13 +174,14 @@ fun rememberTrainBinding(
         }
     }
 
-    val tabs = remember(mistakeDue, hasThreats, threatDue, hasOpenings, openingDue) {
+    val tabs = remember(mistakeDue, openingHub.dueCount, hasThreats, threatDue, hasOpenings, openingDue) {
         buildList {
             add(TrainTabItem(TrainSection.PUZZLES, "Puzzles"))
+            add(TrainTabItem(TrainSection.REPERTOIRE, "Openings", openingHub.dueCount))
             add(TrainTabItem(TrainSection.QUIZ, "Quiz"))
             add(TrainTabItem(TrainSection.MISTAKES, "Mistakes", mistakeDue))
             if (hasThreats) add(TrainTabItem(TrainSection.THREATS, "Threats", threatDue))
-            if (hasOpenings) add(TrainTabItem(TrainSection.OPENINGS, "Openings", openingDue))
+            if (hasOpenings) add(TrainTabItem(TrainSection.OPENINGS, "Repair", openingDue))
         }
     }
 
@@ -146,6 +206,15 @@ fun rememberTrainBinding(
         openingUpdateSchedule = openingUpdateSchedule,
         openingDueCount = openingDue,
         openingActiveCount = openingActive,
+        openingHub = openingHub,
+        openingMode = openingMode,
+        activeOpeningFamily = activeOpeningFamily,
+        openingSparStyle = openingSparStyle,
+        openingBlunderCheck = openingBlunderCheck,
+        openingTraps = openingTraps,
+        openingQuizzes = openingQuizzes,
+        openingConcepts = openingConcepts,
+        openingPunishState = openingPunishState,
     )
 
     val actions = remember(train, learn, onBack, onOpenSettings) {
@@ -180,6 +249,47 @@ fun rememberTrainBinding(
             override fun onRecordOpeningOutcome(item: OpeningDrillItem, solved: Boolean) =
                 train.recordOpeningDeckOutcome(item, solved)
             override fun onAdvanceOpeningDeck() = train.advanceOpeningDeck()
+            override fun onOpenOpeningHub() = train.openOpeningHub()
+            override fun onOpenOpeningFamily(family: OpeningFamilyDto, style: OpeningSparStyle) =
+                train.openOpeningFamily(family, style)
+            override fun onOpenNextOpeningFamily(currentId: String) =
+                train.openNextOpeningFamily(currentId)
+            override fun onSetOpeningSparStyle(style: OpeningSparStyle) =
+                train.setOpeningSparStyle(style)
+            override fun onSetOpeningBlunderCheck(enabled: Boolean) =
+                train.setOpeningBlunderCheck(enabled)
+            override fun onStartOpeningTraps(familyId: String) =
+                train.startOpeningTraps(familyId)
+            override fun onStartOpeningQuizzes(familyId: String) =
+                train.startOpeningQuizzes(familyId)
+            override fun onStartOpeningConcepts(familyId: String) =
+                train.startOpeningConcepts(familyId)
+            override suspend fun inspectOpeningPosition(fen: String, familyId: String, expectedUci: String) =
+                train.inspectOpeningPosition(fen, familyId, expectedUci)
+            override suspend fun pickOpeningSparringReply(
+                fen: String,
+                familyId: String,
+                preferredUci: String,
+                preferSurprise: Boolean,
+            ) = train.pickOpeningSparringReply(fen, familyId, preferredUci, preferSurprise)
+            override suspend fun evaluateOpeningMove(
+                prevFen: String,
+                userUci: String,
+                familyId: String,
+                expectedUci: String,
+            ) = train.evaluateOpeningMove(prevFen, userUci, familyId, expectedUci)
+            override fun onRecordOpeningRun(familyId: String, accuracyPct: Int, blundersInRun: Int, cleanRun: Boolean) =
+                train.recordOpeningRun(familyId, accuracyPct, blundersInRun, cleanRun)
+            override fun onRecordOpeningTrapResult(trapId: String, solved: Boolean) =
+                train.recordOpeningTrapResult(trapId, solved)
+            override fun onRecordOpeningQuizResult(correct: Boolean) =
+                train.recordOpeningQuizResult(correct)
+            override fun onRecordOpeningConceptResult(correct: Boolean) =
+                train.recordOpeningConceptResult(correct)
+            override fun onResetOpeningProgress() = train.resetOpeningProgress()
+            override fun onCancelOpeningPunish() = train.cancelOpeningPunish()
+            override fun onAnalyzeOpeningPunish(prevFen: String, playedUci: String) =
+                train.analyzeOpeningPunish(prevFen, playedUci)
         }
     }
 

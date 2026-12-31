@@ -15,6 +15,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 @Immutable
 data class HomeBadgeCounts(
     val dueMistakes: Int = 0,
+    val repertoireMastered: Int = 0,
+    val repertoireTotal: Int = 0,
     val lessonsDone: Int = 0,
     val lessonsTotal: Int = 0,
     val savedGames: Int = 0,
@@ -47,6 +49,7 @@ sealed interface FeatureAction {
     data object OpenSavedGames : FeatureAction
     data object OpenPasteImport : FeatureAction
     data object OpenMistakeDrills : FeatureAction
+    data object OpenRepertoire : FeatureAction
     data object OpenPuzzles : FeatureAction
     data object OpenQuiz : FeatureAction
 }
@@ -61,7 +64,7 @@ object FeatureRegistry {
         FeatureEntry(
             id = "train",
             title = "Train",
-            subtitle = "Puzzles, quiz & drills",
+            subtitle = "Puzzles, openings & drills",
             icon = Icons.Outlined.Extension,
             badgeProvider = { b ->
                 if (b.dueMistakes > 0) "${b.dueMistakes} due" to true else null to false

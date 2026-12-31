@@ -5,10 +5,20 @@ import com.chesscoach.app.data.DrillDeckStore
 import com.chesscoach.app.data.MistakeDrillItem
 import com.chesscoach.app.data.OpeningDrillItem
 import com.chesscoach.app.data.ThreatDrillItem
+import com.chesscoach.app.nativebridge.BookBranchDto
+import com.chesscoach.app.nativebridge.BridgeOutcome
 import com.chesscoach.app.nativebridge.BridgeResult
 import com.chesscoach.app.nativebridge.GameBridge
 import com.chesscoach.app.nativebridge.GuidedReviewItem
 import com.chesscoach.app.nativebridge.LegalMovesSeqDto
+import com.chesscoach.app.nativebridge.OpeningBridge
+import com.chesscoach.app.nativebridge.OpeningConceptDto
+import com.chesscoach.app.nativebridge.OpeningFamilyDto
+import com.chesscoach.app.nativebridge.OpeningHubDto
+import com.chesscoach.app.nativebridge.OpeningMoveEvalDto
+import com.chesscoach.app.nativebridge.OpeningPositionDto
+import com.chesscoach.app.nativebridge.OpeningQuizDto
+import com.chesscoach.app.nativebridge.OpeningTrapDto
 import com.chesscoach.app.nativebridge.PuzzleDto
 import com.chesscoach.app.nativebridge.PuzzleThemeDto
 import com.chesscoach.app.nativebridge.QuizQuestionDto
@@ -17,13 +27,15 @@ import com.chesscoach.app.nativebridge.ThreatsAgainstDto
 import com.chesscoach.app.nativebridge.TrainBridge
 import com.chesscoach.app.ui.components.isFlaggedCls
 import com.chesscoach.app.ui.components.moveLabelForPly
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Manages puzzles, quizzes, mistake/threat/opening drill decks, and guided review. */
+/** Manages puzzles, quizzes, mistake/threat/opening drill decks, guided review, and the C++17 Opening Trainer. */
 class TrainController(
     private val scope: CoroutineScope,
     private val runtime: EngineRuntime,
@@ -43,11 +55,30 @@ class TrainController(
     val threatUpdateSchedule: StateFlow<Boolean> = state.threatUpdateSchedule
     val openingDeckQueue: StateFlow<List<OpeningDrillItem>> = state.openingDeckQueue
     val openingUpdateSchedule: StateFlow<Boolean> = state.openingUpdateSchedule
+
+    // Pure C++17 Opening Trainer flows
+    val openingHub: StateFlow<OpeningHubDto> = state.openingHub
+    val openingMode: StateFlow<OpeningTrainerMode> = state.openingMode
+    val activeOpeningFamily: StateFlow<OpeningFamilyDto?> = state.activeOpeningFamily
+    val openingSparStyle: StateFlow<OpeningSparStyle> = state.openingSparStyle
+    val openingBlunderCheck: StateFlow<Boolean> = state.openingBlunderCheck
+    val openingTraps: StateFlow<List<OpeningTrapDto>> = state.openingTraps
+    val openingQuizzes: StateFlow<List<OpeningQuizDto>> = state.openingQuizzes
+    val openingConcepts: StateFlow<List<OpeningConceptDto>> = state.openingConcepts
+    val openingPunishState: StateFlow<OpeningPunishUiState> = state.openingPunishState
+
     val guidedReviewItems: StateFlow<List<GuidedReviewItem>> = state.guidedReviewItems
     val showGuidedReview: StateFlow<Boolean> = state.showGuidedReview
 
+    private val punishReqSeq = AtomicInteger(0)
+    private var punishJob: Job? = null
+
     fun selectSection(section: TrainSection) {
+        if (section != TrainSection.REPERTOIRE) cancelOpeningPunish()
         state._trainSection.value = section
+        if (section == TrainSection.REPERTOIRE && state._openingHub.value.families.isEmpty()) {
+            refreshOpeningHub()
+        }
     }
 
     suspend fun getLegalMovesForFenAndMoves(startFen: String, uciMoves: List<String>): LegalMovesSeqDto =
@@ -254,6 +285,184 @@ class TrainController(
         scope.launch(runtime.stateDispatcher) {
             TrainBridge.recordQuizResult(kind, score, total)
             progress.refreshProgress()
+        }
+    }
+
+    // ---- Pure C++17 Interactive Opening Trainer ----
+
+    fun refreshOpeningHub() {
+        scope.launch(runtime.stateDispatcher) {
+            val hub = OpeningBridge.hub()
+            state._openingHub.value = hub
+            state._activeOpeningFamily.value?.let { active ->
+                hub.families.firstOrNull { it.id == active.id }?.let { updated ->
+                    state._activeOpeningFamily.value = updated
+                }
+            }
+        }
+    }
+
+    fun openOpeningHub() {
+        cancelOpeningPunish()
+        state._openingMode.value = OpeningTrainerMode.HUB
+        state._activeOpeningFamily.value = null
+        refreshOpeningHub()
+    }
+
+    fun openOpeningFamily(family: OpeningFamilyDto, style: OpeningSparStyle = state._openingSparStyle.value) {
+        cancelOpeningPunish()
+        state._openingSparStyle.value = style
+        state._activeOpeningFamily.value = family
+        state._openingMode.value = OpeningTrainerMode.BRANCH_SPAR
+        state._trainSection.value = TrainSection.REPERTOIRE
+    }
+
+    fun openNextOpeningFamily(currentId: String) {
+        val list = state._openingHub.value.families
+        val idx = list.indexOfFirst { it.id == currentId }
+        val next = if (idx >= 0) list[(idx + 1) % list.size] else list.firstOrNull()
+        cancelOpeningPunish()
+        state._activeOpeningFamily.value = next
+    }
+
+    fun setOpeningSparStyle(style: OpeningSparStyle) {
+        state._openingSparStyle.value = style
+    }
+
+    fun setOpeningBlunderCheck(enabled: Boolean) {
+        state._openingBlunderCheck.value = enabled
+    }
+
+    fun startOpeningTraps(familyId: String = "") {
+        cancelOpeningPunish()
+        state._openingMode.value = OpeningTrainerMode.TRAPS
+        state._trainSection.value = TrainSection.REPERTOIRE
+        scope.launch(runtime.stateDispatcher) {
+            state._openingTraps.value = OpeningBridge.traps(familyId)
+        }
+    }
+
+    fun startOpeningQuizzes(familyId: String = "") {
+        cancelOpeningPunish()
+        state._openingMode.value = OpeningTrainerMode.MOVE_QUIZ
+        state._trainSection.value = TrainSection.REPERTOIRE
+        scope.launch(runtime.stateDispatcher) {
+            state._openingQuizzes.value = OpeningBridge.quizzes(familyId)
+        }
+    }
+
+    fun startOpeningConcepts(familyId: String = "") {
+        cancelOpeningPunish()
+        state._openingMode.value = OpeningTrainerMode.CONCEPT_CHECK
+        state._trainSection.value = TrainSection.REPERTOIRE
+        scope.launch(runtime.stateDispatcher) {
+            state._openingConcepts.value = OpeningBridge.concepts(familyId)
+        }
+    }
+
+    suspend fun inspectOpeningPosition(
+        fen: String,
+        familyId: String = "",
+        expectedUci: String = "",
+    ): OpeningPositionDto = withContext(runtime.stateDispatcher) {
+        OpeningBridge.inspectPosition(fen, familyId, expectedUci)
+    }
+
+    suspend fun pickOpeningSparringReply(
+        fen: String,
+        familyId: String = "",
+        preferredUci: String = "",
+        preferSurprise: Boolean = false,
+    ): BookBranchDto? = withContext(runtime.stateDispatcher) {
+        OpeningBridge.pickSparringReply(fen, familyId, preferredUci, preferSurprise)
+    }
+
+    suspend fun evaluateOpeningMove(
+        prevFen: String,
+        userUci: String,
+        familyId: String = "",
+        expectedUci: String = "",
+    ): OpeningMoveEvalDto = withContext(runtime.stateDispatcher) {
+        OpeningBridge.evaluateMove(prevFen, userUci, familyId, expectedUci)
+    }
+
+    fun recordOpeningRun(familyId: String, accuracyPct: Int, blundersInRun: Int, cleanRun: Boolean) {
+        scope.launch(runtime.stateDispatcher) {
+            OpeningBridge.recordRun(familyId, accuracyPct, blundersInRun, cleanRun)
+            val hub = OpeningBridge.hub()
+            state._openingHub.value = hub
+            hub.families.firstOrNull { it.id == familyId }?.let { updated ->
+                if (state._activeOpeningFamily.value?.id == familyId) {
+                    state._activeOpeningFamily.value = updated
+                }
+            }
+        }
+    }
+
+    fun recordOpeningTrapResult(trapId: String, solved: Boolean) {
+        scope.launch(runtime.stateDispatcher) {
+            OpeningBridge.recordTrap(trapId, solved)
+            state._openingHub.value = OpeningBridge.hub()
+        }
+    }
+
+    fun recordOpeningQuizResult(correct: Boolean) {
+        scope.launch(runtime.stateDispatcher) {
+            OpeningBridge.recordQuiz(correct)
+            state._openingHub.value = OpeningBridge.hub()
+        }
+    }
+
+    fun recordOpeningConceptResult(correct: Boolean) {
+        scope.launch(runtime.stateDispatcher) {
+            OpeningBridge.recordConcept(correct)
+            state._openingHub.value = OpeningBridge.hub()
+        }
+    }
+
+    fun resetOpeningProgress() {
+        scope.launch(runtime.stateDispatcher) {
+            OpeningBridge.resetProgress()
+            state._openingHub.value = OpeningBridge.hub()
+            state._toast.value = "Opening trainer progress reset."
+        }
+    }
+
+    fun cancelOpeningPunish() {
+        punishJob?.cancel()
+        punishJob = null
+        punishReqSeq.incrementAndGet()
+        OpeningBridge.cancelPunishAnalysis()
+        state._openingPunishState.value = OpeningPunishUiState.Idle
+    }
+
+    /** Optional Stockfish refutation check dispatched on coachDispatcher with stale-request cancellation. */
+    fun analyzeOpeningPunish(prevFen: String, playedUci: String) {
+        if (prevFen.isBlank() || playedUci.length < 4) return
+        punishJob?.cancel()
+        OpeningBridge.cancelPunishAnalysis()
+        val reqId = punishReqSeq.incrementAndGet()
+        state._openingPunishState.value = OpeningPunishUiState.Loading(reqId)
+        punishJob = scope.launch(runtime.coachDispatcher) {
+            val outcome = OpeningBridge.analyzePunishLine(reqId, prevFen, playedUci)
+            if (punishReqSeq.get() != reqId) return@launch
+            when (outcome) {
+                is BridgeOutcome.Ok -> {
+                    state._openingPunishState.value = if (!outcome.value.engineReady) {
+                        OpeningPunishUiState.EngineWarming
+                    } else {
+                        OpeningPunishUiState.Ready(outcome.value)
+                    }
+                }
+                BridgeOutcome.Cancelled, BridgeOutcome.Skipped -> {
+                    if (punishReqSeq.get() == reqId) {
+                        state._openingPunishState.value = OpeningPunishUiState.Idle
+                    }
+                }
+                is BridgeOutcome.Err -> {
+                    state._openingPunishState.value = OpeningPunishUiState.Error(outcome.message)
+                }
+            }
         }
     }
 }

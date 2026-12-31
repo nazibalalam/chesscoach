@@ -465,4 +465,95 @@ Java_com_chesscoach_app_nativebridge_NativeBridge_nativeRecordCurrentGameProgres
 	return safeCall(env, [&] { return core().recordCurrentGameProgressJson(sessionId); });
 }
 
+JNIEXPORT jstring JNICALL
+Java_com_chesscoach_app_nativebridge_NativeBridge_nativeGetOpeningHub(JNIEnv *env, jobject) {
+	return safeCall(env, [&] { return core().getOpeningHubJson(); });
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_chesscoach_app_nativebridge_NativeBridge_nativeInspectOpeningPosition(
+    JNIEnv *env, jobject, jstring fen, jstring familyId, jstring expectedUci) {
+	return safeCall(env, [&] {
+		return core().inspectOpeningPositionJson(
+		    fromJString(env, fen), fromJString(env, familyId), fromJString(env, expectedUci));
+	});
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_chesscoach_app_nativebridge_NativeBridge_nativePickOpeningSparringReply(
+    JNIEnv *env, jobject, jstring fen, jstring familyId, jstring preferredUci, jboolean preferSurprise) {
+	return safeCall(env, [&] {
+		return core().pickOpeningSparringReplyJson(
+		    fromJString(env, fen), fromJString(env, familyId), fromJString(env, preferredUci), preferSurprise == JNI_TRUE);
+	});
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_chesscoach_app_nativebridge_NativeBridge_nativeEvaluateOpeningMove(
+    JNIEnv *env, jobject, jstring prevFen, jstring userUci, jstring familyId, jstring expectedUci) {
+	return safeCall(env, [&] {
+		return core().evaluateOpeningMoveJson(
+		    fromJString(env, prevFen), fromJString(env, userUci), fromJString(env, familyId), fromJString(env, expectedUci));
+	});
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_chesscoach_app_nativebridge_NativeBridge_nativeGetOpeningTraps(JNIEnv *env, jobject, jstring familyId) {
+	return safeCall(env, [&] { return core().getOpeningTrapsJson(fromJString(env, familyId)); });
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_chesscoach_app_nativebridge_NativeBridge_nativeGetOpeningQuizzes(JNIEnv *env, jobject, jstring familyId) {
+	return safeCall(env, [&] { return core().getOpeningQuizzesJson(fromJString(env, familyId)); });
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_chesscoach_app_nativebridge_NativeBridge_nativeGetOpeningConcepts(JNIEnv *env, jobject, jstring familyId) {
+	return safeCall(env, [&] { return core().getOpeningConceptsJson(fromJString(env, familyId)); });
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_chesscoach_app_nativebridge_NativeBridge_nativeRecordOpeningRun(
+    JNIEnv *env, jobject, jstring familyId, jint accuracyPct, jint blundersInRun, jboolean cleanRun) {
+	return safeCall(env, [&] {
+		return core().recordOpeningRunJson(fromJString(env, familyId), accuracyPct, blundersInRun, cleanRun == JNI_TRUE);
+	});
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_chesscoach_app_nativebridge_NativeBridge_nativeRecordOpeningTrap(
+    JNIEnv *env, jobject, jstring trapId, jboolean solved) {
+	return safeCall(env, [&] {
+		return core().recordOpeningTrapJson(fromJString(env, trapId), solved == JNI_TRUE);
+	});
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_chesscoach_app_nativebridge_NativeBridge_nativeRecordOpeningQuiz(JNIEnv *env, jobject, jboolean correct) {
+	return safeCall(env, [&] { return core().recordOpeningQuizJson(correct == JNI_TRUE); });
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_chesscoach_app_nativebridge_NativeBridge_nativeRecordOpeningConcept(JNIEnv *env, jobject, jboolean correct) {
+	return safeCall(env, [&] { return core().recordOpeningConceptJson(correct == JNI_TRUE); });
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_chesscoach_app_nativebridge_NativeBridge_nativeResetOpeningProgress(JNIEnv *env, jobject) {
+	return safeCall(env, [&] { return core().resetOpeningProgressJson(); });
+}
+
+JNIEXPORT void JNICALL
+Java_com_chesscoach_app_nativebridge_NativeBridge_nativeCancelOpeningPunish(JNIEnv *, jobject) {
+	try { core().cancelOpeningPunish(); } catch (...) {}
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_chesscoach_app_nativebridge_NativeBridge_nativeAnalyzeOpeningPunish(
+    JNIEnv *env, jobject, jint requestId, jstring prevFen, jstring playedUci) {
+	return safeCall(env, [&] {
+		return core().analyzeOpeningPunishJson(requestId, fromJString(env, prevFen), fromJString(env, playedUci));
+	});
+}
+
 } // extern "C"

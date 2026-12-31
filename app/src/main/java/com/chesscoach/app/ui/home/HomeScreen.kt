@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.PlayArrow
@@ -186,10 +187,22 @@ fun HomeScreen(
                     }
                 }
 
-                // 4. Example Games Shelf
+                // 4. Opening Repertoire & Example Games Shelf
                 Column(verticalArrangement = Arrangement.spacedBy(StudioMetrics.SpaceSm)) {
-                    StudioSectionHeader(title = "EXAMPLE GAMES")
+                    StudioSectionHeader(title = "OPENINGS & CLASSICS")
                     StudioCard(role = SurfaceRole.Surface, padding = 0.dp) {
+                        StudioListRow(
+                            title = "Opening trainer",
+                            subtitle = "Branching lines, traps, quizzes & live checks",
+                            leadingIcon = Icons.AutoMirrored.Outlined.MenuBook,
+                            badge = if (state.badges.repertoireTotal > 0) {
+                                "${state.badges.repertoireMastered}/${state.badges.repertoireTotal}"
+                            } else null,
+                            badgeHighlighted = state.badges.repertoireMastered > 0,
+                            onClick = { onFeatureAction(FeatureAction.OpenRepertoire) },
+                            modifier = Modifier.testTag("home_repertoire_button"),
+                        )
+                        com.chesscoach.app.ui.studio.StudioDivider()
                         StudioListRow(
                             title = "Example games",
                             subtitle = "Kasparov's Immortal, Game of the Century & more",

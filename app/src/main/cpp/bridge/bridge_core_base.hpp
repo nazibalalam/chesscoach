@@ -45,6 +45,7 @@ class BridgeCore {
 	std::atomic<bool> oppReadyFlag_{false};
 	std::atomic<int> activeSessionId_{1};
 	std::atomic<int> cancelGen_{0};
+	std::atomic<int> openingPunishGen_{0};
 	std::atomic<bool> pendingCoachClear_{false};
 	std::atomic<int> pendingOppElo_{-1};
 	std::atomic<bool> pendingLimitStrength_{true};
@@ -443,6 +444,22 @@ class BridgeCore {
 	std::string getProgressJson();
 	std::string saveProgressJson();
 	std::string recordCurrentGameProgressJson(int sessionId);
+
+	// ---- Interactive Opening Trainer (bridge_openings.hpp)
+	std::string getOpeningHubJson();
+	std::string inspectOpeningPositionJson(const std::string &fen, const std::string &familyId, const std::string &expectedUci);
+	std::string pickOpeningSparringReplyJson(const std::string &fen, const std::string &familyId, const std::string &preferredUci, bool preferSurprise);
+	std::string evaluateOpeningMoveJson(const std::string &prevFen, const std::string &userUci, const std::string &familyId, const std::string &expectedUci);
+	std::string getOpeningTrapsJson(const std::string &familyId);
+	std::string getOpeningQuizzesJson(const std::string &familyId);
+	std::string getOpeningConceptsJson(const std::string &familyId);
+	std::string recordOpeningRunJson(const std::string &familyId, int accuracyPct, int blundersInRun, bool cleanRun);
+	std::string recordOpeningTrapJson(const std::string &trapId, bool solved);
+	std::string recordOpeningQuizJson(bool correct);
+	std::string recordOpeningConceptJson(bool correct);
+	std::string resetOpeningProgressJson();
+	void cancelOpeningPunish();
+	std::string analyzeOpeningPunishJson(int requestId, const std::string &prevFen, const std::string &playedUci);
 };
 
 } // namespace ch::bridge

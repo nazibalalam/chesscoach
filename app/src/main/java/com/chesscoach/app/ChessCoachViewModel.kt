@@ -126,6 +126,7 @@ class ChessCoachViewModel(app: Application) : AndroidViewModel(app) {
             }
             learn.refreshLessons()
             train.refreshPuzzleThemes()
+            train.refreshOpeningHub()
             progress.refreshProgress()
             engine.startEngines()
         }

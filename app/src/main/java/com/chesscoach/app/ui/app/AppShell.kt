@@ -86,6 +86,7 @@ fun AppShell(
     val snap by vm.game.snapshot.collectAsState()
     val settings by vm.settings.settings.collectAsState()
     val drills by vm.train.drills.collectAsState()
+    val openingHub by vm.train.openingHub.collectAsState()
     val lessons by vm.learn.lessons.collectAsState()
     val savedGames by vm.game.savedGames.collectAsState()
     val progress by vm.progress.progress.collectAsState()
@@ -171,6 +172,10 @@ fun AppShell(
                 navigator.showModal(AppModal.PastePgn)
             }
             FeatureAction.OpenMistakeDrills -> openRoute(AppRoute.Train(TrainSection.MISTAKES))
+            FeatureAction.OpenRepertoire -> {
+                vm.train.openOpeningHub()
+                openRoute(AppRoute.Train(TrainSection.REPERTOIRE))
+            }
             FeatureAction.OpenPuzzles -> openRoute(AppRoute.Train(TrainSection.PUZZLES))
             FeatureAction.OpenQuiz -> openRoute(AppRoute.Train(TrainSection.QUIZ))
         }
@@ -276,6 +281,8 @@ fun AppShell(
                         themeLabel = spec.label,
                         badges = HomeBadgeCounts(
                             dueMistakes = dueMistakes,
+                            repertoireMastered = openingHub.masteredCount,
+                            repertoireTotal = openingHub.totalFamilies,
                             lessonsDone = lessonsDone,
                             lessonsTotal = lessons.size,
                             savedGames = savedGames.size,

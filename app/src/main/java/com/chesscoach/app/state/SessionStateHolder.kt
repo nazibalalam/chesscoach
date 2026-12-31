@@ -19,6 +19,11 @@ import com.chesscoach.app.nativebridge.HintDto
 import com.chesscoach.app.nativebridge.LegalMoveDto
 import com.chesscoach.app.nativebridge.LessonDetailDto
 import com.chesscoach.app.nativebridge.LessonSummaryDto
+import com.chesscoach.app.nativebridge.OpeningConceptDto
+import com.chesscoach.app.nativebridge.OpeningFamilyDto
+import com.chesscoach.app.nativebridge.OpeningHubDto
+import com.chesscoach.app.nativebridge.OpeningQuizDto
+import com.chesscoach.app.nativebridge.OpeningTrapDto
 import com.chesscoach.app.nativebridge.PosAnalysisDto
 import com.chesscoach.app.nativebridge.ProgressDto
 import com.chesscoach.app.nativebridge.PuzzleDto
@@ -166,6 +171,33 @@ class SessionStateHolder(
 
     val _openingUpdateSchedule = MutableStateFlow(true)
     val openingUpdateSchedule: StateFlow<Boolean> = _openingUpdateSchedule.asStateFlow()
+
+    val _openingHub = MutableStateFlow(OpeningHubDto())
+    val openingHub: StateFlow<OpeningHubDto> = _openingHub.asStateFlow()
+
+    val _openingMode = MutableStateFlow(OpeningTrainerMode.HUB)
+    val openingMode: StateFlow<OpeningTrainerMode> = _openingMode.asStateFlow()
+
+    val _activeOpeningFamily = MutableStateFlow<OpeningFamilyDto?>(null)
+    val activeOpeningFamily: StateFlow<OpeningFamilyDto?> = _activeOpeningFamily.asStateFlow()
+
+    val _openingSparStyle = MutableStateFlow(OpeningSparStyle.SPAR)
+    val openingSparStyle: StateFlow<OpeningSparStyle> = _openingSparStyle.asStateFlow()
+
+    val _openingBlunderCheck = MutableStateFlow(true)
+    val openingBlunderCheck: StateFlow<Boolean> = _openingBlunderCheck.asStateFlow()
+
+    val _openingTraps = MutableStateFlow<List<OpeningTrapDto>>(emptyList())
+    val openingTraps: StateFlow<List<OpeningTrapDto>> = _openingTraps.asStateFlow()
+
+    val _openingQuizzes = MutableStateFlow<List<OpeningQuizDto>>(emptyList())
+    val openingQuizzes: StateFlow<List<OpeningQuizDto>> = _openingQuizzes.asStateFlow()
+
+    val _openingConcepts = MutableStateFlow<List<OpeningConceptDto>>(emptyList())
+    val openingConcepts: StateFlow<List<OpeningConceptDto>> = _openingConcepts.asStateFlow()
+
+    val _openingPunishState = MutableStateFlow<OpeningPunishUiState>(OpeningPunishUiState.Idle)
+    val openingPunishState: StateFlow<OpeningPunishUiState> = _openingPunishState.asStateFlow()
 
     val _guidedReviewItems = MutableStateFlow<List<GuidedReviewItem>>(emptyList())
     val guidedReviewItems: StateFlow<List<GuidedReviewItem>> = _guidedReviewItems.asStateFlow()

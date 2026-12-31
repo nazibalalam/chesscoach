@@ -1,6 +1,7 @@
 package com.chesscoach.app.state
 
 import com.chesscoach.app.data.MistakeDrillItem
+import com.chesscoach.app.nativebridge.OpeningPunishDto
 
 enum class AppTab(val label: String) {
     PLAY("Play"),
@@ -18,10 +19,33 @@ enum class PlayPanelTab(val label: String) {
 
 enum class TrainSection(val label: String) {
     PUZZLES("Puzzles"),
+    REPERTOIRE("Openings"),
     QUIZ("Quiz"),
     MISTAKES("My mistakes"),
     THREATS("Spot the threat"),
-    OPENINGS("Opening repair"),
+    OPENINGS("Repair"),
+}
+
+enum class OpeningTrainerMode(val label: String) {
+    HUB("Hub"),
+    BRANCH_SPAR("Sparring"),
+    TRAPS("Traps"),
+    MOVE_QUIZ("Move quiz"),
+    CONCEPT_CHECK("Concepts"),
+}
+
+enum class OpeningSparStyle(val label: String) {
+    LEARN("Learn"),
+    SPAR("Spar"),
+    SURPRISE("Surprise"),
+}
+
+sealed interface OpeningPunishUiState {
+    data object Idle : OpeningPunishUiState
+    data class Loading(val requestId: Int) : OpeningPunishUiState
+    data object EngineWarming : OpeningPunishUiState
+    data class Ready(val result: OpeningPunishDto) : OpeningPunishUiState
+    data class Error(val message: String) : OpeningPunishUiState
 }
 
 data class PendingConfirmMove(

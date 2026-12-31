@@ -193,4 +193,19 @@ internal object NativeBridge {
     external fun nativeGetProgress(): String
     external fun nativeSaveProgress(): String
     external fun nativeRecordCurrentGameProgress(sessionId: Int): String
+
+    external fun nativeGetOpeningHub(): String
+    external fun nativeInspectOpeningPosition(fen: String, familyId: String, expectedUci: String): String
+    external fun nativePickOpeningSparringReply(fen: String, familyId: String, preferredUci: String, preferSurprise: Boolean): String
+    external fun nativeEvaluateOpeningMove(prevFen: String, userUci: String, familyId: String, expectedUci: String): String
+    external fun nativeGetOpeningTraps(familyId: String): String
+    external fun nativeGetOpeningQuizzes(familyId: String): String
+    external fun nativeGetOpeningConcepts(familyId: String): String
+    external fun nativeRecordOpeningRun(familyId: String, accuracyPct: Int, blundersInRun: Int, cleanRun: Boolean): String
+    external fun nativeRecordOpeningTrap(trapId: String, solved: Boolean): String
+    external fun nativeRecordOpeningQuiz(correct: Boolean): String
+    external fun nativeRecordOpeningConcept(correct: Boolean): String
+    external fun nativeResetOpeningProgress(): String
+    external fun nativeCancelOpeningPunish()
+    external fun nativeAnalyzeOpeningPunish(requestId: Int, prevFen: String, playedUci: String): String
 }

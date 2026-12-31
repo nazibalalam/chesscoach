@@ -46,7 +46,7 @@ fun TrainScreen(
         topBar = {
             StudioTopBar(
                 title = "Train",
-                subtitle = "Puzzles, quiz & personal drills",
+                subtitle = "Puzzles, openings, quiz & drills",
                 onBack = actions::onBack,
                 actions = {
                     StudioIconButton(
@@ -104,6 +104,7 @@ fun TrainScreen(
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 when (state.section) {
                     TrainSection.PUZZLES -> PuzzlesPanel(state = state, actions = actions)
+                    TrainSection.REPERTOIRE -> RepertoirePanel(state = state, actions = actions)
                     TrainSection.QUIZ -> QuizPanel(state = state, actions = actions)
                     TrainSection.MISTAKES -> MistakeDeckPanel(state = state, actions = actions)
                     TrainSection.THREATS -> ThreatDeckPanel(state = state, actions = actions)

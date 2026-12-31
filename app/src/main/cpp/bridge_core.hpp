@@ -7,5 +7,6 @@
 #include "bridge/bridge_review.hpp"
 #include "bridge/bridge_import.hpp"
 #include "bridge/bridge_learn_train.hpp"
+#include "bridge/bridge_openings.hpp"
 #include "bridge/bridge_ask.hpp"
 #include "bridge/bridge_progress.hpp"

@@ -29,6 +29,23 @@ inline int clsIndex(const std::string &c) {
 }
 struct PuzzleStat { int attempts = 0, solved = 0, fails = 0; long last = 0; };
 struct QuizRecord { long ts = 0; std::string kind; int score = 0, total = 0; };
+struct OpeningLineStat {
+	int attempts = 0;
+	int cleanRuns = 0;
+	int bestAccuracy = 0;
+	int blundersCaught = 0;
+	int stage = 0; // 0 new/learning, 1..4 spaced repetition, 5 mastered
+	long dueAt = 0;
+	long last = 0;
+	bool isMastered() const { return stage >= 5; }
+	bool isDue(long now) const { return attempts > 0 && stage < 5 && dueAt > 0 && dueAt <= now; }
+};
+struct OpeningTrapStat { int attempts = 0, solved = 0, fails = 0; long last = 0; };
+struct OpeningGlobalStat {
+	int quizAttempts = 0, quizCorrect = 0;
+	int conceptAttempts = 0, conceptCorrect = 0;
+	int trapStreak = 0, bestTrapStreak = 0;
+};
 
 struct Weakness { std::string theme; double weight; int count; };
 struct Recommendation { std::string title, detail, action, arg; }; // action: "lesson", "puzzles", "quiz", "play", "review"
@@ -39,6 +56,9 @@ struct Progress {
 	std::map<std::string, int> puzzleThemeSolved, puzzleThemeFailed;
 	std::set<std::string> lessonsDone;
 	std::vector<QuizRecord> quizzes;
+	std::map<std::string, OpeningLineStat> openingLines;
+	std::map<std::string, OpeningTrapStat> openingTraps;
+	OpeningGlobalStat openingStats;
 	int puzzleRating = 1000, streak = 0, bestStreak = 0, level = 0; // level: 0 beginner 1 intermediate 2 advanced
 	std::string path;
 	bool dirty = false;
@@ -89,6 +109,33 @@ struct Progress {
 				else if (t[0] == "puzzle" && t.size() >= 6) { PuzzleStat s; s.attempts = std::stoi(t[2]); s.solved = std::stoi(t[3]); s.fails = std::stoi(t[4]); s.last = std::stol(t[5]); puzzles[t[1]] = s; }
 				else if (t[0] == "ptheme" && t.size() >= 4) { puzzleThemeSolved[t[1]] = std::stoi(t[2]); puzzleThemeFailed[t[1]] = std::stoi(t[3]); }
 				else if (t[0] == "quiz" && t.size() >= 5) { QuizRecord q; q.ts = std::stol(t[1]); q.kind = t[2]; q.score = std::stoi(t[3]); q.total = std::stoi(t[4]); quizzes.push_back(q); }
+				else if (t[0] == "opfam" && t.size() >= 9) {
+					OpeningLineStat s;
+					s.attempts = std::stoi(t[2]);
+					s.cleanRuns = std::stoi(t[3]);
+					s.bestAccuracy = std::stoi(t[4]);
+					s.blundersCaught = std::stoi(t[5]);
+					s.stage = std::stoi(t[6]);
+					s.dueAt = std::stol(t[7]);
+					s.last = std::stol(t[8]);
+					openingLines[t[1]] = s;
+				}
+				else if (t[0] == "optrap" && t.size() >= 6) {
+					OpeningTrapStat s;
+					s.attempts = std::stoi(t[2]);
+					s.solved = std::stoi(t[3]);
+					s.fails = std::stoi(t[4]);
+					s.last = std::stol(t[5]);
+					openingTraps[t[1]] = s;
+				}
+				else if (t[0] == "opstat" && t.size() >= 7) {
+					openingStats.quizAttempts = std::stoi(t[1]);
+					openingStats.quizCorrect = std::stoi(t[2]);
+					openingStats.conceptAttempts = std::stoi(t[3]);
+					openingStats.conceptCorrect = std::stoi(t[4]);
+					openingStats.trapStreak = std::stoi(t[5]);
+					openingStats.bestTrapStreak = std::stoi(t[6]);
+				}
 				else if (t[0] == "game" && t.size() >= 22) {
 					GameRecord g;
 					g.ts = std::stol(t[1]); g.white = t[2]; g.black = t[3]; g.result = t[4]; g.opening = t[5];
@@ -124,6 +171,20 @@ struct Progress {
 				f << "ptheme\t" << kv.first << "\t" << kv.second << "\t" << fails << "\n";
 			}
 			for (auto &q : quizzes) f << "quiz\t" << q.ts << "\t" << q.kind << "\t" << q.score << "\t" << q.total << "\n";
+			for (auto &kv : openingLines) {
+				const auto &s = kv.second;
+				f << "opfam\t" << clean(kv.first) << "\t" << s.attempts << "\t" << s.cleanRuns << "\t"
+				  << s.bestAccuracy << "\t" << s.blundersCaught << "\t" << s.stage << "\t"
+				  << s.dueAt << "\t" << s.last << "\n";
+			}
+			for (auto &kv : openingTraps) {
+				const auto &s = kv.second;
+				f << "optrap\t" << clean(kv.first) << "\t" << s.attempts << "\t" << s.solved << "\t"
+				  << s.fails << "\t" << s.last << "\n";
+			}
+			f << "opstat\t" << openingStats.quizAttempts << "\t" << openingStats.quizCorrect << "\t"
+			  << openingStats.conceptAttempts << "\t" << openingStats.conceptCorrect << "\t"
+			  << openingStats.trapStreak << "\t" << openingStats.bestTrapStreak << "\n";
 			for (auto &g : games) {
 				f << "game\t" << g.ts << "\t" << clean(g.white) << "\t" << clean(g.black) << "\t" << clean(g.result) << "\t" << clean(g.opening) << "\t" << g.userColor << "\t" << g.accuracy << "\t" << g.moves;
 				for (int i = 0; i < 12; i++) f << "\t" << g.counts[i];
@@ -176,6 +237,61 @@ struct Progress {
 		QuizRecord q;
 		q.ts = (long)std::time(nullptr); q.kind = kind; q.score = score; q.total = total;
 		quizzes.push_back(q);
+		dirty = true;
+	}
+	void recordOpeningRun(const std::string &familyId, int accuracyPct, int blundersInRun, bool cleanRun) {
+		long now = (long)std::time(nullptr);
+		auto &s = openingLines[familyId];
+		s.attempts++;
+		if (cleanRun) s.cleanRuns++;
+		s.bestAccuracy = std::max(s.bestAccuracy, std::max(0, std::min(100, accuracyPct)));
+		s.blundersCaught += std::max(0, blundersInRun);
+		s.last = now;
+		static const long intervalsSec[] = {
+		    4L * 3600L,       // stage 1: 4h
+		    24L * 3600L,      // stage 2: 1d
+		    3L * 86400L,      // stage 3: 3d
+		    7L * 86400L,      // stage 4: 7d
+		    14L * 86400L,     // stage 5: mastered (14d)
+		};
+		if (cleanRun) {
+			s.stage = std::min(5, s.stage + 1);
+			s.dueAt = s.stage >= 5 ? 0 : now + intervalsSec[std::max(0, s.stage - 1)];
+		} else {
+			s.stage = std::max(1, s.stage - 1);
+			s.dueAt = now + intervalsSec[0];
+		}
+		dirty = true;
+	}
+	void recordOpeningTrap(const std::string &trapId, bool solved) {
+		long now = (long)std::time(nullptr);
+		auto &s = openingTraps[trapId];
+		s.attempts++;
+		s.last = now;
+		if (solved) {
+			s.solved++;
+			openingStats.trapStreak++;
+			openingStats.bestTrapStreak = std::max(openingStats.bestTrapStreak, openingStats.trapStreak);
+		} else {
+			s.fails++;
+			openingStats.trapStreak = 0;
+		}
+		dirty = true;
+	}
+	void recordOpeningQuiz(bool correct) {
+		openingStats.quizAttempts++;
+		if (correct) openingStats.quizCorrect++;
+		dirty = true;
+	}
+	void recordOpeningConcept(bool correct) {
+		openingStats.conceptAttempts++;
+		if (correct) openingStats.conceptCorrect++;
+		dirty = true;
+	}
+	void resetOpeningProgress() {
+		openingLines.clear();
+		openingTraps.clear();
+		openingStats = OpeningGlobalStat{};
 		dirty = true;
 	}
 
